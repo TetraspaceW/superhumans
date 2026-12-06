@@ -1,0 +1,411 @@
+import { ELEMENT_INFO } from '../core/elements';
+import { GRID_LEVELS, REGION_HALF, formatMeters, type GridLevel } from '../core/scale';
+import type { Crater } from '../battle/types';
+import { Camera, MAX_MPP, clampMpp, easeInOut, zoomPath, type View } from './camera';
+import { withAlpha, type Effect } from './effects';
+import { TileManager } from './tiles';
+
+export interface PointerInfo {
+  sx: number;
+  sy: number;
+  wx: number;
+  wy: number;
+  ev: MouseEvent;
+}
+
+export interface Scene {
+  craters?(): readonly Crater[];
+  drawWorld?(ctx: CanvasRenderingContext2D, v: MapView, now: number): void;
+  onClick?(p: PointerInfo): void;
+  onContext?(p: PointerInfo): void;
+  onHover?(p: PointerInfo | null): void;
+  onViewChange?(): void;
+  /** Keep rendering every frame (e.g. pulsing selection). */
+  animating?(): boolean;
+}
+
+interface CamAnim {
+  at: (t: number) => View;
+  start: number;
+  dur: number;
+  resolve: () => void;
+}
+
+/** Cells of this many pixels or more define the grid you snap to. */
+const SNAP_PX = 18;
+
+export class MapView {
+  readonly cam = new Camera();
+  dpr = 1;
+  scene: Scene | null = null;
+  private ctx: CanvasRenderingContext2D;
+  private tiles: TileManager;
+  private effects: Effect[] = [];
+  private camAnim: CamAnim | null = null;
+  private shakeMag = 0;
+  private shakeEnd = 0;
+  private raf = 0;
+  private lastPointer: PointerInfo | null = null;
+  private drag: { x: number; y: number; cx: number; cy: number; moved: boolean; button: number } | null = null;
+  /** Speed multiplier for camera flights and effects (set by the UI). */
+  speed = 1;
+
+  readonly canvas: HTMLCanvasElement;
+
+  constructor(canvas: HTMLCanvasElement, worldSeed: number) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+    this.tiles = new TileManager(worldSeed, () => this.requestRender());
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+    this.bindInput();
+  }
+
+  setWorld(seed: number): void {
+    this.tiles.dispose();
+    this.tiles = new TileManager(seed, () => this.requestRender());
+    this.requestRender();
+  }
+
+  resize(): void {
+    const r = this.canvas.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    this.cam.w = Math.max(1, r.width);
+    this.cam.h = Math.max(1, r.height);
+    this.canvas.width = Math.round(r.width * this.dpr);
+    this.canvas.height = Math.round(r.height * this.dpr);
+    this.requestRender();
+  }
+
+  requestRender(): void {
+    if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  // ------------------------------------------------------------ camera
+
+  /** Finest grid level whose cells are big enough to click. */
+  snapLevel(): GridLevel {
+    for (const g of GRID_LEVELS) if (g.size / this.cam.mpp >= SNAP_PX) return g;
+    return GRID_LEVELS[GRID_LEVELS.length - 1];
+  }
+
+  /** Snap a world point to the centre cell (1 m resolution) of its grid cell at the current level. */
+  snap(wx: number, wy: number): { x: number; y: number } {
+    const size = this.snapLevel().size;
+    const half = Math.floor(size / 2);
+    return { x: Math.floor(wx / size) * size + half, y: Math.floor(wy / size) * size + half };
+  }
+
+  fitPoints(points: { x: number; y: number }[], pad = 110, minMpp = 1 / 40): View {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of points) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x + 1);
+      maxY = Math.max(maxY, p.y + 1);
+    }
+    return this.cam.fit(minX, minY, maxX, maxY, pad, minMpp);
+  }
+
+  flyTo(target: View, opts: { minMs?: number; maxMs?: number } = {}): Promise<void> {
+    this.finishFlight();
+    target = { ...target, mpp: clampMpp(target.mpp) };
+    const path = zoomPath(this.cam.view, target, this.cam.w);
+    const dur = Math.min(opts.maxMs ?? 1900, Math.max(opts.minMs ?? 250, path.cost * 420)) / this.speed;
+    if (path.cost < 1e-3) {
+      this.cam.set(target);
+      this.requestRender();
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.camAnim = { at: path.at, start: performance.now(), dur, resolve };
+      this.requestRender();
+    });
+  }
+
+  get flying(): boolean {
+    return this.camAnim !== null;
+  }
+
+  /** Jump an in-progress flight to its end. */
+  finishFlight(): void {
+    const a = this.camAnim;
+    if (!a) return;
+    this.camAnim = null;
+    this.cam.set(a.at(1));
+    a.resolve();
+  }
+
+  zoomToLevel(level: number): Promise<void> {
+    const size = GRID_LEVELS[level].size;
+    return this.flyTo({ x: this.cam.x, y: this.cam.y, mpp: size / 64 }, { maxMs: 900 });
+  }
+
+  shake(px: number, ms = 450): void {
+    this.shakeMag = Math.max(this.shakeMag, px);
+    this.shakeEnd = performance.now() + ms;
+    this.requestRender();
+  }
+
+  addEffect(e: Effect): void {
+    e.dur /= this.speed;
+    this.effects.push(e);
+    this.requestRender();
+  }
+
+  private clampCamera(): void {
+    const lim = REGION_HALF * 1.25;
+    this.cam.x = Math.max(-lim, Math.min(lim, this.cam.x));
+    this.cam.y = Math.max(-lim, Math.min(lim, this.cam.y));
+  }
+
+  // ------------------------------------------------------------ render loop
+
+  private frame(now: number): void {
+    this.raf = 0;
+    if (this.camAnim) {
+      const a = this.camAnim;
+      const t = Math.min(1, (now - a.start) / a.dur);
+      this.cam.set(a.at(easeInOut(t)));
+      if (t >= 1) {
+        this.camAnim = null;
+        a.resolve();
+      }
+      this.scene?.onViewChange?.();
+    }
+    this.render(now);
+    this.effects = this.effects.filter((e) => now - e.start < e.dur);
+    if (this.camAnim || this.effects.length || this.tiles.pending || now < this.shakeEnd || this.scene?.animating?.()) {
+      this.requestRender();
+    }
+  }
+
+  private render(now: number): void {
+    const ctx = this.ctx;
+    const cam = this.cam;
+    let ox = 0;
+    let oy = 0;
+    if (now < this.shakeEnd) {
+      const k = (this.shakeEnd - now) / 450;
+      ox = (Math.random() - 0.5) * 2 * this.shakeMag * k;
+      oy = (Math.random() - 0.5) * 2 * this.shakeMag * k;
+    } else {
+      this.shakeMag = 0;
+    }
+    cam.x += ox * cam.mpp;
+    cam.y += oy * cam.mpp;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#15181d';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.tiles.draw(ctx, cam, this.dpr);
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    // Dim the map slightly so units and overlays pop.
+    ctx.fillStyle = 'rgba(10,12,18,0.18)';
+    ctx.fillRect(0, 0, cam.w, cam.h);
+    this.drawCraters(ctx);
+    this.drawGrid(ctx);
+    this.drawBoundary(ctx);
+    this.scene?.drawWorld?.(ctx, this, now);
+    for (const e of this.effects) {
+      const t = Math.min(1, Math.max(0, (now - e.start) / e.dur));
+      ctx.save();
+      e.draw(ctx, cam, t);
+      ctx.restore();
+    }
+    this.drawScale(ctx);
+
+    cam.x -= ox * cam.mpp;
+    cam.y -= oy * cam.mpp;
+  }
+
+  private drawGrid(ctx: CanvasRenderingContext2D): void {
+    const cam = this.cam;
+    const x0 = cam.wx(0), x1 = cam.wx(cam.w), y0 = cam.wy(0), y1 = cam.wy(cam.h);
+    const snap = this.snapLevel().level;
+    for (const g of GRID_LEVELS) {
+      const px = g.size / cam.mpp;
+      if (px < 6 || px > Math.max(cam.w, cam.h) * 4) continue;
+      const fade = Math.min(1, (px - 6) / 40);
+      const major = g.level > snap;
+      ctx.strokeStyle = `rgba(220,235,255,${(fade * (major ? 0.34 : 0.17)).toFixed(3)})`;
+      ctx.lineWidth = major ? 1 + Math.min(1.5, (g.level - snap) * 0.6) : 1;
+      ctx.beginPath();
+      for (let x = Math.floor(x0 / g.size) * g.size; x <= x1; x += g.size) {
+        const sx = Math.round(cam.sx(x)) + 0.5;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, cam.h);
+      }
+      for (let y = Math.floor(y0 / g.size) * g.size; y <= y1; y += g.size) {
+        const sy = Math.round(cam.sy(y)) + 0.5;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(cam.w, sy);
+      }
+      ctx.stroke();
+    }
+  }
+
+  private drawBoundary(ctx: CanvasRenderingContext2D): void {
+    const cam = this.cam;
+    const a = cam.sx(-REGION_HALF), b = cam.sy(-REGION_HALF), c = cam.sx(REGION_HALF), d = cam.sy(REGION_HALF);
+    ctx.strokeStyle = 'rgba(255,120,120,0.55)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(a, b, c - a, d - b);
+    ctx.setLineDash([]);
+  }
+
+  private drawCraters(ctx: CanvasRenderingContext2D): void {
+    const craters = this.scene?.craters?.();
+    if (!craters) return;
+    const cam = this.cam;
+    for (const c of craters) {
+      const r = c.r / cam.mpp;
+      if (r < 0.6) continue;
+      const x = cam.sx(c.x);
+      const y = cam.sy(c.y);
+      if (x + r < 0 || y + r < 0 || x - r > cam.w || y - r > cam.h) continue;
+      const tint = c.element ? ELEMENT_INFO[c.element].color : '#999999';
+      if (c.scorch) {
+        // Shaker zones are squares, like everything else on the grid.
+        ctx.fillStyle = withAlpha(tint, 0.13);
+        ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+        ctx.strokeStyle = withAlpha(tint, 0.35);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - r, y - r, 2 * r, 2 * r);
+        continue;
+      }
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.35);
+      g.addColorStop(0, 'rgba(18,14,12,0.97)');
+      g.addColorStop(0.55, 'rgba(40,32,28,0.93)');
+      g.addColorStop(0.72, withAlpha(tint, 0.55));
+      g.addColorStop(0.78, 'rgba(120,110,100,0.5)');
+      g.addColorStop(1, 'rgba(90,80,70,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawScale(ctx: CanvasRenderingContext2D): void {
+    const cam = this.cam;
+    const target = 140 * cam.mpp;
+    const pow = Math.pow(10, Math.floor(Math.log10(target)));
+    const nice = [1, 2, 5, 10].map((n) => n * pow).filter((n) => n <= target).pop() ?? pow;
+    const w = nice / cam.mpp;
+    const x = 16;
+    const y = cam.h - 22;
+    ctx.fillStyle = 'rgba(8,10,14,0.65)';
+    ctx.fillRect(x - 8, y - 38, Math.max(w, 170) + 16, 50);
+    ctx.strokeStyle = '#e8eef7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 5);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y - 5);
+    ctx.stroke();
+    ctx.fillStyle = '#e8eef7';
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(formatMeters(nice), x, y - 8);
+    const g = this.snapLevel();
+    ctx.fillStyle = '#9fb3c8';
+    ctx.fillText(`grid ${formatMeters(g.size)} · ${g.name}`, x, y - 22);
+  }
+
+  // ------------------------------------------------------------ input
+
+  private pointerInfo(e: MouseEvent): PointerInfo {
+    const r = this.canvas.getBoundingClientRect();
+    const sx = e.clientX - r.left;
+    const sy = e.clientY - r.top;
+    return { sx, sy, wx: this.cam.wx(sx), wy: this.cam.wy(sy), ev: e };
+  }
+
+  panBy(dxPx: number, dyPx: number): void {
+    this.finishFlight();
+    this.cam.x += dxPx * this.cam.mpp;
+    this.cam.y += dyPx * this.cam.mpp;
+    this.clampCamera();
+    this.viewChanged();
+  }
+
+  zoomBy(factor: number, sx = this.cam.w / 2, sy = this.cam.h / 2): void {
+    this.finishFlight();
+    this.cam.zoomAt(sx, sy, factor);
+    this.clampCamera();
+    this.viewChanged();
+  }
+
+  private viewChanged(): void {
+    this.scene?.onViewChange?.();
+    if (this.lastPointer) this.scene?.onHover?.(this.pointerInfo(this.lastPointer.ev));
+    this.requestRender();
+  }
+
+  private bindInput(): void {
+    const c = this.canvas;
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId);
+      this.drag = { x: e.clientX, y: e.clientY, cx: this.cam.x, cy: this.cam.y, moved: false, button: e.button };
+    });
+    c.addEventListener('pointermove', (e) => {
+      const d = this.drag;
+      if (d) {
+        const dx = e.clientX - d.x;
+        const dy = e.clientY - d.y;
+        if (!d.moved && Math.hypot(dx, dy) > 5) {
+          d.moved = true;
+          this.finishFlight();
+          d.cx = this.cam.x + dx * this.cam.mpp;
+          d.cy = this.cam.y + dy * this.cam.mpp;
+        }
+        if (d.moved) {
+          this.cam.x = d.cx - dx * this.cam.mpp;
+          this.cam.y = d.cy - dy * this.cam.mpp;
+          this.clampCamera();
+          this.scene?.onViewChange?.();
+        }
+      }
+      this.lastPointer = this.pointerInfo(e);
+      this.scene?.onHover?.(this.lastPointer);
+      this.requestRender();
+    });
+    c.addEventListener('pointerup', (e) => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d || d.moved) return;
+      const p = this.pointerInfo(e);
+      if (d.button === 0) this.scene?.onClick?.(p);
+      else if (d.button === 2) this.scene?.onContext?.(p);
+      this.requestRender();
+    });
+    c.addEventListener('pointerleave', () => {
+      this.lastPointer = null;
+      this.scene?.onHover?.(null);
+      this.requestRender();
+    });
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const p = this.pointerInfo(e);
+        const k = e.ctrlKey ? 0.01 : e.deltaMode === 1 ? 0.05 : 0.0016;
+        this.zoomBy(Math.exp(e.deltaY * k), p.sx, p.sy);
+      },
+      { passive: false },
+    );
+  }
+
+  /** The whole region in view. */
+  regionView(): View {
+    return this.cam.fit(-REGION_HALF, -REGION_HALF, REGION_HALF, REGION_HALF, 40, 1 / 140);
+  }
+
+  static readonly MAX_MPP = MAX_MPP;
+}

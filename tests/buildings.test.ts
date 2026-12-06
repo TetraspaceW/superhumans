@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest';
+import type { Element } from '../src/core/elements';
+import type { Hero } from '../src/core/generate';
+import type { Power, PowerClass } from '../src/core/powers';
+import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, buildingsInBlock, elevation, isDoor, onRing, riverValue, type Building } from '../src/world/city';
+import { findPath, lineOfSight } from '../src/battle/nav';
+import { actionsFor, canSee, createBattle, doAction, moveProfile, standError, targetError } from '../src/battle/rules';
+import type { Battle, Unit } from '../src/battle/types';
+
+const SEED = 1234;
+let n = 0;
+const P = (cls: PowerClass, rating: number, element: Element = '山', extra: Partial<Power> = {}): Power => ({ id: `p${n++}`, cls, rating, element, desc: '', ...extra });
+const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
+
+/** A decent-sized office building with open ground on its west and east sides. */
+function findBuilding(b: Battle): Building {
+  for (let bx = 5; bx < 60; bx++) {
+    for (let by = 5; by < 60; by++) {
+      for (const bd of buildingsInBlock(bx, by, SEED)) {
+        if (bd.house || bd.x1 - bd.x0 < 20 || bd.y1 - bd.y0 < 20) continue;
+        const my = Math.floor((bd.y0 + bd.y1) / 2);
+        if (b.city.cell(bd.x0 - 2, my).kind === 'open' && b.city.cell(bd.x1 + 1, my).kind === 'open') return bd;
+      }
+    }
+  }
+  throw new Error('no building found');
+}
+
+function setup(me: Hero, foe: Hero): { b: Battle; u: Unit; v: Unit; bd: Building; my: number } {
+  const b = createBattle({ worldSeed: SEED, seed: 7, center: { x: 3_000, y: 3_000 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
+  const bd = findBuilding(b);
+  const my = Math.floor((bd.y0 + bd.y1) / 2);
+  const [u, v] = b.units;
+  return { b, u, v, bd, my };
+}
+
+const place = (u: Unit, x: number, y: number) => {
+  u.x = x;
+  u.y = y;
+};
+
+describe('city layout', () => {
+  it('buildings sit inside their blocks with doors on their walls', () => {
+    let count = 0;
+    for (let bx = -30; bx < 30; bx += 3) {
+      for (let by = -30; by < 30; by += 3) {
+        const list = buildingsInBlock(bx, by, SEED);
+        for (const bd of list) {
+          count++;
+          expect(bd.x0).toBeGreaterThanOrEqual(bx * BLOCK);
+          expect(bd.x1).toBeLessThanOrEqual((bx + 1) * BLOCK);
+          expect(bd.doors.length).toBeGreaterThanOrEqual(2);
+          for (const d of bd.doors) expect(onRing(bd, d.x, d.y) && isDoor(bd, d.x, d.y)).toBe(true);
+          for (const o of list) {
+            if (o === bd) continue;
+            const overlap = bd.x0 < o.x1 && o.x0 < bd.x1 && bd.y0 < o.y1 && o.y0 < bd.y1;
+            expect(overlap).toBe(false);
+          }
+        }
+      }
+    }
+    expect(count).toBeGreaterThan(100);
+  });
+});
+
+describe('buildings in battle', () => {
+  it('walls block line of sight, holes open it again', () => {
+    const { b, bd, my } = setup(H('A', P('Blaster', 5)), H('B', P('Blaster', 5)));
+    const west = { x: bd.x0 - 2, y: my };
+    const east = { x: bd.x1 + 1, y: my };
+    const inside = { x: bd.x0 + 3, y: my };
+    const inside2 = { x: bd.x1 - 4, y: my };
+    expect(lineOfSight(b.city, west, east)).toBe(false);
+    expect(lineOfSight(b.city, west, inside)).toBe(false);
+    expect(lineOfSight(b.city, inside, inside2)).toBe(true);
+    b.city.addHit({ x: bd.x0 + 0.5, y: my + 0.5, r: 1, square: true, dmg: 1e9 });
+    expect(b.city.cell(bd.x0, my).kind === 'rubble' || b.city.cell(bd.x0, my).kind === 'hole').toBe(true);
+    expect(lineOfSight(b.city, west, inside)).toBe(true);
+  });
+
+  it('walkers go around buildings; Brutes go through them', () => {
+    const { b, u, bd, my } = setup(H('Walker', P('Blaster', 5)), H('B', P('Blaster', 3)));
+    const from = { x: bd.x0 - 2, y: my };
+    const to = { x: bd.x1 + 1, y: my };
+    const straightCost = to.x - from.x;
+    const walk = findPath(b.city, moveProfile(u), from, to, 2_000)!;
+    expect(walk).not.toBeNull();
+    expect(walk.breaks.length).toBe(0);
+    // Around the building, or in one door and out another: never a straight line through two walls.
+    expect(walk.path.length).toBeGreaterThan(2);
+    const brute = { ...u, powers: [P('Brute', 8)] };
+    const smash = findPath(b.city, moveProfile(brute), from, to, 2_000)!;
+    expect(smash.breaks.length).toBe(2);
+    expect(smash.cost).toBe(straightCost + 2 * 2);
+    expect(standError(b, u, bd.x0, bd.y0 + 1)).toBe('Wall');
+  });
+
+  it('hiding inside: hidden from sight, but heard up close and seen by Thinkers', () => {
+    const { b, u, v, bd, my } = setup(H('Watcher', P('Blaster', 4)), H('Hider', P('Striker', 4)));
+    place(v, bd.x0 + 4, my);
+    place(u, bd.x0 - 30, my);
+    expect(canSee(b, u, v)).toBe(false);
+    place(u, bd.x0 - 1, my); // right outside the wall: close enough to hear
+    expect(canSee(b, u, v)).toBe(true);
+    place(u, bd.x0 - 30, my);
+    u.powers = [P('Thinker', 3)];
+    expect(canSee(b, u, v)).toBe(true);
+  });
+
+  it('Blasters need a clear line of fire', () => {
+    const { b, u, v, bd, my } = setup(H('Gunner', P('Blaster', 6)), H('Hider', P('Striker', 4)));
+    place(v, bd.x0 + 4, my);
+    place(u, bd.x0 - 3, my); // can hear them, can't shoot them
+    const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
+    expect(targetError(b, u, blast, { unit: v })).toBe('No line of sight');
+  });
+
+  it('Brutes punch holes in walls', () => {
+    const { b, u, bd, my } = setup(H('Wrecker', P('Brute', 6)), H('B', P('Blaster', 3)));
+    place(u, bd.x0 - 1, my);
+    const smash = actionsFor(b, u).find((a) => a.kind === 'melee')!;
+    expect(b.city.cell(bd.x0, my).kind).toBe('wall');
+    doAction(b, u, smash, { x: bd.x0, y: my });
+    expect(['hole', 'rubble']).toContain(b.city.cell(bd.x0, my).kind);
+  });
+
+  it('Shakers bring buildings down on the people inside', () => {
+    const { b, u, v, bd, my } = setup(H('Quaker', P('Shaker', 10, '地')), H('Hider', P('Brute', 10)));
+    const mx = Math.floor((bd.x0 + bd.x1) / 2);
+    place(v, mx, my);
+    place(u, bd.x0 - 200, my);
+    const hpBefore = v.health;
+    const shake = actionsFor(b, u).find((a) => a.kind === 'aoe')!;
+    const ev = doAction(b, u, shake, { x: mx, y: my });
+    expect(b.city.collapsed(bd)).toBe(true);
+    expect(ev.some((e) => e.t === 'collapse')).toBe(true);
+    expect(b.log.some((l) => l.includes('caught in the collapse'))).toBe(true);
+    expect(v.health).toBeLessThan(hpBefore);
+  });
+});
+
+describe('shorelines', () => {
+  it('no building stands on the beach or in the water', () => {
+    let coastal = 0;
+    const bad: string[] = [];
+    for (let bx = -300; bx < 300; bx += 2) {
+      for (let by = -300; by < 300; by += 2) {
+        const list = buildingsInBlock(bx, by, SEED);
+        if (!list.length) continue;
+        // Only bother with blocks near the shore or a river.
+        const e = elevation(bx * BLOCK + 50, by * BLOCK + 50, SEED);
+        if (e > SEA_LEVEL + 0.04 && riverValue(bx * BLOCK + 50, by * BLOCK + 50, SEED, 1) > RIVER_HALF_WIDTH + 0.04) continue;
+        coastal++;
+        for (const bd of list) {
+          const margin = SEA_LEVEL + (bd.house ? BEACH_MARGIN : 0);
+          for (let x = bd.x0; x < bd.x1; x++) {
+            for (let y = bd.y0; y < bd.y1; y++) {
+              const ex = elevation(x + 0.5, y + 0.5, SEED);
+              if (ex < margin || riverValue(x + 0.5, y + 0.5, SEED, 1) < RIVER_HALF_WIDTH) {
+                bad.push(`${bd.id} cell ${x},${y}`);
+                x = bd.x1;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(coastal).toBeGreaterThan(20);
+    expect(bad.slice(0, 5)).toEqual([]);
+  }, 120_000);
+});

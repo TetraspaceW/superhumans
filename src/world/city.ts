@@ -1,0 +1,257 @@
+// Geography and architecture of the city, as pure functions of (x, y, seed).
+// The tile renderer draws from these and the battle rules collide with them,
+// so what you see on the map is exactly what blocks movement and sight.
+
+import { hash2 } from '../core/rng';
+import { fbm, gridDist } from './noise';
+
+export const SEA_LEVEL = 0.43;
+export const RING_ROAD = 14_000;
+export const BLOCK = 100;
+
+export const Zone = { Rural: 0, Suburb: 1, Core: 2 } as const;
+export type Zone = (typeof Zone)[keyof typeof Zone];
+
+export const Road = { None: 0, Street: 1, Arterial: 2, Highway: 3 } as const;
+export type Road = (typeof Road)[keyof typeof Road];
+
+export function elevation(x: number, y: number, seed: number, s = 1): number {
+  const r = Math.hypot(x, y);
+  const e = fbm(x, y, seed, 30_000, Math.max(120, 2 * s), 9);
+  // Keep the centre mostly dry and let the sea creep in near the edges.
+  return e + 0.1 - 0.2 * Math.min(1, r / 55_000);
+}
+
+export function riverValue(x: number, y: number, seed: number, s: number): number {
+  return Math.abs(fbm(x + 7_000, y - 3_000, seed + 99, 22_000, Math.max(200, 2 * s), 7) - 0.5);
+}
+export const RIVER_HALF_WIDTH = 0.0045;
+/** Outside the core, land this close above sea level is beach. */
+export const BEACH_MARGIN = 0.004;
+
+function zoneAt(x: number, y: number, seed: number): Zone {
+  const r2 = x * x + y * y;
+  const d = Math.exp(-r2 / (2 * 15_000 * 15_000)) + 1.1 * (fbm(x, y, seed + 5, 14_000, 600, 5) - 0.5);
+  return d > 0.62 ? Zone.Core : d > 0.2 ? Zone.Suburb : Zone.Rural;
+}
+
+// Small caches keyed by 100 m block. Workers and the main thread each keep their own.
+const bkey = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
+let cacheSeed = NaN;
+const zoneCache = new Map<number, Zone>();
+const buildingCache = new Map<number, Building[]>();
+function checkSeed(seed: number): void {
+  if (seed === cacheSeed) return;
+  cacheSeed = seed;
+  zoneCache.clear();
+  buildingCache.clear();
+}
+
+/** Zones are decided per city block, so a block is entirely core, suburb or countryside. */
+export function blockZone(bx: number, by: number, seed: number): Zone {
+  checkSeed(seed);
+  const k = bkey(bx, by);
+  let z = zoneCache.get(k);
+  if (z === undefined) {
+    if (zoneCache.size > 400_000) zoneCache.clear();
+    z = zoneAt(bx * BLOCK + 50, by * BLOCK + 50, seed);
+    zoneCache.set(k, z);
+  }
+  return z;
+}
+
+export const zoneOf = (x: number, y: number, seed: number): Zone => blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
+
+/** Whole-kilometre parks inside the core, visible from district zoom. */
+export function bigPark(x: number, y: number, seed: number): boolean {
+  return hash2(Math.floor(x / 1_000), Math.floor(y / 1_000), seed + 41) < 0.07;
+}
+
+/** Major roads only: these are drawn at coarse zoom and cross water as bridges. */
+export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
+  const pad = s / 2;
+  if (Math.abs(Math.hypot(x, y) - RING_ROAD) < 24 + pad * 1.2) return Road.Highway;
+  if (Math.abs(x) < 24 + pad || Math.abs(y) < 24 + pad) return Road.Highway;
+  if (zone !== Zone.Rural && s <= 120) {
+    if (gridDist(x, 1_000) < 13 + pad || gridDist(y, 1_000) < 13 + pad) return Road.Arterial;
+  } else if (zone === Zone.Rural && s <= 160) {
+    if (gridDist(x, 3_000) < 5 + pad || gridDist(y, 3_000) < 5 + pad) return Road.Arterial;
+  }
+  return Road.None;
+}
+
+export function isWater(x: number, y: number, seed: number): boolean {
+  const sea = elevation(x, y, seed) < SEA_LEVEL;
+  if (!sea && riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH) return false;
+  // Highways cross anything on causeways; arterials only bridge rivers.
+  const road = majorRoadAt(x, y, zoneOf(x, y, seed), 1);
+  return !(road === Road.Highway || (road === Road.Arterial && !sea));
+}
+
+// ------------------------------------------------------------------ buildings
+
+export interface Building {
+  id: string;
+  /** Footprint in 1 m cells: [x0, x1) × [y0, y1). The outer ring of cells is wall. */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  height: number;
+  house: boolean;
+  /** Damage needed to punch a hole in a wall cell. */
+  wallHp: number;
+  /** Total damage that brings the whole building down. */
+  structHp: number;
+  /** Wall cells that are doors: passable, but closed to sight. */
+  doors: { x: number; y: number }[];
+  roof: number;
+}
+
+export const CORE_IN = 9;
+export const CORE_OUT = 91;
+export const SUBURB_IN = 6;
+
+const overlapsBand = (a0: number, a1: number, period: number, half: number): boolean =>
+  Math.floor((a1 + half) / period) * period >= a0 - half;
+
+function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number): boolean {
+  const { x0, y0, x1, y1 } = b;
+  if ((x0 < 26 && x1 > -26) || (y0 < 26 && y1 > -26)) return false;
+  const nx = Math.max(x0, Math.min(0, x1));
+  const ny = Math.max(y0, Math.min(0, y1));
+  const dmin = Math.hypot(nx, ny);
+  const dmax = Math.hypot(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1)));
+  if (dmax > RING_ROAD - 28 && dmin < RING_ROAD + 28) return false;
+  if (zone !== Zone.Rural && (overlapsBand(x0, x1, 1_000, 14) || overlapsBand(y0, y1, 1_000, 14))) return false;
+  return siteIsDry(b, zone, seed);
+}
+
+/**
+ * Is the whole footprint dry land that can be built on: no sea, no river and,
+ * outside the core, no beach? A cheap 9-point check settles most sites; ones
+ * near a shoreline or riverbank get sampled every 4 m.
+ */
+function siteIsDry(b: Building, zone: Zone, seed: number): boolean {
+  const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
+  const dry = (x: number, y: number) => elevation(x, y, seed) >= shore && riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH;
+  const xs = [b.x0 + 0.5, (b.x0 + b.x1) / 2, b.x1 - 0.5];
+  const ys = [b.y0 + 0.5, (b.y0 + b.y1) / 2, b.y1 - 0.5];
+  let near = false;
+  for (const x of xs) {
+    for (const y of ys) {
+      const e = elevation(x, y, seed);
+      const rv = riverValue(x, y, seed, 1);
+      if (e < shore || rv < RIVER_HALF_WIDTH) return false;
+      // Terrain can't change faster than this across a footprint, so anything further out is safe.
+      if (e < shore + 0.03 || rv < RIVER_HALF_WIDTH + 0.03) near = true;
+    }
+  }
+  if (!near) return true;
+  for (let x = b.x0 + 0.5; x < b.x1; x += 4) {
+    for (let y = b.y0 + 0.5; y < b.y1; y += 4) if (!dry(x, y)) return false;
+    if (!dry(x, b.y1 - 0.5)) return false;
+  }
+  for (let y = b.y0 + 0.5; y < b.y1; y += 4) if (!dry(b.x1 - 0.5, y)) return false;
+  return dry(b.x1 - 0.5, b.y1 - 0.5);
+}
+
+function addDoors(b: Building, h: number, sides: number[]): void {
+  const mx = Math.floor((b.x0 + b.x1) / 2);
+  const my = Math.floor((b.y0 + b.y1) / 2);
+  for (const side of sides) {
+    if (side === 0) b.doors.push({ x: mx - 1, y: b.y0 }, { x: mx, y: b.y0 });
+    if (side === 1) b.doors.push({ x: b.x1 - 1, y: my - 1 }, { x: b.x1 - 1, y: my });
+    if (side === 2) b.doors.push({ x: mx - 1, y: b.y1 - 1 }, { x: mx, y: b.y1 - 1 });
+    if (side === 3) b.doors.push({ x: b.x0, y: my - 1 }, { x: b.x0, y: my });
+  }
+  if (!b.doors.length) addDoors(b, h, [Math.floor(h * 4)]);
+}
+
+function makeBlock(bx: number, by: number, seed: number): Building[] {
+  const zone = blockZone(bx, by, seed);
+  if (zone === Zone.Rural) return [];
+  const ox = bx * BLOCK;
+  const oy = by * BLOCK;
+  const out: Building[] = [];
+  if (zone === Zone.Core) {
+    if (bigPark(ox + 50, oy + 50, seed)) return [];
+    const hb = hash2(bx, by, seed + 11);
+    if (hb < 0.09) return []; // park or plaza
+    const nx = 1 + Math.floor(hash2(bx, by, seed + 12) * 3);
+    const ny = 1 + Math.floor(hash2(bx, by, seed + 13) * 3);
+    const span = CORE_OUT - CORE_IN;
+    for (let ix = 0; ix < nx; ix++) {
+      for (let iy = 0; iy < ny; iy++) {
+        const hl = hash2(bx * 4 + ix, by * 4 + iy, seed + 14);
+        const height = Math.round(10 + hl * 60);
+        const b: Building = {
+          id: `${bx},${by},${ix},${iy}`,
+          x0: ox + CORE_IN + Math.round((ix * span) / nx) + 2,
+          x1: ox + CORE_IN + Math.round(((ix + 1) * span) / nx) - 2,
+          y0: oy + CORE_IN + Math.round((iy * span) / ny) + 2,
+          y1: oy + CORE_IN + Math.round(((iy + 1) * span) / ny) - 2,
+          height, house: false, wallHp: 0, structHp: 0, doors: [], roof: Math.floor(hl * 991),
+        };
+        b.wallHp = Math.round(600 + 20 * height);
+        b.structHp = Math.round(b.wallHp * Math.max(4, ((b.x1 - b.x0) * (b.y1 - b.y0)) / 60));
+        addDoors(b, hl, [0, 1, 2, 3].filter((side) => hash2(bx * 4 + ix, by * 4 + iy, seed + 50 + side) < 0.45));
+        if (clearOfRoadsAndWater(b, zone, seed)) out.push(b);
+      }
+    }
+  } else {
+    for (let ix = 0; ix < 4; ix++) {
+      for (let iy = 0; iy < 2; iy++) {
+        const h = hash2(bx * 8 + ix, by * 8 + iy, seed + 22);
+        const x0 = ox + SUBURB_IN + 22 * ix + 5 + Math.floor(h * 3);
+        const y0 = oy + SUBURB_IN + 44 * iy + 14 + Math.floor(h * 10);
+        const b: Building = {
+          id: `${bx},${by},h${ix},${iy}`, x0, y0, x1: x0 + 12, y1: y0 + 10,
+          height: 6, house: true, wallHp: 120, structHp: 600, doors: [], roof: Math.floor(h * 977),
+        };
+        addDoors(b, h, h < 0.3 ? [0, 2] : [0]);
+        if (clearOfRoadsAndWater(b, zone, seed)) out.push(b);
+      }
+    }
+  }
+  return out;
+}
+
+export function buildingsInBlock(bx: number, by: number, seed: number): Building[] {
+  checkSeed(seed);
+  const k = bkey(bx, by);
+  let list = buildingCache.get(k);
+  if (!list) {
+    if (buildingCache.size > 60_000) buildingCache.clear();
+    list = makeBlock(bx, by, seed);
+    buildingCache.set(k, list);
+  }
+  return list;
+}
+
+/** The building whose footprint contains the point (x, y), if any. */
+export function buildingAt(x: number, y: number, seed: number): Building | null {
+  const list = buildingsInBlock(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
+  for (const b of list) if (x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) return b;
+  return null;
+}
+
+/** Is cell (x, y) on the building's outer ring (its walls)? */
+export const onRing = (b: Building, x: number, y: number): boolean =>
+  x === b.x0 || y === b.y0 || x === b.x1 - 1 || y === b.y1 - 1;
+
+export const isDoor = (b: Building, x: number, y: number): boolean => b.doors.some((d) => d.x === x && d.y === y);
+
+/** Every building whose footprint overlaps the rectangle [x0, x1] × [y0, y1]. */
+export function buildingsInRect(x0: number, y0: number, x1: number, y1: number, seed: number, limit = Infinity): Building[] {
+  const out: Building[] = [];
+  for (let by = Math.floor(y0 / BLOCK); by <= Math.floor(y1 / BLOCK); by++) {
+    for (let bx = Math.floor(x0 / BLOCK); bx <= Math.floor(x1 / BLOCK); bx++) {
+      for (const b of buildingsInBlock(bx, by, seed)) {
+        if (b.x1 > x0 && b.x0 <= x1 && b.y1 > y0 && b.y0 <= y1) out.push(b);
+        if (out.length >= limit) return out;
+      }
+    }
+  }
+  return out;
+}

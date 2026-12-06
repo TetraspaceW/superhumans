@@ -1,0 +1,1257 @@
+import { ELEMENT_INFO } from '../core/elements';
+import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
+import { aiTurn, runUnit } from '../battle/ai';
+import { flood, type PathResult } from '../battle/nav';
+import { touchesRect } from '../battle/structures';
+import { buildingsInRect, type Building } from '../world/city';
+import {
+  actionsFor, approachAndAct, approachFor, beginTurn, classSymbol, doAction, effectivePowers, endTurn,
+  findStandable, hpOf, moveProfile, moveUnit, primaryPower, routeTo, standError, unitById, unitStats, visibleTo,
+} from '../battle/rules';
+import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
+import { easeInOut, type View } from '../render/camera';
+import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
+import type { MapView, PointerInfo, Scene } from '../render/mapview';
+import { TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
+import { elementBadge, powerChip } from './cards';
+import { clear, h, toast } from './dom';
+
+interface Display {
+  x: number;
+  y: number;
+  health: number;
+  down: boolean;
+  hidden: boolean;
+  /** Whether the player could see this unit when the action began. */
+  vis: boolean;
+}
+
+type Mode = { kind: 'move' } | { kind: 'action'; a: ActionDef };
+
+export interface BattleOutcome {
+  winner: Team | null;
+  retreated: boolean;
+  battle: Battle;
+}
+
+interface Placed {
+  u: Unit;
+  sx: number;
+  sy: number;
+  r: number;
+}
+
+interface Cluster {
+  sx: number;
+  sy: number;
+  members: Placed[];
+}
+
+const STATUS_NAMES: Record<Status['kind'], string> = {
+  burn: 'Burning', mire: 'Mired', stun: 'Stunned', shield: 'Shield', suppress: 'Suppressed', empower: 'Empowered', exposed: 'Exposed',
+};
+
+const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
+
+export class BattleScreen implements Scene {
+  private b: Battle;
+  private view: MapView;
+  private onEnd: (o: BattleOutcome) => void;
+  private hud: HTMLElement;
+  private els!: {
+    turn: HTMLElement; zoom: HTMLElement; squad: HTMLElement; panel: HTMLElement; log: HTMLElement;
+    tip: HTMLElement; end: HTMLButtonElement; banner: HTMLElement;
+  };
+  private selected: Unit | null = null;
+  private mode: Mode = { kind: 'move' };
+  private previewAction: ActionDef | null = null;
+  private hover: PointerInfo | null = null;
+  private busy = false;
+  private skipping = false;
+  private ended = false;
+  private display: Map<string, Display> | null = null;
+  private craterCount: number;
+  private clusters: Cluster[] = [];
+  private craterBorn = new Map<Crater, number>();
+  /** During playback, how many structural hits the map shows so far. */
+  private structShown = 0;
+  private visCache = { v: -1, map: new Map<string, boolean>() };
+  private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null } | null = null;
+  private reachCache: { key: string; img: HTMLCanvasElement | null; x0: number; y0: number; size: number } | null = null;
+  private holeCache = new Map<string, { n: number; holes: P[] }>();
+  private shareCache = new Map<string, number>();
+  private hintCache: { key: string; text: string } | null = null;
+  private rubble: CanvasPattern | null = null;
+  cinematic = true;
+
+  constructor(view: MapView, battle: Battle, onEnd: (o: BattleOutcome) => void) {
+    this.view = view;
+    this.b = battle;
+    this.onEnd = onEnd;
+    this.craterCount = battle.craters.length;
+    this.hud = this.buildHud();
+    document.body.append(this.hud);
+    view.scene = this;
+  }
+
+  destroy(): void {
+    this.hud.remove();
+    if (this.view.scene === this) this.view.scene = null;
+  }
+
+  async start(): Promise<void> {
+    this.view.cam.set(this.view.regionView());
+    this.renderHud();
+    this.banner(`Turn ${this.b.turn} · Your move`);
+    await new Promise((r) => setTimeout(r, 500));
+    const pts = this.b.units.filter((u) => this.shown(u)).map((u) => center(u));
+    await this.view.flyTo(this.view.fitPoints(pts, 170, 1 / 30), { maxMs: 2600 });
+    this.selectNext();
+  }
+
+  // ---------------------------------------------------------------- state helpers
+
+  private canPlay(): boolean {
+    return !this.busy && !this.ended && this.b.active === 0 && this.b.winner === null;
+  }
+
+  private disp(u: Unit): Display | undefined {
+    if (this.display) return this.display.get(u.id);
+    return { x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: true };
+  }
+
+  /** Can the player see this unit right now? Cached until the battle state changes. */
+  private visible(u: Unit): boolean {
+    if (this.visCache.v !== this.b.version) this.visCache = { v: this.b.version, map: new Map() };
+    let v = this.visCache.map.get(u.id);
+    if (v === undefined) {
+      v = visibleTo(this.b, 0, u);
+      this.visCache.map.set(u.id, v);
+    }
+    return v;
+  }
+
+  private shown(u: Unit): boolean {
+    const d = this.disp(u);
+    if (!d || d.down) return false;
+    if (u.team === 0) return true;
+    return (this.display ? d.vis : false) || this.visible(u);
+  }
+
+  private capture(): Map<string, Display> {
+    const m = new Map<string, Display>();
+    for (const u of this.b.units) {
+      m.set(u.id, { x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: u.team === 0 || this.visible(u) });
+    }
+    this.structShown = this.b.city.hits.length;
+    return m;
+  }
+
+  private tokenRadius(u: Unit): number {
+    const body = u.changed ? 1.1 : u.kind === 'minion' ? 0.35 : 0.45;
+    const r = Math.min(70, Math.max(u.kind === 'minion' || u.kind === 'turret' ? 10 : 14, body / this.view.cam.mpp));
+    return r;
+  }
+
+  // ---------------------------------------------------------------- scene: drawing
+
+  craters(): Crater[] {
+    const list = this.display ? this.b.craters.slice(0, this.craterCount) : this.b.craters;
+    if (!this.craterBorn.size) return list;
+    const now = performance.now();
+    const grow = 1100 / this.view.speed;
+    return list.map((c) => {
+      const born = this.craterBorn.get(c);
+      if (born === undefined) return c;
+      const t = (now - born) / grow;
+      if (t >= 1) {
+        this.craterBorn.delete(c);
+        return c;
+      }
+      return { ...c, r: c.r * (1 - Math.pow(1 - t, 3)) };
+    });
+  }
+
+  animating(): boolean {
+    return this.selected !== null;
+  }
+
+  onViewChange(): void {
+    this.updateZoomBar();
+    this.updateTip();
+  }
+
+  drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
+    const cam = v.cam;
+    this.drawStructures(ctx);
+    if (this.canPlay() && this.selected && this.selected.team === 0 && !this.selected.down) this.drawOverlays(ctx);
+
+    // Where enemies were last seen, if they've slipped out of sight.
+    for (const [id, s] of this.b.lastSeen[0]) {
+      const u = unitById(this.b, id);
+      if (!u || this.shown(u)) continue;
+      drawToken(ctx, cam.sx(s.x + 0.5), cam.sy(s.y + 0.5), {
+        r: 12, fill: '#555b66', ring: TEAM_COLORS[1], symbol: '?', alpha: 0.5, dashed: true, label: `${u.name} (last seen)`,
+      });
+    }
+
+    const placed: Placed[] = [];
+    for (const u of this.b.units) {
+      if (!this.shown(u)) continue;
+      const d = this.disp(u)!;
+      placed.push({ u, sx: cam.sx(d.x + 0.5), sy: cam.sy(d.y + 0.5), r: this.tokenRadius(u) });
+    }
+    // Zoomed out, tint the macro cells that hold units so the grid reads as a board.
+    const size = v.snapLevel().size;
+    if (size > 1) {
+      const tinted = new Set<string>();
+      for (const { u } of placed) {
+        const d = this.disp(u)!;
+        const cx = Math.floor(d.x / size);
+        const cy = Math.floor(d.y / size);
+        const key = `${u.team}:${cx}:${cy}`;
+        if (tinted.has(key)) continue;
+        tinted.add(key);
+        ctx.fillStyle = u.team === 0 ? 'rgba(77,163,255,0.16)' : 'rgba(255,77,94,0.16)';
+        ctx.fillRect(cam.sx(cx * size), cam.sy(cy * size), size / cam.mpp, size / cam.mpp);
+      }
+    }
+    // Merge tokens that overlap on screen into stacks: zoomed out, a squad is one marker.
+    const clusters: Cluster[] = [];
+    const order = (p: Placed) => (p.u === this.selected ? -1 : p.u.kind === 'hero' ? 0 : 1);
+    placed.sort((a, b) => order(a) - order(b));
+    for (const p of placed) {
+      const c = clusters.find((c) => Math.hypot(c.sx - p.sx, c.sy - p.sy) < p.r + 12);
+      if (c) c.members.push(p);
+      else clusters.push({ sx: p.sx, sy: p.sy, members: [p] });
+    }
+    this.clusters = clusters;
+    const zoomedIn = cam.mpp < 1 / 25;
+    for (const c of [...clusters].reverse()) {
+      if (c.members.length > 1) {
+        const counts: [number, number] = [0, 0];
+        for (const m of c.members) counts[m.u.team]++;
+        const sel = c.members.find((m) => m.u === this.selected);
+        drawStack(ctx, c.sx, c.sy, counts, sel ? sel.u.name : undefined, now);
+        continue;
+      }
+      const { u, sx, sy, r } = c.members[0];
+      const d = this.disp(u)!;
+      const prim = primaryPower(u);
+      const flags = [hasS(u, 'stun') ? '⚡' : '', hasS(u, 'burn') ? '🔥' : '', hasS(u, 'suppress') ? '−' : '', hasS(u, 'empower') ? '+' : '', hasS(u, 'exposed') ? '◎' : ''].join('');
+      drawToken(ctx, sx, sy, {
+        r,
+        fill: ELEMENT_INFO[prim.element].color,
+        ring: TEAM_COLORS[u.team],
+        symbol: classSymbol(u),
+        square: u.kind === 'turret',
+        dashed: d.hidden,
+        alpha: d.hidden ? 0.6 : 1,
+        selected: u === this.selected,
+        hp: d.health,
+        label: zoomedIn || u === this.selected || this.hoverUnit() === u ? u.name : undefined,
+        badge: u.team === 0 && this.b.active === 0 && !u.acted ? '●' : undefined,
+        dim: u.team === 0 && u.acted && u.moveLeft < 1,
+        inside: !!this.b.city.inside(Math.round(d.x), Math.round(d.y)),
+        now,
+      });
+      if (flags) {
+        ctx.font = '12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(flags, sx, sy - r - 9);
+      }
+    }
+  }
+
+  private square(ctx: CanvasRenderingContext2D, p: P, R: number, fill: string, stroke: string, dashed = false, label?: string): void {
+    const cam = this.view.cam;
+    const lim = 1e5;
+    const x0 = Math.max(-lim, cam.sx(p.x - R));
+    const y0 = Math.max(-lim, cam.sy(p.y - R));
+    const x1 = Math.min(lim, cam.sx(p.x + R + 1));
+    const y1 = Math.min(lim, cam.sy(p.y + R + 1));
+    ctx.fillStyle = fill;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    if (dashed) ctx.setLineDash([8, 6]);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.setLineDash([]);
+    if (label && x0 > -50 && y0 > -50) {
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = stroke;
+      ctx.fillText(label, Math.max(6, x0 + 4), Math.max(16, y0 - 4));
+    }
+  }
+
+  /** Damaged buildings: rubble where they've collapsed, holes where walls are breached. */
+  private drawStructures(ctx: CanvasRenderingContext2D): void {
+    const city = this.b.city;
+    const upto = this.display ? this.structShown : city.hits.length;
+    if (!upto) return;
+    const cam = this.view.cam;
+    const x0 = cam.wx(0);
+    const x1 = cam.wx(cam.w);
+    const y0 = cam.wy(0);
+    const y1 = cam.wy(cam.h);
+    if (cam.mpp > 4) {
+      // Zoomed out, buildings are a few pixels: wash big blast zones in rubble instead.
+      for (let i = 0; i < upto; i++) {
+        const h = city.hits[i];
+        if (h.r < 150 || h.x + h.r < x0 || h.x - h.r > x1 || h.y + h.r < y0 || h.y - h.r > y1) continue;
+        const f = this.rubbleShare(i, upto);
+        if (f < 0.05) continue;
+        ctx.globalAlpha = 0.6 * f;
+        ctx.fillStyle = '#5d554c';
+        ctx.beginPath();
+        if (h.square) ctx.rect(cam.sx(h.x - h.r), cam.sy(h.y - h.r), (2 * h.r) / cam.mpp, (2 * h.r) / cam.mpp);
+        else ctx.arc(cam.sx(h.x), cam.sy(h.y), h.r / cam.mpp, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      return;
+    }
+    const found = new Map<string, Building>();
+    for (let i = 0; i < upto && found.size < 6000; i++) {
+      const h = city.hits[i];
+      const hx0 = Math.max(x0, h.x - h.r);
+      const hx1 = Math.min(x1, h.x + h.r);
+      const hy0 = Math.max(y0, h.y - h.r);
+      const hy1 = Math.min(y1, h.y + h.r);
+      if (hx0 > hx1 || hy0 > hy1) continue;
+      for (const bd of buildingsInRect(hx0, hy0, hx1, hy1, city.seed, 6000)) if (touchesRect(h, bd)) found.set(bd.id, bd);
+    }
+    const px = 1 / cam.mpp;
+    for (const bd of found.values()) {
+      const sx = cam.sx(bd.x0);
+      const sy = cam.sy(bd.y0);
+      if (city.collapsed(bd, upto)) {
+        ctx.fillStyle = px < 0.5 ? '#5d554c' : (this.rubblePattern(ctx) ?? '#5d554c');
+        ctx.fillRect(sx - px, sy - px, (bd.x1 - bd.x0 + 2) * px, (bd.y1 - bd.y0 + 2) * px);
+        continue;
+      }
+      if (px < 1.2) continue;
+      ctx.fillStyle = '#1e1a17';
+      for (const c of this.holes(bd, upto)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
+    }
+  }
+
+  /** Roughly what share of the buildings under hit i have collapsed (sampled, cached). */
+  private rubbleShare(i: number, upto: number): number {
+    const key = `${i}:${upto}`;
+    const cached = this.shareCache.get(key);
+    if (cached !== undefined) return cached;
+    const city = this.b.city;
+    const h = city.hits[i];
+    let n = 0;
+    let fell = 0;
+    for (let k = 0; k < 40; k++) {
+      // Deterministic spread of sample points over the zone.
+      const a = (k * 2.399963) % (Math.PI * 2);
+      const r = h.r * Math.sqrt((k + 0.5) / 40) * (h.square ? 1.2 : 1);
+      const bx = Math.floor((h.x + Math.cos(a) * r) / 100);
+      const by = Math.floor((h.y + Math.sin(a) * r) / 100);
+      for (const bd of buildingsInRect(bx * 100, by * 100, bx * 100 + 99, by * 100 + 99, city.seed)) {
+        if (!touchesRect(h, bd)) continue;
+        n++;
+        if (city.collapsed(bd, upto)) fell++;
+      }
+    }
+    const share = n ? fell / n : 0;
+    this.shareCache.set(key, share);
+    return share;
+  }
+
+  private holes(bd: Building, upto: number): P[] {
+    const cached = this.holeCache.get(bd.id);
+    if (cached && cached.n === upto) return cached.holes;
+    const city = this.b.city;
+    const holes: P[] = [];
+    const check = (x: number, y: number) => {
+      if (city.wallBroken(bd, x, y, upto)) holes.push({ x, y });
+    };
+    for (let x = bd.x0; x < bd.x1; x++) {
+      check(x, bd.y0);
+      check(x, bd.y1 - 1);
+    }
+    for (let y = bd.y0 + 1; y < bd.y1 - 1; y++) {
+      check(bd.x0, y);
+      check(bd.x1 - 1, y);
+    }
+    this.holeCache.set(bd.id, { n: upto, holes });
+    return holes;
+  }
+
+  private rubblePattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+    if (!this.rubble) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#5a524a';
+      g.fillRect(0, 0, 64, 64);
+      let seed = 7;
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < 90; i++) {
+        g.fillStyle = rnd() < 0.5 ? '#3d3833' : '#7a736b';
+        const w = 2 + rnd() * 7;
+        g.fillRect(rnd() * 64, rnd() * 64, w, w * (0.4 + rnd()));
+      }
+      this.rubble = ctx.createPattern(c, 'repeat');
+    }
+    // Anchor the texture to the ground (64 px = 8 m) so it doesn't swim when panning.
+    const cam = this.view.cam;
+    const k = 8 / 64 / cam.mpp;
+    this.rubble?.setTransform(new DOMMatrix([k, 0, 0, k, cam.sx(0), cam.sy(0)]));
+    return this.rubble;
+  }
+
+  /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */
+  private reachImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; size: number } | null {
+    if (u.moveLeft < 1) return null;
+    const prof = moveProfile(u);
+    if (prof.fly || u.moveLeft > 160) return null;
+    const key = `${u.id}:${this.b.version}:${u.moveLeft}`;
+    if (this.reachCache?.key !== key) {
+      const f = flood(this.b.city, prof, u, u.moveLeft);
+      const c = document.createElement('canvas');
+      c.width = c.height = f.size;
+      const g = c.getContext('2d')!;
+      const img = g.createImageData(f.size, f.size);
+      // Reachable cells get a light tint; cells in range but cut off by walls or water are shaded.
+      for (let i = 0; i < f.cost.length; i++) {
+        const ok = f.cost[i] >= 0;
+        img.data[i * 4] = ok ? 77 : 8;
+        img.data[i * 4 + 1] = ok ? 163 : 10;
+        img.data[i * 4 + 2] = ok ? 255 : 16;
+        img.data[i * 4 + 3] = ok ? 34 : 96;
+      }
+      g.putImageData(img, 0, 0);
+      this.reachCache = { key, img: c, x0: f.x0, y0: f.y0, size: f.size };
+    }
+    const r = this.reachCache!;
+    return r.img ? { img: r.img, x0: r.x0, y0: r.y0, size: r.size } : null;
+  }
+
+  private drawOverlays(ctx: CanvasRenderingContext2D): void {
+    const u = this.selected!;
+    const cam = this.view.cam;
+    const a = this.mode.kind === 'action' ? this.mode.a : this.previewAction;
+    if (!a) {
+      if (u.moveLeft >= 1) {
+        const reach = this.reachImage(u);
+        if (reach) {
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.size / cam.mpp, reach.size / cam.mpp);
+          ctx.imageSmoothingEnabled = true;
+          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `move ${formatMeters(u.moveLeft)} · walls in the way`);
+        } else {
+          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `move ${formatMeters(u.moveLeft)}${moveProfile(u).fly ? ' · flies over buildings' : ''}`);
+        }
+      }
+    } else if (a.target !== 'self') {
+      if (u.moveLeft >= 1) this.square(ctx, u, Math.floor(u.moveLeft) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, `reach (move + ${a.label})`);
+      this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, `${a.label} · ${formatMeters(a.range)}${a.kind === 'ranged' ? ' · needs line of sight' : ''}`);
+    }
+    if (!this.hover || this.hoverUnit()) return;
+    if (!a) {
+      const m = this.moveInfo(this.hover);
+      if (!m) return;
+      const ok = !m.err;
+      const size = this.view.snapLevel().size;
+      const cx = Math.floor(this.hover.wx / size) * size;
+      const cy = Math.floor(this.hover.wy / size) * size;
+      ctx.fillStyle = ok ? 'rgba(130,195,255,0.18)' : 'rgba(255,90,90,0.15)';
+      ctx.fillRect(cam.sx(cx), cam.sy(cy), size / cam.mpp, size / cam.mpp);
+      const to = center(m.dest);
+      const pts = m.route ? m.route.path.map(center) : [center(u), to];
+      ctx.strokeStyle = ok ? 'rgba(200,230,255,0.9)' : 'rgba(255,120,120,0.9)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      pts.forEach((q, i) => (i ? ctx.lineTo(cam.sx(q.x), cam.sy(q.y)) : ctx.moveTo(cam.sx(q.x), cam.sy(q.y))));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(cam.sx(to.x), cam.sy(to.y), 5, 0, Math.PI * 2);
+      ctx.fillStyle = ok ? '#cfe6ff' : '#ff8080';
+      ctx.fill();
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const breaks = m.route?.breaks.length ?? 0;
+      const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}` : m.err!;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.strokeText(text, cam.sx(to.x) + 10, cam.sy(to.y));
+      ctx.fillText(text, cam.sx(to.x) + 10, cam.sy(to.y));
+    } else if (a.kind === 'aoe') {
+      const p = this.view.snap(this.hover.wx, this.hover.wy);
+      this.square(ctx, p, a.radius ?? 1, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * (a.radius ?? 1) + 1)}`);
+    }
+  }
+
+  /** Where clicking here would send the selected unit, and by what route. */
+  private moveInfo(p: PointerInfo): { dest: P; route: PathResult | null; err: string | null } | null {
+    const u = this.selected;
+    if (!u || u.moveLeft < 1) return null;
+    const R = Math.floor(u.moveLeft);
+    const s = this.view.snap(p.wx, p.wy);
+    const dest = { x: Math.max(u.x - R, Math.min(u.x + R, s.x)), y: Math.max(u.y - R, Math.min(u.y + R, s.y)) };
+    if (dest.x === u.x && dest.y === u.y) return null;
+    const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}`;
+    if (this.moveCache?.key === key) return this.moveCache;
+    let err = standError(this.b, u, dest.x, dest.y);
+    let route: PathResult | null = null;
+    if (!err) {
+      route = routeTo(this.b, u, dest);
+      if (!route) err = 'No route this turn';
+    }
+    this.moveCache = { key, dest, route, err };
+    return this.moveCache;
+  }
+
+  // ---------------------------------------------------------------- scene: input
+
+  private hitTest(sx: number, sy: number): Cluster | null {
+    for (const c of this.clusters) {
+      const r = c.members.length > 1 ? 18 : c.members[0].r + 3;
+      if (Math.hypot(c.sx - sx, c.sy - sy) <= r) return c;
+    }
+    return null;
+  }
+
+  private hoverUnit(): Unit | null {
+    if (!this.hover) return null;
+    const c = this.hitTest(this.hover.sx, this.hover.sy);
+    return c && c.members.length === 1 ? c.members[0].u : null;
+  }
+
+  onHover(p: PointerInfo | null): void {
+    this.hover = p;
+    this.updateTip();
+  }
+
+  onContext(): void {
+    if (this.mode.kind === 'action') this.mode = { kind: 'move' };
+    else this.selected = null;
+    this.renderHud();
+  }
+
+  onClick(p: PointerInfo): void {
+    if (this.busy) {
+      this.skip();
+      return;
+    }
+    if (this.ended) return;
+    const hit = this.hitTest(p.sx, p.sy);
+    if (hit && hit.members.length > 1) {
+      void this.view.flyTo(this.view.fitPoints(hit.members.map((m) => center(m.u)), 180, 1 / 40), { maxMs: 1200 });
+      return;
+    }
+    const target = hit?.members[0].u;
+    const u = this.selected;
+    const mine = u && u.team === 0 && this.canPlay();
+
+    if (this.mode.kind === 'action' && mine) {
+      const a = this.mode.a;
+      const cx = Math.floor(p.wx);
+      const cy = Math.floor(p.wy);
+      const wall = ['wall', 'door'].includes(this.b.city.cell(cx, cy).kind);
+      if (a.target === 'point') {
+        const pt = target ? { x: target.x, y: target.y } : this.view.snap(p.wx, p.wy);
+        void this.tryAction(a, pt);
+      } else if (target) {
+        void this.tryAction(a, { unit: target });
+      } else if ((a.kind === 'melee' || a.kind === 'ranged') && wall) {
+        void this.tryAction(a, { x: cx, y: cy });
+      } else {
+        toast(a.kind === 'melee' || a.kind === 'ranged' ? 'Pick an enemy — or zoom in and pick a wall to smash' : 'Pick a target', 'warn');
+      }
+      return;
+    }
+    if (target) {
+      if (target.team === 0 || !mine) this.select(target);
+      else this.autoAttack(target);
+      return;
+    }
+    if (mine) {
+      const m = this.moveInfo(p);
+      if (!m) return;
+      if (m.route) {
+        const route = m.route;
+        void this.perform(() => moveUnit(this.b, u, m.dest, route));
+        return;
+      }
+      // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
+      const R = Math.floor(u.moveLeft);
+      const spot = m.err === 'No route this turn' ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
+      const route = spot && routeTo(this.b, u, spot);
+      if (!spot || !route) {
+        toast(m.err ?? 'Nowhere to stand there', 'warn');
+        return;
+      }
+      void this.perform(() => moveUnit(this.b, u, spot, route));
+    }
+  }
+
+  private autoAttack(target: Unit): void {
+    const u = this.selected!;
+    if (u.acted) {
+      toast(`${u.name} has already acted this turn`, 'warn');
+      return;
+    }
+    const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target));
+    if (!options.length) {
+      toast(`${target.name} is out of reach this turn${this.b.city.inside(target.x, target.y) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
+      return;
+    }
+    const best = options.reduce((x, y) => (damageFor(y.rating) * (y.mult ?? 1) > damageFor(x.rating) * (x.mult ?? 1) ? y : x));
+    void this.tryAction(best, { unit: target });
+  }
+
+  private async tryAction(a: ActionDef, t: Target): Promise<void> {
+    const u = this.selected!;
+    const tp = t.unit ?? (t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null);
+    if (tp && !approachFor(this.b, u, a, tp)) {
+      toast(a.kind === 'ranged' ? 'No clear line of fire within reach this turn' : 'Out of reach this turn', 'warn');
+      return;
+    }
+    this.mode = { kind: 'move' };
+    await this.perform(() => approachAndAct(this.b, u, a, t));
+  }
+
+  onKey(e: KeyboardEvent): boolean {
+    if (e.key === 'Escape') {
+      this.onContext();
+      return true;
+    }
+    if (e.key === 'Enter') {
+      void this.endTurn();
+      return true;
+    }
+    if (e.key === 'Tab') {
+      this.selectNext();
+      return true;
+    }
+    if (e.key === ' ') {
+      if (this.busy) this.skip();
+      else if (this.selected) void this.focus(this.selected);
+      return true;
+    }
+    if (e.key === 'f' || e.key === 'F') {
+      void this.fitAll();
+      return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- flow
+
+  private select(u: Unit | null): void {
+    this.selected = u;
+    this.mode = { kind: 'move' };
+    this.previewAction = null;
+    this.renderHud();
+  }
+
+  private selectNext(): void {
+    const mine = this.b.units.filter((u) => u.team === 0 && !u.down);
+    if (!mine.length) return;
+    const ready = mine.filter((u) => !u.acted || u.moveLeft >= 1);
+    const list = ready.length ? ready : mine;
+    const i = this.selected ? list.indexOf(this.selected) : -1;
+    const next = list[(i + 1) % list.length];
+    this.select(next);
+    void this.focus(next);
+  }
+
+  private async focus(u: Unit): Promise<void> {
+    const cam = this.view.cam;
+    const sx = cam.sx(u.x);
+    const sy = cam.sy(u.y);
+    const onScreen = sx > 60 && sy > 60 && sx < cam.w - 60 && sy < cam.h - 60;
+    // Frame the unit with its movement square visible.
+    const R = Math.max(4, u.moveLeft);
+    const want = this.view.fitPoints([{ x: u.x - R, y: u.y - R }, { x: u.x + R, y: u.y + R }], 120, 1 / 40);
+    if (onScreen && cam.mpp < want.mpp * 3 && cam.mpp > want.mpp / 6) return;
+    await this.view.flyTo(want, { maxMs: 1300 });
+  }
+
+  private async fitAll(): Promise<void> {
+    const pts = this.b.units.filter((u) => this.shown(u)).map((u) => center(u));
+    if (pts.length) await this.view.flyTo(this.view.fitPoints(pts, 140, 1 / 30), { maxMs: 1400 });
+  }
+
+  private skip(): void {
+    this.skipping = true;
+    this.view.finishFlight();
+  }
+
+  /** Run a rules mutation, then animate its events. */
+  private async run(fn: () => BattleEvent[] | undefined): Promise<void> {
+    const snap = this.capture();
+    const events = fn() ?? [];
+    await this.play(events, snap);
+  }
+
+  private async perform(fn: () => BattleEvent[]): Promise<void> {
+    if (!this.canPlay()) return;
+    this.busy = true;
+    this.updateTip();
+    this.renderHud();
+    try {
+      await this.run(fn);
+    } catch (err) {
+      toast((err as Error).message, 'warn');
+    }
+    this.busy = false;
+    this.renderHud();
+    this.checkEnd();
+  }
+
+  async endTurn(): Promise<void> {
+    if (!this.canPlay()) return;
+    this.mode = { kind: 'move' };
+    this.previewAction = null;
+    this.busy = true;
+    this.updateTip();
+    this.renderHud();
+    this.banner('Enemy turn');
+    await this.run(() => endTurn(this.b));
+    const gen = aiTurn(this.b, 1);
+    while (this.b.winner === null) {
+      const snap = this.capture();
+      const step = gen.next();
+      if (step.done) break;
+      await this.play(step.value, snap);
+    }
+    if (this.b.winner === null) {
+      await this.run(() => beginTurn(this.b, 0));
+      this.banner(`Turn ${this.b.turn} · Your move`);
+    }
+    this.busy = false;
+    this.renderHud();
+    this.checkEnd();
+    if (!this.ended) this.selectNext();
+  }
+
+  private retreat(): void {
+    if (this.ended || this.busy) return;
+    this.ended = true;
+    this.onEnd({ winner: 1, retreated: true, battle: this.b });
+  }
+
+  private checkEnd(): void {
+    if (this.ended || this.b.winner === null) return;
+    this.ended = true;
+    this.renderHud();
+    this.banner(this.b.winner === 0 ? 'Victory' : 'Defeat');
+    setTimeout(() => this.onEnd({ winner: this.b.winner, retreated: false, battle: this.b }), 1400);
+  }
+
+  // ---------------------------------------------------------------- playback
+
+  private cine(): boolean {
+    return this.cinematic && !this.skipping;
+  }
+
+  private wait(ms: number): Promise<void> {
+    if (this.skipping) return Promise.resolve();
+    return new Promise((r) => setTimeout(r, ms / this.view.speed));
+  }
+
+  private tween(ms: number, f: (t: number) => void): Promise<void> {
+    if (this.skipping) {
+      f(1);
+      return Promise.resolve();
+    }
+    const dur = ms / this.view.speed;
+    return new Promise((res) => {
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - t0) / dur);
+        f(this.skipping ? 1 : easeInOut(t));
+        this.view.requestRender();
+        if (t < 1 && !this.skipping) requestAnimationFrame(step);
+        else res();
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  /** Move the camera so all points are in a comfortable frame, if they aren't already. */
+  private async frame(points: P[], minMpp: number): Promise<void> {
+    if (!this.cine()) return;
+    const cam = this.view.cam;
+    const want: View = this.view.fitPoints(points, 150, minMpp);
+    const allIn = points.every((p) => {
+      const x = cam.sx(p.x);
+      const y = cam.sy(p.y);
+      return x > 70 && y > 70 && x < cam.w - 70 && y < cam.h - 70;
+    });
+    if (allIn && cam.mpp <= want.mpp * 4) return;
+    await this.view.flyTo(want, { maxMs: 1700 });
+  }
+
+  /** Hide log lines about enemies the player can't see; anonymise unseen attackers. */
+  private redact(text: string, ids: string[], snap: Map<string, Display>): string | null {
+    if (!ids.length) return text;
+    const units = ids.map((id) => unitById(this.b, id)).filter((u): u is Unit => !!u);
+    const visible = units.map((u) => this.seen(u, snap.get(u.id)));
+    if (!visible.some(Boolean)) return null;
+    if (!visible[0] && units[0]) return text.replace(units[0].name, 'Something unseen');
+    return text;
+  }
+
+  private seen(u: Unit, d: Display | undefined): boolean {
+    return u.team === 0 || !!d?.vis || visibleTo(this.b, 0, u);
+  }
+
+  private async play(events: BattleEvent[], snap: Map<string, Display>): Promise<void> {
+    this.display = snap;
+    const cam = this.view.cam;
+    let rating = 3;
+    for (const e of events) {
+      switch (e.t) {
+        case 'log': {
+          const text = this.redact(e.text, e.ids ?? [], snap);
+          if (text) this.appendLog(text);
+          break;
+        }
+        case 'move':
+        case 'knockback': {
+          const u = unitById(this.b, e.id);
+          const d = snap.get(e.id);
+          if (!u || !d) break;
+          if (!this.seen(u, d)) {
+            d.x = e.to.x;
+            d.y = e.to.y;
+            break;
+          }
+          const pts = e.t === 'move' && e.path ? e.path : [e.from, e.to];
+          const wpts = pts.map(center);
+          await this.frame(wpts, e.t === 'knockback' ? 1 / 8 : 1 / 25);
+          const lens = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y));
+          const total = lens.reduce((x, y) => x + y, 0) || 1;
+          this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : TEAM_COLORS[u.team]));
+          await this.tween(Math.min(1100, 260 + (total / cam.mpp) * 0.9) * (e.t === 'knockback' ? 0.6 : 1), (t) => {
+            let along = t * total;
+            for (let i = 0; i < lens.length; i++) {
+              if (along <= lens[i] || i === lens.length - 1) {
+                const k = lens[i] ? Math.min(1, along / lens[i]) : 1;
+                d.x = pts[i].x + (pts[i + 1].x - pts[i].x) * k;
+                d.y = pts[i].y + (pts[i + 1].y - pts[i].y) * k;
+                return;
+              }
+              along -= lens[i];
+            }
+          });
+          if (e.t === 'knockback') this.view.shake(8);
+          break;
+        }
+        case 'attack': {
+          rating = e.rating;
+          const u = unitById(this.b, e.id);
+          const tgt = e.targetId ? unitById(this.b, e.targetId) : undefined;
+          if (!u) break;
+          if (!this.seen(u, snap.get(u.id)) && !(tgt && tgt.team === 0)) break;
+          const from = center(e.from);
+          const at = center(e.at);
+          const color = e.element ? ELEMENT_INFO[e.element].color : '#ffffff';
+          const self = e.kind === 'summon' || e.kind === 'turret' || e.kind === 'vanish' || e.kind === 'breaker' || e.kind === 'changer';
+          if (this.cine()) {
+            if (e.kind === 'melee') {
+              // The money shot: whatever the scale of the approach, the hit lands at arm's reach.
+              await this.view.flyTo({ x: (from.x + at.x) / 2, y: (from.y + at.y) / 2, mpp: 1 / 56 }, { maxMs: 2200 });
+            } else if (e.kind === 'aoe') {
+              const R = (e.radius ?? 1) * 1.3;
+              await this.frame([{ x: at.x - R, y: at.y - R }, { x: at.x + R, y: at.y + R }, from], 1 / 20);
+            } else if (self) {
+              await this.frame([{ x: from.x - 6, y: from.y - 6 }, { x: from.x + 6, y: from.y + 6 }], 1 / 25);
+            } else {
+              await this.frame([from, at], 1 / 25);
+            }
+          }
+          this.view.addEffect(floatText(from, e.label, color, 13, 1000, 14));
+          const d = snap.get(u.id);
+          switch (e.kind) {
+            case 'melee':
+              if (d) {
+                const ox = d.x;
+                const oy = d.y;
+                await this.tween(140, (t) => {
+                  const k = Math.sin(t * Math.PI) * 0.45;
+                  d.x = ox + (e.at.x - ox) * k;
+                  d.y = oy + (e.at.y - oy) * k;
+                });
+              }
+              this.view.addEffect(flash(at, color, 40 + e.rating * 8));
+              break;
+            case 'ranged':
+              this.view.addEffect(beam(from, at, color, 2 + e.rating * 0.6));
+              await this.wait(160);
+              this.view.addEffect(flash(at, color, 30 + e.rating * 6));
+              break;
+            case 'aoe':
+              this.view.addEffect(ring(at, (e.radius ?? 1) * 1.41, color, 1000));
+              this.view.addEffect(flash(at, color, 90));
+              break;
+            case 'analyze':
+            case 'suppress':
+            case 'empower':
+            case 'mimic':
+              this.view.addEffect(beam(from, at, color, 1.5, 700));
+              this.view.addEffect(ring(at, 2, color, 800));
+              break;
+            default:
+              this.view.addEffect(ring(from, 3, color, 800));
+              this.view.addEffect(flash(from, color, 50));
+          }
+          await this.wait(220);
+          break;
+        }
+        case 'damage': {
+          const u = unitById(this.b, e.id);
+          const d = snap.get(e.id);
+          if (!u || !d) break;
+          d.health = e.health;
+          if (!this.seen(u, d)) break;
+          const p = center(d);
+          if (e.dodged) {
+            this.view.addEffect(floatText(p, 'DODGE', '#cfe3ff', 16));
+          } else {
+            const tag = `${e.ambush ? 'AMBUSH ' : ''}${e.crit ? 'CRIT ' : ''}`;
+            this.view.addEffect(floatText(p, `${tag}${formatNum(e.amount)}`, e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
+            if (e.absorbed) this.view.addEffect(floatText(p, `shield −${formatNum(e.absorbed)}`, '#b0c4ff', 13, 1300, 24));
+            this.view.shake(Math.max(0, Math.min(16, (rating - 3) * 2.2)));
+          }
+          await this.wait(150);
+          break;
+        }
+        case 'heal': {
+          const d = snap.get(e.id);
+          if (!d) break;
+          d.health = e.health;
+          this.view.addEffect(floatText(center(d), `+${formatNum(e.amount)}`, '#6dffa0', 15, 1200, 22));
+          break;
+        }
+        case 'struct':
+          this.structShown = e.count;
+          break;
+        case 'collapse': {
+          if (!this.skipping) this.view.addEffect(dust(e.x0, e.y0, e.x1, e.y1));
+          this.view.shake(Math.min(10, 3 + e.height / 10));
+          break;
+        }
+        case 'breach': {
+          const p = { x: e.x + 0.5, y: e.y + 0.5 };
+          this.view.addEffect(flash(p, '#d8c8b0', 30, 400));
+          this.view.addEffect(floatText(p, 'Breach!', '#e6d5bd', 13, 1100, 10));
+          break;
+        }
+        case 'crater': {
+          this.craterCount++;
+          const c = e.crater;
+          if (!this.skipping) this.craterBorn.set(c, performance.now());
+          if (c.scorch || !this.cine()) break;
+          const fill = (c.r * 2) / Math.min(cam.w, cam.h) / cam.mpp;
+          if (fill > 0.6) {
+            // The crater is bigger than the shot: pull back to show what that punch did.
+            this.view.addEffect(ring(c, c.r * 1.15, '#ffd9a0', 1800));
+            await this.wait(350);
+            await this.view.flyTo({ x: c.x, y: c.y, mpp: (c.r * 3.4) / Math.min(cam.w, cam.h) }, { maxMs: 1700 });
+            this.view.addEffect(floatText(c, `${formatMeters(c.r * 2)} crater`, '#ffd9a0', 16, 1600, 40));
+            await this.wait(600);
+          }
+          break;
+        }
+        case 'status': {
+          const d = snap.get(e.id);
+          if (d) this.view.addEffect(floatText(center(d), e.text, e.color ?? '#fff', 14, 1400, 24));
+          break;
+        }
+        case 'down': {
+          const u = unitById(this.b, e.id);
+          const d = snap.get(e.id);
+          if (!u || !d) break;
+          const p = center(d);
+          const show = this.seen(u, d);
+          d.down = true;
+          if (show) {
+            this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
+            this.view.addEffect(floatText(p, u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : 'DOWN', '#ff9a9a', 15, 1400, 44));
+            await this.wait(250);
+          }
+          break;
+        }
+        case 'spawn': {
+          const u = unitById(this.b, e.id);
+          if (!u) break;
+          snap.set(u.id, { x: u.x, y: u.y, health: u.health, down: false, hidden: false, vis: this.seen(u, undefined) });
+          this.view.addEffect(ring(center(u), 2, ELEMENT_INFO[primaryPower(u).element].color, 700));
+          await this.wait(90);
+          break;
+        }
+        case 'state': {
+          const d = snap.get(e.id);
+          if (!d) break;
+          if (e.hidden !== undefined) d.hidden = e.hidden;
+          const u = unitById(this.b, e.id);
+          if (u && this.seen(u, d)) this.view.addEffect(floatText(center(d), e.text, '#e6d6ff', 14, 1300, 24));
+          break;
+        }
+      }
+      this.view.requestRender();
+    }
+    await this.wait(120);
+    this.display = null;
+    this.craterCount = this.b.craters.length;
+    this.structShown = this.b.city.hits.length;
+    this.skipping = false;
+    this.view.requestRender();
+  }
+
+  // ---------------------------------------------------------------- HUD
+
+  private buildHud(): HTMLElement {
+    const zoom = h(
+      'div',
+      { class: 'zoombar' },
+      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} grid (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
+      h('button', { title: 'Fit everyone in view (F)', onclick: () => void this.fitAll() }, 'Fit'),
+    );
+    const end = h('button', { class: 'end-turn', onclick: () => void this.endTurn() }, 'End turn ⏎');
+    const speed = h(
+      'select',
+      { title: 'Animation speed', onchange: (e: Event) => (this.view.speed = Number((e.target as HTMLSelectElement).value)) },
+      [1, 2, 4].map((s) => h('option', { value: s, selected: this.view.speed === s }, `${s}×`)),
+    );
+    const cine = h('input', { type: 'checkbox', checked: this.cinematic, onchange: (e: Event) => (this.cinematic = (e.target as HTMLInputElement).checked) });
+    this.els = {
+      turn: h('div', { class: 'turn' }),
+      zoom,
+      squad: h('div', { class: 'panel squad' }),
+      panel: h('div', { class: 'panel unit-panel' }),
+      log: h('div', { class: 'panel log' }, h('div', { class: 'panel-title' }, 'Battle log')),
+      tip: h('div', { class: 'tip' }),
+      end: end as HTMLButtonElement,
+      banner: h('div', { class: 'banner' }),
+    };
+    return h(
+      'div',
+      { class: 'hud battle-hud' },
+      h(
+        'div',
+        { class: 'topbar' },
+        this.els.turn,
+        zoom,
+        h('label', { class: 'toggle', title: 'Camera follows the action across scales' }, cine, 'Cinematic'),
+        h('label', { class: 'toggle' }, 'Speed ', speed),
+        h('button', { class: 'ghost', onclick: () => this.retreat(), title: 'Abandon this fight' }, 'Retreat'),
+      ),
+      this.els.squad,
+      this.els.log,
+      this.els.panel,
+      end,
+      this.els.tip,
+      this.els.banner,
+    );
+  }
+
+  private banner(text: string): void {
+    const b = this.els.banner;
+    b.textContent = text;
+    b.classList.remove('show');
+    void b.offsetWidth;
+    b.classList.add('show');
+  }
+
+  private updateZoomBar(): void {
+    const lvl = this.view.snapLevel().level;
+    for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
+      btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
+    }
+  }
+
+  private appendLog(text: string): void {
+    const line = h('div', null, text);
+    this.els.log.append(line);
+    while (this.els.log.childElementCount > 80) this.els.log.children[1]?.remove();
+    this.els.log.scrollTop = this.els.log.scrollHeight;
+  }
+
+  renderHud(): void {
+    const b = this.b;
+    this.els.turn.textContent = `Turn ${b.turn} · ${b.winner !== null ? (b.winner === 0 ? 'Victory' : 'Defeat') : b.active === 0 ? (this.busy ? 'Resolving…' : 'Your move') : 'Enemy turn'}`;
+    this.els.end.disabled = !this.canPlay();
+    this.updateZoomBar();
+
+    clear(this.els.squad).append(h('div', { class: 'panel-title' }, 'Squad'));
+    for (const u of b.units.filter((x) => x.team === 0 && !x.down)) {
+      const row = h(
+        'div',
+        { class: `squad-row${u === this.selected ? ' sel' : ''}${u.acted && u.moveLeft < 1 ? ' spent' : ''}${u.kind !== 'hero' ? ' minor' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
+        h('span', { class: 'sym', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
+        h('span', { class: 'nm' }, u.name),
+        hpBar(u.health),
+        h('span', { class: 'flags', title: 'Move left / can act' }, u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●'),
+      );
+      this.els.squad.append(row);
+    }
+    this.renderPanel();
+  }
+
+  private renderPanel(): void {
+    const p = clear(this.els.panel);
+    const u = this.selected;
+    if (!u || u.down) {
+      p.append(h('div', { class: 'muted' }, 'Select a unit. Click ground to move, click an enemy to attack. Scroll to zoom through scales; 1–6 jump to a grid level.'));
+      return;
+    }
+    const st = unitStats(u);
+    const mine = u.team === 0;
+    const known = (pid: string) => mine || u.analyzed || u.known.has(pid);
+    const powers = effectivePowers(u);
+    const unknown = powers.some((x) => !known(x.id));
+    p.append(
+      h(
+        'div',
+        { class: 'unit-head' },
+        h('span', { class: 'sym big', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, mine ? 'yours' : 'enemy')), h('div', { class: 'muted small' }, unitSummary(u))),
+        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
+      ),
+      h(
+        'div',
+        { class: 'chips' },
+        powers.filter((x) => known(x.id)).map((x) => powerChip(x)),
+        unknown ? powerChip(powers[0], { unknown: true }) : null,
+        u.statuses.map((s) => h('span', { class: `status s-${s.kind}` }, `${STATUS_NAMES[s.kind]}${s.kind === 'suppress' ? ` −${s.value}` : s.kind === 'empower' ? ` +${s.value}` : ''} (${s.turns})`)),
+        u.hidden ? h('span', { class: 'status s-hidden' }, 'Hidden') : null,
+      ),
+    );
+    if (!mine) {
+      p.append(h('div', { class: 'muted small' }, `Threat assessment ≈ ${st.maxRating}. ${u.analyzed ? 'Fully analyzed.' : 'Analyze with a Thinker to reveal all powers.'}`));
+      return;
+    }
+    p.append(
+      h('div', { class: 'small stats' }, `Move ${formatMeters(u.moveLeft)} / ${formatMeters(st.move)} · Vision ${formatMeters(st.vision)} · Dodge ${Math.round(st.dodge * 100)}% · Crit ${Math.round(st.crit * 100)}%`),
+    );
+    const actions = h('div', { class: 'actions' });
+    for (const a of actionsFor(this.b, u)) {
+      const active = this.mode.kind === 'action' && this.mode.a.id === a.id;
+      actions.append(
+        h(
+          'button',
+          {
+            class: `act${active ? ' active' : ''}`,
+            disabled: u.acted || !this.canPlay(),
+            title: a.desc,
+            onmouseenter: () => { this.previewAction = a; this.view.requestRender(); },
+            onmouseleave: () => { this.previewAction = null; this.view.requestRender(); },
+            onclick: () => this.chooseAction(u, a),
+          },
+          a.element ? elementBadge(a.element) : null,
+          h('span', null, a.label),
+          a.range > 1 ? h('small', null, formatMeters(a.range)) : null,
+        ),
+      );
+    }
+    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && u.moveLeft < 1), title: 'Let the AI play this unit for the turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
+    p.append(actions);
+    if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
+    else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
+  }
+
+  private chooseAction(u: Unit, a: ActionDef): void {
+    if (a.target === 'self') {
+      void this.perform(() => doAction(this.b, u, a, {}));
+      return;
+    }
+    this.mode = this.mode.kind === 'action' && this.mode.a.id === a.id ? { kind: 'move' } : { kind: 'action', a };
+    this.renderHud();
+    this.view.requestRender();
+  }
+
+  private updateTip(): void {
+    const tip = this.els.tip;
+    const place = () => {
+      tip.style.display = 'block';
+      tip.style.left = `${Math.min(this.hover!.sx + 18, window.innerWidth - 320)}px`;
+      tip.style.top = `${Math.min(this.hover!.sy + 18, window.innerHeight - 160)}px`;
+    };
+    const stack = !this.busy && this.hover ? this.hitTest(this.hover.sx, this.hover.sy) : null;
+    if (stack && stack.members.length > 1) {
+      clear(tip).append(
+        h('div', { class: 'tip-name' }, `${stack.members.length} units here`),
+        ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: TEAM_COLORS[m.u.team] } }, '● '), m.u.name)),
+        h('div', { class: 'hint' }, 'Click to zoom in'),
+      );
+      place();
+      return;
+    }
+    const u = this.busy ? null : this.hoverUnit();
+    if (!u && this.hover && !this.busy && this.view.cam.mpp < 1 / 2) {
+      const cell = this.b.city.cell(Math.floor(this.hover.wx), Math.floor(this.hover.wy));
+      const bd = cell.building;
+      if (bd) {
+        const dmg = this.b.city.damageOn(bd);
+        const a = this.mode.kind === 'action' ? this.mode.a : null;
+        const state = cell.kind === 'rubble' ? 'Collapsed — rubble' : cell.kind === 'hole' ? 'Breached wall' : cell.kind === 'door' ? 'Door' : cell.kind === 'wall' ? 'Wall' : 'Inside';
+        clear(tip).append(
+          ...[
+          h('div', { class: 'tip-name' }, bd.house ? 'House' : `Building · ${bd.height} m tall`),
+          h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
+          cell.kind !== 'rubble' ? h('div', { class: 'muted small' }, 'Walls block movement and sight. Capes inside are hidden, except from Thinkers and anyone close enough to hear.') : null,
+          a && (a.kind === 'melee' || a.kind === 'ranged') && (cell.kind === 'wall' || cell.kind === 'door') ? h('div', { class: 'hint' }, `Click to hit this wall with ${a.label}`) : null,
+          ].filter((e): e is HTMLDivElement => e !== null),
+        );
+        place();
+        return;
+      }
+    }
+    if (!u || !this.hover) {
+      tip.style.display = 'none';
+      return;
+    }
+    const st = unitStats(u);
+    const mine = u.team === 0;
+    const lines: (HTMLElement | string)[] = [
+      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, mine ? 'yours' : 'enemy')),
+      h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
+    ];
+    const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
+    lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
+    const sel = this.selected;
+    if (!mine && sel && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
+      const key = `${sel.id}:${u.id}:${this.b.version}:${sel.moveLeft}`;
+      if (this.hintCache?.key !== key) {
+        const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u));
+        const sheltered = this.b.city.inside(u.x, u.y);
+        this.hintCache = { key, text: options.length ? `Click: ${options.map((a) => a.label).join(' / ')}` : `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}` };
+      }
+      lines.push(h('div', { class: 'hint' }, this.hintCache.text));
+    }
+    if (this.b.city.inside(u.x, u.y)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
+    clear(tip).append(...lines);
+    place();
+  }
+}
+
+function hasS(u: Unit, k: Status['kind']): boolean {
+  return u.statuses.some((s) => s.kind === k);
+}
+
+function hpBar(frac: number, big = false): HTMLElement {
+  const pct = Math.max(0, Math.min(1, frac)) * 100;
+  const color = frac > 0.5 ? '#5de08a' : frac > 0.25 ? '#f0c04a' : '#ff5a5a';
+  return h('span', { class: `hpbar${big ? ' big' : ''}` }, h('span', { style: { width: `${pct}%`, background: color } }));
+}
+
+function unitSummary(u: Unit): string {
+  const kind = u.kind === 'hero' ? 'cape' : u.kind;
+  const state = [u.breaker ? 'breaker state' : '', u.changed ? 'changed form' : '', u.mimic ? `mimicking ${u.mimic.cls}` : ''].filter(Boolean).join(', ');
+  return `${kind}${state ? ` · ${state}` : ''}`;
+}

@@ -1,0 +1,242 @@
+// The city is a pure function of (x, y) in metres. Tiles at any zoom sample it
+// with a sample size `s` (metres per sample) which picks the level of detail:
+// features smaller than a few samples are dropped or averaged so the map
+// looks right whether one pixel is a kilometre or a centimetre.
+
+import { hash2 } from '../core/rng';
+import { REGION_HALF } from '../core/scale';
+import {
+  BEACH_MARGIN, BLOCK, CORE_IN, CORE_OUT, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SUBURB_IN, Zone, bigPark, blockZone,
+  buildingsInBlock, elevation, isDoor, majorRoadAt, onRing, riverValue, type Building,
+} from './city';
+import { fbm, gridDist } from './noise';
+
+// ---------------------------------------------------------------- colours
+
+type RGB = number; // 0xRRGGBB
+
+const rgb = (r: number, g: number, b: number): RGB => (r << 16) | (g << 8) | b;
+function shade(c: RGB, f: number): RGB {
+  const r = Math.min(255, ((c >> 16) & 255) * f);
+  const g = Math.min(255, ((c >> 8) & 255) * f);
+  const b = Math.min(255, (c & 255) * f);
+  return rgb(r | 0, g | 0, b | 0);
+}
+function mix(a: RGB, b: RGB, t: number): RGB {
+  const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+  const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+  return rgb((ar + (br - ar) * t) | 0, (ag + (bg - ag) * t) | 0, (ab + (bb - ab) * t) | 0);
+}
+
+const C = {
+  deep: rgb(20, 44, 72),
+  shallow: rgb(38, 82, 120),
+  river: rgb(34, 74, 110),
+  sand: rgb(176, 160, 118),
+  grass: rgb(74, 102, 60),
+  forest: rgb(40, 66, 40),
+  canopy: rgb(52, 86, 48),
+  hedge: rgb(44, 70, 42),
+  park: rgb(70, 112, 58),
+  yard: rgb(86, 116, 70),
+  street: rgb(58, 58, 64),
+  arterial: rgb(66, 66, 72),
+  highway: rgb(78, 78, 86),
+  sidewalk: rgb(128, 128, 126),
+  paved: rgb(96, 96, 98),
+  marking: rgb(220, 220, 214),
+  yellow: rgb(214, 184, 72),
+  coreAvg: rgb(104, 104, 110),
+  suburbAvg: rgb(98, 112, 86),
+  ac: rgb(170, 172, 176),
+  door: rgb(122, 84, 52),
+  outside: rgb(24, 26, 30),
+};
+const FIELDS: RGB[] = [rgb(104, 118, 58), rgb(125, 134, 68), rgb(93, 112, 64), rgb(138, 128, 80), rgb(84, 108, 52), rgb(146, 140, 92)];
+const ROOFS: RGB[] = [rgb(143, 143, 150), rgb(122, 127, 136), rgb(160, 154, 144), rgb(111, 117, 128), rgb(154, 143, 134), rgb(132, 138, 140), rgb(98, 104, 116)];
+const HOUSE_ROOFS: RGB[] = [rgb(154, 91, 69), rgb(110, 106, 112), rgb(124, 90, 72), rgb(150, 150, 150), rgb(98, 84, 78)];
+
+function roadColor(road: Road, x: number, y: number, s: number): RGB {
+  // Lane markings once a sample is small enough to show them.
+  if (s <= 0.25) {
+    const ax = gridDist(x, road === Road.Street ? 100 : 1_000);
+    const ay = gridDist(y, road === Road.Street ? 100 : 1_000);
+    const along = ax < ay ? y : x;
+    const across = Math.min(ax, ay);
+    if (road === Road.Street && across < 0.12 && ((along % 9) + 9) % 9 < 3) return C.marking;
+    if (road !== Road.Street && across > 0.1 && across < 0.35) return C.yellow;
+  }
+  return road === Road.Highway ? C.highway : road === Road.Arterial ? C.arterial : C.street;
+}
+
+function trees(x: number, y: number, seed: number, cell: number, density: number): boolean {
+  const cx = Math.floor(x / cell);
+  const cy = Math.floor(y / cell);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const h = hash2(cx + dx, cy + dy, seed + 31);
+      if (h > density) continue;
+      const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 32)) * cell;
+      const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 33)) * cell;
+      const tr = cell * (0.35 + 0.25 * h / density);
+      if ((x - tx) ** 2 + (y - ty) ** 2 < tr * tr) return true;
+    }
+  }
+  return false;
+}
+
+/** The building covering (x, y) in this block, if any. */
+function buildingHit(list: Building[], x: number, y: number): Building | null {
+  for (const b of list) if (x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) return b;
+  return null;
+}
+
+/** Roof colour with a darker 1 m wall ring and doors, matching the cells the rules collide with. */
+function roofColor(b: Building, roof: RGB, x: number, y: number, s: number): RGB | null {
+  if (s <= 1) {
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    if (onRing(b, cx, cy)) return isDoor(b, cx, cy) ? C.door : shade(roof, 0.7);
+  } else if (Math.min(x - b.x0, b.x1 - x, y - b.y0, b.y1 - y) < Math.max(1, s * 0.5)) {
+    return shade(roof, 0.75);
+  }
+  return null;
+}
+
+/** Roof, wall or door colour if (x, y) is inside a building, else null. */
+function buildingColor(x: number, y: number, seed: number, s: number, zone: Zone): RGB | null {
+  const b = buildingHit(buildingsInBlock(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed), x, y);
+  if (!b) return null;
+  const roof = b.house ? HOUSE_ROOFS[b.roof % HOUSE_ROOFS.length] : ROOFS[b.roof % ROOFS.length];
+  const edge = roofColor(b, roof, x, y, s);
+  if (edge !== null) return edge;
+  if (b.house) return x - b.x0 < (b.x1 - b.x0) / 2 ? roof : shade(roof, 0.84); // pitched roof: two tones
+  if (s <= 0.5 && zone === Zone.Core) {
+    const ax = Math.floor(x / 4);
+    const ay = Math.floor(y / 4);
+    if (hash2(ax, ay, seed + 15) < 0.08 && x - ax * 4 < 1.6 && y - ay * 4 < 1.6) return C.ac;
+  }
+  return roof;
+}
+
+function coreBlock(x: number, y: number, seed: number, s: number): RGB {
+  const bx = Math.floor(x / BLOCK);
+  const by = Math.floor(y / BLOCK);
+  const lx = x - bx * BLOCK;
+  const ly = y - by * BLOCK;
+  const hb = hash2(bx, by, seed + 11);
+  if (s > 6) {
+    if (hb < 0.06) return C.park;
+    return shade(ROOFS[Math.floor(hb * 997) % ROOFS.length], 0.72 + 0.25 * hash2(bx, by, seed + 12));
+  }
+  if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return C.sidewalk;
+  if (hb < 0.06) return trees(x, y, seed, 9, 0.5) ? C.canopy : C.park;
+  if (hb < 0.09) return C.paved;
+  for (const o of buildingsInBlock(bx, by, seed)) {
+    const shadow = 1.5 + (7 * (o.height - 10)) / 60;
+    if (x - shadow >= o.x0 && x - shadow < o.x1 && y - shadow >= o.y0 && y - shadow < o.y1) return shade(C.paved, 0.62);
+  }
+  return C.paved;
+}
+
+function suburbBlock(x: number, y: number, seed: number, s: number): RGB {
+  const bx = Math.floor(x / BLOCK);
+  const by = Math.floor(y / BLOCK);
+  const lx = x - bx * BLOCK;
+  const ly = y - by * BLOCK;
+  if (s > 6) return shade(C.suburbAvg, 0.85 + 0.25 * hash2(bx, by, seed + 21));
+  if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN) return C.sidewalk;
+  for (const o of buildingsInBlock(bx, by, seed)) {
+    if (x > o.x0 + 1.5 && x < o.x1 + 2 && y > o.y0 + 1.5 && y < o.y1 + 2) return shade(C.yard, 0.7);
+  }
+  return trees(x, y, seed, 8, 0.22) ? C.canopy : C.yard;
+}
+
+function rural(x: number, y: number, seed: number, s: number): RGB {
+  if (fbm(x, y, seed + 20, 4_000, Math.max(250, 2 * s), 4) > 0.6) {
+    if (s > 2) return C.forest;
+    return trees(x, y, seed + 7, 6, 0.85) ? C.canopy : C.forest;
+  }
+  const fx = Math.floor(x / 400);
+  const fy = Math.floor(y / 400);
+  const h = hash2(fx, fy, seed + 23);
+  const field = FIELDS[Math.floor(h * 983) % FIELDS.length];
+  if (s <= 50) {
+    const ex = Math.min(x - fx * 400, (fx + 1) * 400 - x);
+    const ey = Math.min(y - fy * 400, (fy + 1) * 400 - y);
+    if (Math.min(ex, ey) < 2.5 + s / 2) return s <= 4 ? C.hedge : mix(field, C.hedge, Math.min(1, 5 / s) * 0.9);
+  }
+  if (s <= 0.8) {
+    const stripe = h < 0.5 ? x : y;
+    return ((stripe % 3) + 3) % 3 < 1.2 ? shade(field, 0.86) : field;
+  }
+  return field;
+}
+
+/** Colour of the world at (x, y) sampled with footprint s metres. */
+export function sampleColor(x: number, y: number, seed: number, s: number): RGB {
+  let c = baseColor(x, y, seed, s);
+  // Fine grain so flat areas don't look plastic.
+  c = shade(c, 0.95 + 0.07 * hash2(Math.floor(x / s), Math.floor(y / s), seed + 77));
+  if (Math.abs(x) > REGION_HALF || Math.abs(y) > REGION_HALF) c = mix(c, C.outside, 0.65);
+  return c;
+}
+
+function baseColor(x: number, y: number, seed: number, s: number): RGB {
+  const zone = blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
+  const major = majorRoadAt(x, y, zone, s);
+  if (major === Road.Highway) return roadColor(major, x, y, s);
+  // Buildings are sited on dry land, but draw them before water and sand anyway so the
+  // map can never show ground where the rules have a wall.
+  if (s <= 6 && zone !== Zone.Rural) {
+    const bc = buildingColor(x, y, seed, s, zone);
+    if (bc !== null) return bc;
+  }
+  const e = elevation(x, y, seed, s);
+  // Arterials bridge rivers but stop at the sea.
+  if (major === Road.Arterial && e >= SEA_LEVEL) return roadColor(major, x, y, s);
+  if (e < SEA_LEVEL) {
+    const depth = Math.min(1, (SEA_LEVEL - e) / 0.08);
+    return mix(C.shallow, C.deep, depth);
+  }
+  if (riverValue(x, y, seed, s) < RIVER_HALF_WIDTH) return C.river;
+  if (e < SEA_LEVEL + BEACH_MARGIN && zone !== Zone.Core) return C.sand;
+
+  if (zone === Zone.Rural) return rural(x, y, seed, s);
+  if (zone === Zone.Core && bigPark(Math.floor(x / BLOCK) * BLOCK + 50, Math.floor(y / BLOCK) * BLOCK + 50, seed)) {
+    if (s > 3) return C.park;
+    return trees(x, y, seed, 9, 0.45) ? C.canopy : C.park;
+  }
+
+  const streetW = zone === Zone.Core ? 6 : 4.5;
+  const onStreet = gridDist(x, 100) < streetW + s / 2 || gridDist(y, 100) < streetW + s / 2;
+  if (s <= 12 && onStreet) return roadColor(Road.Street, x, y, s);
+  let c: RGB;
+  if (s > 30) {
+    // Too coarse for buildings: shade per block so the city reads as texture, not flat grey.
+    const avg = zone === Zone.Core ? C.coreAvg : C.suburbAvg;
+    const block = hash2(Math.floor(x / 100), Math.floor(y / 100), seed + 3);
+    const district = hash2(Math.floor(x / 1_000), Math.floor(y / 1_000), seed + 4);
+    c = shade(avg, 0.9 + 0.1 * block + 0.08 * district);
+  } else {
+    c = zone === Zone.Core ? coreBlock(x, y, seed, s) : suburbBlock(x, y, seed, s);
+  }
+  // Streets thinner than a sample are blended in by coverage instead of dropped.
+  if (onStreet && s < 60) c = mix(c, C.street, Math.min(1, (2 * streetW) / s) * 0.8);
+  return c;
+}
+
+/** Fill an RGBA buffer for a square tile: `size` samples of `s` metres from (x0, y0). */
+export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number): void {
+  let i = 0;
+  for (let py = 0; py < size; py++) {
+    const y = y0 + (py + 0.5) * s;
+    for (let px = 0; px < size; px++) {
+      const c = sampleColor(x0 + (px + 0.5) * s, y, seed, s);
+      buf[i++] = (c >> 16) & 255;
+      buf[i++] = (c >> 8) & 255;
+      buf[i++] = c & 255;
+      buf[i++] = 255;
+    }
+  }
+}

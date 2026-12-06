@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import type { Element } from '../src/core/elements';
+import type { Hero } from '../src/core/generate';
+import type { Power, PowerClass } from '../src/core/powers';
+import {
+  actionsFor, approachAndAct, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
+  minionCap, unitStats,
+} from '../src/battle/rules';
+import type { Battle, Unit } from '../src/battle/types';
+
+let n = 0;
+const P = (cls: PowerClass, rating: number, element: Element = '山', extra: Partial<Power> = {}): Power => ({
+  id: `p${n++}`, cls, rating, element, desc: '', ...extra,
+});
+const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
+
+/** A two-unit battle with the enemy standing right next to the player. */
+function duel(me: Hero, foe: Hero): { b: Battle; u: Unit; v: Unit } {
+  const b = createBattle({ worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
+  const [u, v] = b.units;
+  const spot = findStandable(b, v, u.x + 1, u.y, 4)!;
+  v.x = spot.x;
+  v.y = spot.y;
+  return { b, u, v };
+}
+
+const act = (b: Battle, u: Unit, kind: string) => {
+  const a = actionsFor(b, u).find((x) => x.kind === kind);
+  if (!a) throw new Error(`no ${kind} action`);
+  return a;
+};
+
+describe('actions', () => {
+  it('suppress drags ratings and durability down', () => {
+    const { b, u, v } = duel(H('Null', P('Trump', 9, '天', { variant: 'suppress' })), H('Wall', P('Brute', 8)));
+    const before = unitStats(v).maxHp;
+    doAction(b, u, act(b, u, 'suppress'), { unit: v });
+    expect(effectivePowers(v)[0].rating).toBe(5);
+    expect(unitStats(v).maxHp).toBeLessThan(before / 10);
+  });
+
+  it('vanish hides and shrinks detection', () => {
+    const { b, u, v } = duel(H('Shade', P('Stranger', 6)), H('Watcher', P('Blaster', 5)));
+    const open = detectRange(v, u);
+    doAction(b, u, act(b, u, 'vanish'), {});
+    expect(u.hidden).toBe(true);
+    expect(detectRange(v, u)).toBeLessThan(open);
+  });
+
+  it('attacking from hiding reveals the attacker', () => {
+    const { b, u, v } = duel(H('Shade', P('Stranger', 6), P('Striker', 4)), H('Watcher', P('Brute', 6)));
+    u.hidden = true;
+    doAction(b, u, act(b, u, 'melee'), { unit: v });
+    expect(u.hidden).toBe(false);
+  });
+
+  it('analyze exposes the target and reveals its powers', () => {
+    const { b, u, v } = duel(H('Seer', P('Thinker', 6)), H('Mystery', P('Blaster', 5), P('Mover', 3)));
+    doAction(b, u, act(b, u, 'analyze'), { unit: v });
+    expect(v.analyzed).toBe(true);
+    expect(v.known.size).toBe(2);
+    expect(v.statuses.some((s) => s.kind === 'exposed')).toBe(true);
+  });
+
+  it('summon fills the minion cap with template powers', () => {
+    const master = P('Master', 7, '火', { sub: [P('Brute', 5, '火'), P('Striker', 4, '火')] });
+    const { b, u } = duel(H('Lord', master), H('Target', P('Blaster', 3)));
+    doAction(b, u, act(b, u, 'summon'), {});
+    const minions = b.units.filter((m) => m.ownerId === u.id);
+    expect(minions.length).toBe(minionCap(7));
+    expect(minions[0].powers.map((p) => p.cls)).toEqual(['Brute', 'Striker']);
+    expect(new Set(minions.map((m) => `${m.x},${m.y}`)).size).toBe(minions.length);
+  });
+
+  it('breaker state appends its powers', () => {
+    const breaker = P('Breaker', 6, '雷', { sub: [P('Brute', 7, '雷'), P('Mover', 6, '雷')] });
+    const { b, u } = duel(H('Flux', breaker), H('Target', P('Blaster', 3)));
+    const hp = hpOf(u);
+    doAction(b, u, act(b, u, 'breaker'), {});
+    expect(effectivePowers(u).map((p) => p.cls)).toEqual(['Breaker', 'Brute', 'Mover']);
+    expect(hpOf(u)).toBeGreaterThan(hp);
+  });
+
+  it('mimic copies the strongest power in the trump’s element', () => {
+    const { b, u, v } = duel(H('Echo', P('Trump', 6, '水', { variant: 'mimic' })), H('Big', P('Brute', 9, '山')));
+    doAction(b, u, act(b, u, 'mimic'), { unit: v });
+    expect(u.mimic?.cls).toBe('Brute');
+    expect(u.mimic?.rating).toBe(6);
+    expect(u.mimic?.element).toBe('水');
+  });
+
+  it('a Mover 10 + Brute 10 crosses tens of kilometres and leaves a big crater', () => {
+    const me = H('Thunderclap', P('Mover', 10, '雷'), P('Brute', 10, '山'));
+    const foe = H('Monolith', P('Brute', 9, '地'));
+    const b = createBattle({ worldSeed: 1234, seed: 5, center: { x: 0, y: 0 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
+    const [u, v] = b.units;
+    expect(Math.max(Math.abs(u.x - v.x), Math.abs(u.y - v.y))).toBeGreaterThan(10_000);
+    approachAndAct(b, u, act(b, u, 'melee'), { unit: v });
+    expect(Math.max(Math.abs(u.x - v.x), Math.abs(u.y - v.y))).toBeLessThanOrEqual(1);
+    expect(Math.max(...b.craters.map((c) => c.r))).toBeGreaterThan(300);
+  });
+
+  it('wind hits knock the target away', () => {
+    const { b, u, v } = duel(H('Gale', P('Striker', 7, '風')), H('Wall', P('Brute', 9)));
+    const from = { x: v.x, y: v.y };
+    doAction(b, u, act(b, u, 'melee'), { unit: v });
+    if (!v.down) expect(Math.max(Math.abs(v.x - from.x), Math.abs(v.y - from.y))).toBeGreaterThan(100);
+  });
+});

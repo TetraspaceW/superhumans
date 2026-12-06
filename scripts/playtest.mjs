@@ -1,0 +1,348 @@
+// Automated playtest: drives the dev server in headless Chrome and saves screenshots.
+//   node scripts/playtest.mjs <scenario> [outdir]
+// Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight).
+import puppeteer from 'puppeteer-core';
+import { mkdirSync } from 'node:fs';
+
+const scenario = process.argv[2] ?? 'tour';
+const out = process.argv[3] ?? `/tmp/sh-shots/${scenario}`;
+mkdirSync(out, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
+  headless: true,
+  args: ['--window-size=1600,900', '--no-first-run'],
+  defaultViewport: { width: 1600, height: 900 },
+});
+const page = await browser.newPage();
+page.on('console', (m) => {
+  if (m.type() === 'error' || m.type() === 'warn') console.log(`[console.${m.type()}]`, m.text());
+});
+page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+
+let n = 0;
+const shot = async (name) => {
+  const file = `${out}/${String(++n).padStart(2, '0')}-${name}.png`;
+  await page.screenshot({ path: file });
+  console.log('shot', file);
+};
+const clickText = async (selector, text) => {
+  const ok = await page.evaluate((sel, t) => {
+    const el = [...document.querySelectorAll(sel)].find((e) => e.textContent.includes(t) && !e.disabled);
+    if (el) el.click();
+    return !!el;
+  }, selector, text);
+  if (!ok) console.log(`!! no ${selector} containing "${text}"`);
+  return ok;
+};
+
+await page.evaluateOnNewDocument(() => localStorage.clear());
+await page.goto('http://localhost:5173/', { waitUntil: 'networkidle0' });
+await sleep(1500);
+
+async function newGame() {
+  await clickText('button', 'New game');
+  await sleep(400);
+  await clickText('button', 'Choose');
+  await sleep(2500);
+}
+
+if (scenario === 'tour') {
+  await shot('title');
+  await clickText('button', 'New game');
+  await sleep(500);
+  await shot('starter');
+  await clickText('button', 'Choose');
+  await sleep(3500);
+  await shot('hub-city');
+  for (const lvl of [5, 3, 2, 1, 0]) {
+    await page.keyboard.press(String(lvl + 1));
+    await sleep(2200);
+    await shot(`hub-level${lvl}`);
+  }
+  await page.keyboard.press('4');
+  await sleep(2500);
+  await shot('hub-district-after');
+  await page.evaluate(() => document.querySelector('.srow')?.click());
+  await sleep(2500);
+  await shot('hub-selected');
+} else if (scenario === 'punch' || scenario === 'battle') {
+  await newGame();
+  await page.evaluate((kind) => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const P = (cls, rating, element, desc, extra = {}) => ({ id: `t-${cls}-${rating}-${Math.random()}`, cls, rating, element, desc, ...extra });
+    let squad, members;
+    if (kind === 'punch') {
+      squad = [
+        { id: 'hA', name: 'Thunderclap', bio: '', powers: [P('Mover', 10, '雷', 'Steps into lightning and steps out somewhere else.'), P('Brute', 10, '山', 'Skin of granite armor and crushing strength.')] },
+        { id: 'hB', name: 'Lumen', bio: '', powers: [P('Thinker', 6, '天', 'Perceives the world as radiant patterns.'), P('Blaster', 5, '天', 'Projects a radiant beam.')] },
+      ];
+      members = [
+        { id: 'e1', name: 'Monolith', bio: '', powers: [P('Brute', 9, '地', 'Body hardened with bedrock.'), P('Shaker', 7, '地', 'Turns the ground into a field of sand.')] },
+        { id: 'e2', name: 'Mercenary', bio: '', mook: true, powers: [P('Blaster', 3, '雷', 'Carries a shock-rifle.')] },
+      ];
+    } else {
+      squad = c.roster;
+      members = c.sightings.find((s) => s.kind === 'threat').threat.members;
+    }
+    const s = { id: 'test', kind: 'threat', x: 2000, y: 1500, expires: 99, found: true, threat: { name: 'Test threat', tier: 9, members, reward: 100, desc: '' } };
+    c.sightings.push(s);
+    sh.startBattle(s, squad);
+  }, scenario);
+  await sleep(1200);
+  await shot('battle-opening');
+  await sleep(3500);
+  await shot('battle-start');
+
+  if (scenario === 'punch') {
+    // Find the Mover/Brute and an enemy, then click the enemy to attack-move.
+    const info = await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const b = scr.b;
+      const me = b.units.find((u) => u.name === 'Thunderclap');
+      scr.select(me);
+      const foe = b.units.find((u) => u.team === 1 && u.name === 'Monolith');
+      const view = window.__sh.view;
+      return { dist: Math.max(Math.abs(me.x - foe.x), Math.abs(me.y - foe.y)), visible: scr.shown(foe), move: me.moveLeft };
+    });
+    console.log('punch setup', info);
+    await page.evaluate(() => window.__sh.view.flyTo(window.__sh.view.regionView()));
+    await sleep(2000);
+    await shot('region-before-punch');
+    const pos = await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const foe = scr.b.units.find((u) => u.name === 'Monolith');
+      const cam = window.__sh.view.cam;
+      return { x: cam.sx(foe.x + 0.5), y: cam.sy(foe.y + 0.5) };
+    });
+    console.log('click enemy at', pos);
+    await page.mouse.move(pos.x, pos.y);
+    await sleep(300);
+    await shot('hover-enemy');
+    await page.mouse.click(pos.x, pos.y);
+    for (let i = 0; i < 14; i++) {
+      await sleep(450);
+      await shot(`punch-${i}`);
+    }
+    await sleep(1500);
+    await shot('after-punch');
+    console.log(await page.evaluate(() => window.__sh.screen().b.log.join('\n')));
+  } else {
+    await page.keyboard.press('Tab');
+    await sleep(1500);
+    await shot('selected');
+    await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      void scr.endTurn();
+    });
+    for (let i = 0; i < 8; i++) {
+      await sleep(1200);
+      await shot(`enemy-turn-${i}`);
+    }
+    console.log(await page.evaluate(() => window.__sh.screen()?.b?.log.join('\n')));
+  }
+}
+
+if (scenario === 'ui') {
+  await newGame();
+  await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    c.roster.push(sh.hero(6, 'Tinker'), sh.hero(5, 'Breaker'), sh.hero(4, 'Trump'));
+    sh.screen().render();
+  });
+  await clickText('button', 'Roster');
+  await sleep(600);
+  await shot('roster');
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  await page.evaluate(() => {
+    const c = window.__sh.campaign();
+    const t = c.sightings.find((s) => s.kind === 'threat');
+    t.found = true;
+    window.__sh.screen().render();
+  });
+  await page.evaluate(() => [...document.querySelectorAll('.srow.threat')][0]?.click());
+  await sleep(2200);
+  await shot('threat-card');
+  await clickText('button', 'Deploy squad');
+  await sleep(500);
+  await shot('squad-pick');
+  await page.keyboard.press('Escape');
+  await clickText('button', 'Help');
+  await sleep(500);
+  await shot('help');
+}
+
+if (scenario === 'buildings') {
+  await newGame();
+  const info = await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const P = (cls, rating, element, extra = {}) => ({ id: `t-${cls}-${Math.random()}`, cls, rating, element, desc: `${cls} power.`, ...extra });
+    const squad = [
+      { id: 'w1', name: 'Wrecker', bio: '', powers: [P('Brute', 7, '山')] },
+      { id: 'g1', name: 'Gunner', bio: '', powers: [P('Blaster', 6, '火')] },
+      { id: 'q1', name: 'Quaker', bio: '', powers: [P('Shaker', 9, '地')] },
+      { id: 's1', name: 'Seer', bio: '', powers: [P('Thinker', 5, '天')] },
+    ];
+    const members = [
+      { id: 'e1', name: 'Lurker', bio: '', powers: [P('Brute', 9, '水'), P('Striker', 5, '水')] },
+      { id: 'e2', name: 'Sniper', bio: '', powers: [P('Blaster', 5, '雷')] },
+    ];
+    const s = { id: 'bt', kind: 'threat', x: 2050, y: 1550, expires: 99, found: true, threat: { name: 'Building test', tier: 6, members, reward: 50, desc: '' } };
+    c.sightings.push(s);
+    sh.startBattle(s, squad);
+    // Find a big office block near the fight and arrange everyone around it.
+    const scr = sh.screen();
+    const b = scr.b;
+    let bd = null;
+    for (let bx = 18; bx < 40 && !bd; bx++) for (let by = 13; by < 40 && !bd; by++) {
+      for (const cand of sh.buildingsInBlock(bx, by, b.worldSeed)) {
+        const my = Math.floor((cand.y0 + cand.y1) / 2);
+        if (!cand.house && cand.x1 - cand.x0 >= 30 && cand.y1 - cand.y0 >= 25 && b.city.cell(cand.x0 - 3, my).kind === 'open') { bd = cand; break; }
+      }
+    }
+    const my = Math.floor((bd.y0 + bd.y1) / 2);
+    const [w, g, q, se, lurker, sniper] = b.units;
+    const put = (u, x, y) => { u.x = x; u.y = y; };
+    put(w, bd.x0 - 3, my); put(g, bd.x0 - 3, my + 2); put(q, bd.x0 - 3, my - 2); put(se, bd.x0 - 4, my + 4);
+    put(lurker, bd.x0 + 6, my); put(sniper, bd.x1 + 30, my + 5);
+    b.version++;
+    scr.select(w);
+    return { bd: [bd.x0, bd.y0, bd.x1, bd.y1, bd.doors.length / 2, bd.wallHp, bd.structHp], my };
+  });
+  console.log('building', info);
+  await sleep(4000);
+  await page.evaluate(({ bd, my }) => {
+    const v = window.__sh.view;
+    v.cam.set({ x: (bd[0] + bd[2]) / 2 - 10, y: my, mpp: 1 / 9 });
+    v.requestRender();
+  }, info);
+  await sleep(1500);
+  await shot('walker-reach');
+  // Hover a point across the building: route goes around (or through a door).
+  const across = await page.evaluate(({ bd, my }) => {
+    const cam = window.__sh.view.cam;
+    return { x: cam.sx(bd[2] + 4), y: cam.sy(my + 0.5) };
+  }, info);
+  await page.mouse.move(across.x, across.y);
+  await sleep(500);
+  await shot('route-preview');
+  // Hide the Thinker from the view of the hider check: who can the player see?
+  console.log('player sees lurker?', await page.evaluate(() => { const s = window.__sh.screen(); return s.shown(s.b.units[4]); }));
+  // Wrecker smashes the wall in front of it.
+  await page.evaluate(({ bd, my }) => {
+    const scr = window.__sh.screen();
+    const w = scr.b.units[0];
+    const a = scr.b && window.__sh.screen().b && null;
+    scr.select(w);
+    const smash = [...document.querySelectorAll('button.act')].find((b) => b.textContent.includes('Smash'));
+    smash.click();
+  }, info);
+  await sleep(300);
+  const wallPt = await page.evaluate(({ bd, my }) => {
+    const cam = window.__sh.view.cam;
+    return { x: cam.sx(bd[0] + 0.5), y: cam.sy(my + 0.5) };
+  }, info);
+  await page.mouse.move(wallPt.x, wallPt.y);
+  await sleep(300);
+  await shot('wall-target');
+  await page.mouse.click(wallPt.x, wallPt.y);
+  for (let i = 0; i < 6; i++) {
+    await sleep(500);
+    await shot(`smash-${i}`);
+  }
+  console.log('wall cell now', await page.evaluate(({ bd, my }) => window.__sh.screen().b.city.cell(bd[0], my).kind, info));
+  // Quaker collapses the building.
+  await page.evaluate(({ bd, my }) => {
+    const scr = window.__sh.screen();
+    scr.select(scr.b.units[2]);
+    [...document.querySelectorAll('button.act')].find((b) => b.textContent.includes('Shake')).click();
+  }, info);
+  await sleep(300);
+  const mid = await page.evaluate(({ bd, my }) => {
+    const v = window.__sh.view;
+    v.cam.set({ x: (bd[0] + bd[2]) / 2, y: my, mpp: 1 / 3 });
+    const cam = v.cam;
+    return { x: cam.sx((bd[0] + bd[2]) / 2), y: cam.sy(my) };
+  }, info);
+  await sleep(800);
+  await page.mouse.move(mid.x, mid.y);
+  await sleep(300);
+  await shot('shake-target');
+  await page.mouse.click(mid.x, mid.y);
+  for (let i = 0; i < 8; i++) {
+    await sleep(500);
+    await shot(`shake-${i}`);
+  }
+  console.log(await page.evaluate(() => window.__sh.screen()?.b.log.join('\n')));
+}
+
+if (scenario === 'play') {
+  await newGame();
+  await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const squad = [sh.hero(5, 'Blaster'), sh.hero(5, 'Shaker'), sh.hero(5, 'Thinker'), sh.hero(5, 'Master')];
+    const t = sh.threat(5);
+    const s = { id: 'test', kind: 'threat', x: 3000, y: -2000, expires: 99, found: true, threat: t };
+    c.sightings.push(s);
+    sh.startBattle(s, squad);
+  });
+  await sleep(4500);
+  await shot('start');
+  // Manual move: hover then click a point inside the selected unit's move square.
+  const target = await page.evaluate(() => {
+    const scr = window.__sh.screen();
+    const u = scr.selected;
+    const cam = window.__sh.view.cam;
+    const d = Math.floor(u.moveLeft * 0.6);
+    return { name: u.name, x: cam.sx(u.x + d), y: cam.sy(u.y - d / 2), move: u.moveLeft };
+  });
+  console.log('manual move', target);
+  await page.mouse.move(target.x, target.y);
+  await sleep(300);
+  await shot('move-preview');
+  await page.mouse.click(target.x, target.y);
+  await sleep(2500);
+  await shot('after-move');
+  await page.evaluate(() => (window.__sh.view.speed = 4));
+  const idle = async () => {
+    for (let i = 0; i < 200; i++) {
+      const done = await page.evaluate(() => { const s = window.__sh.screen(); return !s || !s.busy; });
+      if (done) return;
+      await sleep(150);
+    }
+    console.log('!! timed out waiting for idle');
+  };
+  for (let turn = 0; turn < 8; turn++) {
+    const over = await page.evaluate(() => { const s = window.__sh.screen(); return !s || s.ended; });
+    if (over) break;
+    const ids = await page.evaluate(() => window.__sh.screen().b.units.filter((u) => u.team === 0 && !u.down).map((u) => u.id));
+    for (const id of ids) {
+      await page.evaluate((id) => {
+        const scr = window.__sh.screen();
+        const u = scr.b.units.find((x) => x.id === id);
+        if (!u || u.down || scr.ended) return;
+        scr.select(u);
+        [...document.querySelectorAll('button')].find((b) => b.textContent === 'Auto' && !b.disabled)?.click();
+      }, id);
+      await sleep(200);
+      await idle();
+    }
+    await shot(`turn${turn + 1}-player-done`);
+    await page.evaluate(() => { const s = window.__sh.screen(); if (s && !s.ended) void s.endTurn(); });
+    await sleep(300);
+    await idle();
+    await shot(`turn${turn + 1}-enemy-done`);
+  }
+  await sleep(2000);
+  await shot('end');
+  console.log(await page.evaluate(() => [...document.querySelectorAll('.log > div')].map((d) => d.textContent).join('\n')));
+  console.log('modal:', await page.evaluate(() => document.querySelector('.modal')?.textContent?.slice(0, 300)));
+}
+
+await browser.close();
