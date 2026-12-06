@@ -8,7 +8,7 @@
 
 import { cheb } from '../core/scale';
 import { BLOCK, buildingsInBlock, onRing } from '../world/city';
-import type { CityState } from './structures';
+import { WALL, type CityState } from './structures';
 import type { P } from './types';
 
 export interface MoveProfile {
@@ -28,13 +28,30 @@ export interface PathResult {
 
 const WALL_BREAK_COST = 3;
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+const DX = Int32Array.from(DIRS, (d) => d[0]);
+const DY = Int32Array.from(DIRS, (d) => d[1]);
 
 /** Cost of stepping onto (x, y): 0 means impassable. */
 export function stepCost(city: CityState, prof: MoveProfile, x: number, y: number): number {
   if (!city.inBounds(x, y)) return 0;
+  if ((x | 0) !== x || (y | 0) !== y) return stepCostAt(city, prof, x, y);
+  const code = city.layout(x, y);
+  // Inside a building's footprint it's floor, whatever the ground underneath.
+  if (!code) return !prof.aquatic && city.isWater(x, y) ? 0 : 1;
+  // Floors and doorways stay passable whatever happens to the building.
+  if ((code & 3) !== WALL) return 1;
+  if (!city.hits.length) return prof.breakPower > 0 && prof.breakPower >= city.layoutBuilding(code).wallHp ? WALL_BREAK_COST : 0;
+  const b = city.layoutBuilding(code);
+  if (city.collapsed(b)) return 1;
+  const left = b.wallHp - city.damageAt(x, y);
+  if (left <= 0) return 1; // breached
+  return prof.breakPower > 0 && prof.breakPower >= left ? WALL_BREAK_COST : 0;
+}
+
+/** `stepCost` for points off the 1 m grid. */
+function stepCostAt(city: CityState, prof: MoveProfile, x: number, y: number): number {
   const c = city.cell(x, y);
   if (c.kind === 'wall') return prof.breakPower > 0 && prof.breakPower >= city.wallLeft(c.building!, x, y) ? WALL_BREAK_COST : 0;
-  // Inside a building's footprint it's floor, whatever the ground underneath.
   if (c.kind === 'open' && !prof.aquatic && city.isWater(x, y)) return 0;
   return 1;
 }
@@ -63,18 +80,26 @@ function straight(city: CityState, prof: MoveProfile, a: P, b: P, maxCost: numbe
   return { path: [a, b], cost, breaks };
 }
 
+/** Binary min-heap of node ids, in typed arrays that are kept between searches. */
 class Heap {
-  private ids: number[] = [];
-  private pri: number[] = [];
-  get size(): number {
-    return this.ids.length;
+  private ids = new Int32Array(1024);
+  private pri = new Float64Array(1024);
+  size = 0;
+  clear(): void {
+    this.size = 0;
   }
   push(id: number, p: number): void {
+    if (this.size === this.ids.length) {
+      const ids = new Int32Array(this.size * 2);
+      const pri = new Float64Array(this.size * 2);
+      ids.set(this.ids);
+      pri.set(this.pri);
+      this.ids = ids;
+      this.pri = pri;
+    }
     const ids = this.ids;
     const pri = this.pri;
-    let i = ids.length;
-    ids.push(id);
-    pri.push(p);
+    let i = this.size++;
     while (i > 0) {
       const up = (i - 1) >> 1;
       if (pri[up] <= p) break;
@@ -89,14 +114,15 @@ class Heap {
     const ids = this.ids;
     const pri = this.pri;
     const top = ids[0];
-    const lastId = ids.pop()!;
-    const lastP = pri.pop()!;
-    if (ids.length) {
+    const n = --this.size;
+    const lastId = ids[n];
+    const lastP = pri[n];
+    if (n) {
       let i = 0;
       for (;;) {
         let c = 2 * i + 1;
-        if (c >= ids.length) break;
-        if (c + 1 < ids.length && pri[c + 1] < pri[c]) c++;
+        if (c >= n) break;
+        if (c + 1 < n && pri[c + 1] < pri[c]) c++;
         if (pri[c] >= lastP) break;
         ids[i] = ids[c];
         pri[i] = pri[c];
@@ -108,6 +134,7 @@ class Heap {
     return top;
   }
 }
+const heap = new Heap();
 
 // Search buffers, reused between calls to keep garbage down.
 let cap = 0;
@@ -159,81 +186,81 @@ export function findPath(
 
   const limit = Math.min(opts.nodeLimit ?? 60_000, TABLE / 2);
   ensure(limit);
-  closed.fill(0, 0, limit);
   const gen = ++generation;
-  const slot = (x: number, y: number): number => {
-    let k = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) & (TABLE - 1);
-    while (tstamp[k] === gen && (tx[k] !== x || ty[k] !== y)) k = (k + 1) & (TABLE - 1);
-    return k;
-  };
-  const getIdx = (x: number, y: number): number => {
-    const k = slot(x, y);
-    return tstamp[k] === gen ? tidx[k] : -1;
-  };
-  const setIdx = (x: number, y: number, i: number): void => {
-    const k = slot(x, y);
-    tstamp[k] = gen;
-    tx[k] = x;
-    ty[k] = y;
-    tidx[k] = i;
-  };
+  const MASK = TABLE - 1;
+  const gx = goal.x;
+  const gy = goal.y;
+  const partial = !!opts.partial;
 
-  const heap = new Heap();
-  const h = (x: number, y: number) => cheb(x, y, goal.x, goal.y);
+  heap.clear();
   let count = 1;
   xs[0] = a.x;
   ys[0] = a.y;
   gs[0] = 0;
   par[0] = -1;
-  setIdx(a.x, a.y, 0);
-  heap.push(0, h(a.x, a.y));
+  closed[0] = 0;
+  const k0 = (Math.imul(a.x, 73856093) ^ Math.imul(a.y, 19349663)) & MASK;
+  tstamp[k0] = gen;
+  tx[k0] = a.x;
+  ty[k0] = a.y;
+  tidx[k0] = 0;
+  heap.push(0, cheb(a.x, a.y, gx, gy));
   let best = 0;
-  let bestH = h(a.x, a.y);
-  const costs = new Array<number>(8);
+  let bestH = cheb(a.x, a.y, gx, gy);
+  const costs = new Int32Array(8);
   while (heap.size) {
     const i = heap.pop();
     if (closed[i]) continue;
     closed[i] = 1;
     const x = xs[i];
     const y = ys[i];
-    const hi = h(x, y);
+    const hi = cheb(x, y, gx, gy);
     if (hi === 0) return reconstruct(city, xs, ys, par, i, gs[i]);
     if (hi < bestH) {
       bestH = hi;
       best = i;
     }
-    for (let k = 0; k < 8; k++) costs[k] = stepCost(city, prof, x + DIRS[k][0], y + DIRS[k][1]);
+    for (let k = 0; k < 8; k++) costs[k] = stepCost(city, prof, x + DX[k], y + DY[k]);
+    const gi = gs[i];
     for (let k = 0; k < 8; k++) {
       const c = costs[k];
       if (!c) continue;
-      const [dx, dy] = DIRS[k];
+      const dx = DX[k];
+      const dy = DY[k];
       // No squeezing diagonally between two blocked cells.
       if (k >= 4 && !costs[dx > 0 ? 0 : 1] && !costs[dy > 0 ? 2 : 3]) continue;
-      const ng = gs[i] + c;
+      const ng = gi + c;
       if (ng > maxCost) continue;
       const nx = x + dx;
       const ny = y + dy;
-      const nh = h(nx, ny);
-      if (!opts.partial && ng + nh > maxCost) continue;
-      let j = getIdx(nx, ny);
-      if (j < 0) {
+      const nh = cheb(nx, ny, gx, gy);
+      if (!partial && ng + nh > maxCost) continue;
+      // Find the cell in the open-addressed table (entries from earlier searches count as empty).
+      let s = (Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663)) & MASK;
+      while (tstamp[s] === gen && (tx[s] !== nx || ty[s] !== ny)) s = (s + 1) & MASK;
+      let j: number;
+      if (tstamp[s] !== gen) {
         if (count >= limit) continue;
         j = count++;
-        setIdx(nx, ny, j);
+        tstamp[s] = gen;
+        tx[s] = nx;
+        ty[s] = ny;
+        tidx[s] = j;
         xs[j] = nx;
         ys[j] = ny;
         gs[j] = ng;
         par[j] = i;
-      } else if (closed[j] || ng >= gs[j]) {
-        continue;
+        closed[j] = 0;
       } else {
+        j = tidx[s];
+        if (closed[j] || ng >= gs[j]) continue;
         gs[j] = ng;
         par[j] = i;
       }
       heap.push(j, ng + nh * 1.001);
     }
   }
-  return opts.partial && best !== 0 ? reconstruct(city, xs, ys, par, best, gs[best]) : null;
+  return partial && best !== 0 ? reconstruct(city, xs, ys, par, best, gs[best]) : null;
 }
 
 function reconstruct(city: CityState, xs: Int32Array, ys: Int32Array, par: Int32Array, end: number, cost: number): PathResult {
