@@ -7,10 +7,13 @@ from **1 m** (two capes side by side) up through 10 m, 100 m, 1 km, 10 km to the
 
 ```sh
 npm install
-npm run dev          # http://localhost:5173
+npm run dev          # http://localhost:5173/superhumans/
 ```
 
 `npm test` runs the rules/generation tests; `npm run build` typechecks and builds to `dist/`.
+
+Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspacew.github.io/superhumans/>
+(`.github/workflows/pages.yml`).
 
 ## How it works
 
