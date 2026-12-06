@@ -118,9 +118,12 @@ export class HubScreen implements Scene {
     }
   }
 
+  drawGround(ctx: CanvasRenderingContext2D, v: MapView): void {
+    this.damage.draw(ctx, v.cam, this.scars().city);
+  }
+
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
-    this.damage.draw(ctx, cam, this.scars().city);
     this.drawTurf(ctx, cam);
     drawToken(ctx, cam.sx(0), cam.sy(0), { r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: 'HQ' });
     this.placed = [];

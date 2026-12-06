@@ -785,7 +785,11 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       const v = t.unit!;
       const src = effectivePowers(v).filter((p) => p.cls !== 'Trump').sort((x, y) => y.rating - x.rating)[0];
       if (src) {
-        u.mimic = { ...src, id: `mimic-${b.nextId++}`, rating: Math.min(a.rating, src.rating), element: a.element ?? src.element };
+        // Nested powers (breaker state, changed form, minions) are rated relative to their parent, so shift them along with it.
+        const base = [...v.powers, v.mimic].find((p) => p?.id === src.id)?.rating ?? src.rating;
+        const rating = Math.min(a.rating, src.rating);
+        const sub = src.sub?.map((s) => ({ ...s, rating: clamp(s.rating + rating - base, 1, 10) }));
+        u.mimic = { ...src, id: `mimic-${b.nextId++}`, rating, sub, element: a.element ?? src.element };
         v.known.add(src.id);
         ev.push({ t: 'status', id: u.id, text: `Mimics ${src.cls}`, color: '#c9a6ff' });
         log(b, ev, `${u.name} copies ${v.name}'s ${src.cls} power as ${powerTitle(u.mimic)}.`, u.id, v.id);

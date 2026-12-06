@@ -1,7 +1,8 @@
 // Automated playtest: drives the dev server in headless Chrome and saves screenshots.
 //   node scripts/playtest.mjs <scenario> [outdir]
 // Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
-// underworld (days pass, gangs, a fight that goes badly, and what it leaves behind).
+// underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
+// from street level out to the whole city, and along a river).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -460,6 +461,62 @@ if (scenario === 'underworld') {
   await clickText('button', 'Underworld');
   await sleep(600);
   await shot('underworld-after-capture');
+}
+
+if (scenario === 'ruins') {
+  // A district flattened by a big fight, from street level out to the whole city, before and after.
+  // Always the same world (WORLD=<seed> to pick another), so runs can be compared.
+  await page.evaluate((seed) => {
+    const random = Math.random;
+    Math.random = () => ((Math.random = random), (seed + 0.5) / 2 ** 31);
+  }, Number(process.env.WORLD ?? 370871244));
+  await newGame();
+  const at = { x: -3_000, y: 2_500 };
+  const zooms = [0.15, 0.6, 1.5, 2.5, 6, 11, 14, 20, 60];
+  const tour = async (label) => {
+    for (const mpp of zooms) {
+      await page.evaluate(({ x, y }, m) => window.__sh.view.flyTo({ x, y, mpp: m }), at, mpp);
+      await sleep(2500);
+      await shot(`${label}-${mpp}`);
+    }
+  };
+  await tour('intact');
+  await page.evaluate(({ x, y }) => {
+    const c = window.__sh.campaign();
+    c.damage.hits.push({ x, y, r: 1_200, square: true, dmg: 400_000, day: c.day });
+    // Smaller fights scattered around the edge of the blast zone.
+    for (let i = 0; i < 12; i++) {
+      c.damage.hits.push({ x: x + 1_900 * Math.cos(i), y: y + 1_900 * Math.sin(i * 1.7), r: 126, square: false, dmg: 63_000, day: c.day });
+    }
+    window.__sh.screen().render();
+  }, at);
+  await tour('flattened');
+  // Debris stays on dry land: flatten a stretch of city along a river.
+  const shore = await page.evaluate(async () => {
+    const city = await import('/src/world/city.ts');
+    const seed = window.__sh.campaign().worldSeed;
+    for (let r = 1_000; r < 12_000; r += 250) {
+      for (let a = 0; a < Math.PI * 2; a += 0.05) {
+        const x = Math.round(r * Math.cos(a));
+        const y = Math.round(r * Math.sin(a));
+        if (city.zoneOf(x, y, seed) === city.Zone.Core && city.isWater(x, y, seed)) {
+          const c = window.__sh.campaign();
+          c.damage.hits.push({ x, y, r: 700, square: true, dmg: 400_000, day: c.day });
+          window.__sh.screen().render();
+          return { x, y };
+        }
+      }
+    }
+    return null;
+  });
+  console.log('world', await page.evaluate(() => window.__sh.campaign().worldSeed), 'river at', shore);
+  if (shore) {
+    for (const mpp of [1.5, 6]) {
+      await page.evaluate(({ x, y }, m) => window.__sh.view.flyTo({ x, y, mpp: m }), shore, mpp);
+      await sleep(2500);
+      await shot(`river-${mpp}`);
+    }
+  }
 }
 
 await browser.close();

@@ -111,6 +111,8 @@ export interface Building {
 export const CORE_IN = 9;
 export const CORE_OUT = 91;
 export const SUBURB_IN = 6;
+/** Half the width of the street that runs along every block edge. */
+export const streetHalfWidth = (zone: Zone): number => (zone === Zone.Core ? 6 : 4.5);
 
 const overlapsBand = (a0: number, a1: number, period: number, half: number): boolean =>
   Math.floor((a1 + half) / period) * period >= a0 - half;

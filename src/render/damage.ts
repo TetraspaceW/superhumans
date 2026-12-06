@@ -1,114 +1,384 @@
-// Damaged buildings drawn over the map tiles: rubble where they've collapsed,
-// holes where walls are breached. Shared by battles and the city view, so the
-// damage looks the same wherever you see it.
+// Damaged buildings drawn over the map tiles: heaps of rubble where they've
+// collapsed, holes where walls are breached, and debris strewn over the ground
+// of every block that came down. Shared by battles and the city view, so the
+// damage looks the same wherever you see it. The damage is tallied per city
+// block, so once buildings are too small to make out a flattened district is
+// still drawn as a ruin, block by block, rather than vanishing into the map.
 
-import { touchesRect, type CityState } from '../battle/structures';
-import { buildingsInRect, type Building } from '../world/city';
-import type { Camera } from './camera';
+import type { CityState, StructHit } from '../battle/structures';
+import { hash2 } from '../core/rng';
+import {
+  BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, blockZone, buildingsInBlock, elevation, isWater, riverValue, streetHalfWidth,
+  type Building,
+} from '../world/city';
+import { Camera } from './camera';
 
 interface P {
   x: number;
   y: number;
 }
 
-/** Visible buildings are looked up per tile of this many metres, so panning doesn't redo the search every frame. */
-const QUANT = 128;
+interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** What the damage has left of one city block. A block with no buildings takes its debris from the blocks around it. */
+interface Ruin {
+  bx: number;
+  by: number;
+  /** The ground the debris covers: the block inside its streets, less any water. */
+  ground: Rect[];
+  /** Share of the block inside its streets that is ground. */
+  land: number;
+  /** Share of the block's built-up area that has collapsed. */
+  share: number;
+  fallen: Building[];
+  standing: Building[];
+  /** Standing buildings that have taken some damage, so may have holes. */
+  hit: Building[];
+}
+
+/** Below this many pixels per block, ruins are drawn from an image with a pixel per block. */
+const FAR_PX = 8;
+/** From this many pixels per block, collapsed buildings are drawn as heaps of their own. */
+const HEAP_PX = 14;
+/** Debris over the ground is drawn at this many thicknesses. */
+const LEVELS = 8;
+/** Rubble texture size, in texels. */
+const TEX = 256;
+/** Closer in, ruins are painted into cached tiles of this many pixels. */
+const TILE = 256;
+
+const keyOf = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
+
+/** How thickly debris covers a block where this share of the buildings came down. */
+const dustAlpha = (share: number): number => 0.92 * Math.pow(share, 1.3);
+
+/** How far a collapsed building's rubble spills past its footprint, in metres. */
+const spill = (b: Building): number => Math.min(6, 1 + b.height / 12);
+
+/**
+ * The dry ground in block (bx, by) inside its streets. Most blocks are nowhere
+ * near water: elevation and the river field can't change by more than the
+ * margin between a block's centre and its corners. Blocks that might be are
+ * cut into a 5 × 5 grid of cells, keeping cells that are dry at every corner
+ * or that a building stands on.
+ */
+function groundOf(bx: number, by: number, buildings: Building[], seed: number): { ground: Rect[]; land: number } {
+  const sw = streetHalfWidth(blockZone(bx, by, seed));
+  const lot = { x0: bx * BLOCK + sw, y0: by * BLOCK + sw, x1: (bx + 1) * BLOCK - sw, y1: (by + 1) * BLOCK - sw };
+  const cx = (bx + 0.5) * BLOCK;
+  const cy = (by + 0.5) * BLOCK;
+  if (elevation(cx, cy, seed) >= SEA_LEVEL + 0.03 && riverValue(cx, cy, seed, 1) >= RIVER_HALF_WIDTH + 0.03) {
+    return { ground: [lot], land: 1 };
+  }
+  const N = 5;
+  const step = (lot.x1 - lot.x0) / N;
+  const dry: boolean[] = [];
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) dry.push(!isWater(lot.x0 + i * step, lot.y0 + j * step, seed));
+  const ground: Rect[] = [];
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const c = { x0: lot.x0 + i * step, y0: lot.y0 + j * step, x1: lot.x0 + (i + 1) * step, y1: lot.y0 + (j + 1) * step };
+      const k = j * (N + 1) + i;
+      const dryCell = dry[k] && dry[k + 1] && dry[k + N + 1] && dry[k + N + 2];
+      if (dryCell || buildings.some((b) => b.x0 < c.x1 && b.x1 > c.x0 && b.y0 < c.y1 && b.y1 > c.y0)) ground.push(c);
+    }
+  }
+  return ground.length === N * N ? { ground: [lot], land: 1 } : { ground, land: ground.length / (N * N) };
+}
+
+/** Does the hit reach block (bx, by)? */
+function reaches(h: StructHit, bx: number, by: number): boolean {
+  if (h.square) return true;
+  const dx = Math.max(bx * BLOCK - h.x, 0, h.x - (bx + 1) * BLOCK);
+  const dy = Math.max(by * BLOCK - h.y, 0, h.y - (by + 1) * BLOCK);
+  return dx * dx + dy * dy <= h.r * h.r;
+}
 
 export class DamageLayer {
   private city: CityState | null = null;
+  private upto = 0;
+  private ruins = new Map<number, Ruin>();
+  private far: { img: HTMLCanvasElement; bx0: number; by0: number } | null = null;
+  /** Painted tiles by level/x/y, least recently drawn first; null where there's nothing to paint. */
+  private tiles = new Map<string, HTMLCanvasElement | null>();
   private holeCache = new Map<string, { n: number; holes: P[] }>();
-  private shareCache = new Map<string, number>();
-  private foundCache: { key: string; list: Building[] } | null = null;
-  private rubble: CanvasPattern | null = null;
+  private patterns: { dust: CanvasPattern; heap: CanvasPattern } | null = null;
 
   /** Draw `city` as it stood after its first `upto` structural hits. */
   draw(ctx: CanvasRenderingContext2D, cam: Camera, city: CityState, upto = city.hits.length): void {
-    if (city !== this.city) {
-      this.city = city;
-      this.holeCache.clear();
-      this.shareCache.clear();
-      this.foundCache = null;
-    }
-    if (!upto) return;
-    const x0 = cam.wx(0);
-    const x1 = cam.wx(cam.w);
-    const y0 = cam.wy(0);
-    const y1 = cam.wy(cam.h);
-    if (cam.mpp > 4) {
-      // Zoomed out, buildings are a few pixels: wash big blast zones in rubble instead.
-      for (let i = 0; i < upto; i++) {
-        const h = city.hits[i];
-        if (h.r < 150 || h.x + h.r < x0 || h.x - h.r > x1 || h.y + h.r < y0 || h.y - h.r > y1) continue;
-        const f = this.rubbleShare(city, i, upto);
-        if (f < 0.05) continue;
-        ctx.globalAlpha = 0.6 * f;
-        ctx.fillStyle = '#5d554c';
-        ctx.beginPath();
-        if (h.square) ctx.rect(cam.sx(h.x - h.r), cam.sy(h.y - h.r), (2 * h.r) / cam.mpp, (2 * h.r) / cam.mpp);
-        else ctx.arc(cam.sx(h.x), cam.sy(h.y), h.r / cam.mpp, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
+    this.sync(city, upto);
+    if (!this.ruins.size) return;
+    if (BLOCK / cam.mpp < FAR_PX) {
+      this.drawFar(ctx, cam);
       return;
     }
-    const px = 1 / cam.mpp;
-    for (const bd of this.damaged(city, upto, x0, y0, x1, y1)) {
-      const sx = cam.sx(bd.x0);
-      const sy = cam.sy(bd.y0);
-      if (city.collapsed(bd, upto)) {
-        ctx.fillStyle = px < 0.5 ? '#5d554c' : (this.rubblePattern(ctx, cam) ?? '#5d554c');
-        ctx.fillRect(sx - px, sy - px, (bd.x1 - bd.x0 + 2) * px, (bd.y1 - bd.y0 + 2) * px);
+    // Tiles are never stretched: each tile pixel is at most a CSS pixel.
+    const k = Math.floor(Math.log2(cam.mpp));
+    const span = TILE * 2 ** k;
+    const tx0 = Math.floor(cam.wx(0) / span);
+    const tx1 = Math.floor(cam.wx(cam.w) / span);
+    const ty0 = Math.floor(cam.wy(0) / span);
+    const ty1 = Math.floor(cam.wy(cam.h) / span);
+    // Snap tile edges to device pixels so neighbouring tiles meet without a seam.
+    const scale = ctx.getTransform().a;
+    const snap = (v: number) => Math.round(v * scale) / scale;
+    for (let ty = ty0; ty <= ty1; ty++) {
+      const y0 = snap(cam.sy(ty * span));
+      const y1 = snap(cam.sy((ty + 1) * span));
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const tile = this.tile(k, tx, ty);
+        if (!tile) continue;
+        const x0 = snap(cam.sx(tx * span));
+        ctx.drawImage(tile, x0, y0, snap(cam.sx((tx + 1) * span)) - x0, y1 - y0);
+      }
+    }
+    const keep = Math.max(48, 1.5 * (tx1 - tx0 + 1) * (ty1 - ty0 + 1));
+    for (const key of this.tiles.keys()) {
+      if (this.tiles.size <= keep) break;
+      this.tiles.delete(key);
+    }
+  }
+
+  /** Bring the tally up to date with the first `upto` hits, redoing only the blocks the new hits reach. */
+  private sync(city: CityState, upto: number): void {
+    if (city !== this.city || upto < this.upto) {
+      this.city = city;
+      this.upto = 0;
+      this.ruins.clear();
+      this.tiles.clear();
+      this.holeCache.clear();
+      this.far = null;
+    }
+    if (upto === this.upto) return;
+    const touched = new Map<number, P>();
+    for (let i = this.upto; i < upto; i++) {
+      const h = city.hits[i];
+      for (let bx = Math.floor((h.x - h.r) / BLOCK); bx <= Math.floor((h.x + h.r) / BLOCK); bx++) {
+        for (let by = Math.floor((h.y - h.r) / BLOCK); by <= Math.floor((h.y + h.r) / BLOCK); by++) {
+          if (reaches(h, bx, by)) touched.set(keyOf(bx, by), { x: bx, y: by });
+        }
+      }
+    }
+    // Blocks with no buildings, touched or next to a block whose share changed, are redone after the rest.
+    const empty = new Map<number, P>();
+    const built = new Set<number>();
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const [key, at] of touched) {
+      bx0 = Math.min(bx0, at.x - 1);
+      by0 = Math.min(by0, at.y - 1);
+      bx1 = Math.max(bx1, at.x + 1);
+      by1 = Math.max(by1, at.y + 1);
+      const list = buildingsInBlock(at.x, at.y, city.seed);
+      if (!list.length) {
+        if (blockZone(at.x, at.y, city.seed) !== Zone.Rural) empty.set(key, at);
         continue;
       }
-      if (px < 1.2) continue;
-      ctx.fillStyle = '#1e1a17';
-      for (const c of this.holes(city, bd, upto)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
-    }
-  }
-
-  /** Buildings in (roughly) this rectangle touched by any of the first `upto` hits. */
-  private damaged(city: CityState, upto: number, x0: number, y0: number, x1: number, y1: number): Building[] {
-    const q = [Math.floor(x0 / QUANT), Math.floor(y0 / QUANT), Math.floor(x1 / QUANT) + 1, Math.floor(y1 / QUANT) + 1];
-    const key = `${upto}:${q.join(',')}`;
-    if (this.foundCache?.key === key) return this.foundCache.list;
-    const [qx0, qy0, qx1, qy1] = q.map((v) => v * QUANT);
-    const found = new Map<string, Building>();
-    for (let i = 0; i < upto && found.size < 6000; i++) {
-      const h = city.hits[i];
-      const hx0 = Math.max(qx0, h.x - h.r);
-      const hx1 = Math.min(qx1, h.x + h.r);
-      const hy0 = Math.max(qy0, h.y - h.r);
-      const hy1 = Math.min(qy1, h.y + h.r);
-      if (hx0 > hx1 || hy0 > hy1) continue;
-      for (const bd of buildingsInRect(hx0, hy0, hx1, hy1, city.seed, 6000)) if (touchesRect(h, bd)) found.set(bd.id, bd);
-    }
-    this.foundCache = { key, list: [...found.values()] };
-    return this.foundCache.list;
-  }
-
-  /** Roughly what share of the buildings under hit i have collapsed (sampled, cached). */
-  private rubbleShare(city: CityState, i: number, upto: number): number {
-    const key = `${i}:${upto}`;
-    const cached = this.shareCache.get(key);
-    if (cached !== undefined) return cached;
-    const h = city.hits[i];
-    let n = 0;
-    let fell = 0;
-    for (let k = 0; k < 40; k++) {
-      // Deterministic spread of sample points over the zone.
-      const a = (k * 2.399963) % (Math.PI * 2);
-      const r = h.r * Math.sqrt((k + 0.5) / 40) * (h.square ? 1.2 : 1);
-      const bx = Math.floor((h.x + Math.cos(a) * r) / 100);
-      const by = Math.floor((h.y + Math.sin(a) * r) / 100);
-      for (const bd of buildingsInRect(bx * 100, by * 100, bx * 100 + 99, by * 100 + 99, city.seed)) {
-        if (!touchesRect(h, bd)) continue;
-        n++;
-        if (city.collapsed(bd, upto)) fell++;
+      built.add(key);
+      const r: Ruin = { bx: at.x, by: at.y, ground: [], land: 1, share: 0, fallen: [], standing: [], hit: [] };
+      let area = 0;
+      let down = 0;
+      for (const b of list) {
+        const a = (b.x1 - b.x0) * (b.y1 - b.y0);
+        const dmg = city.damageOn(b, upto);
+        area += a;
+        if (dmg >= b.structHp) {
+          r.fallen.push(b);
+          down += a;
+        } else {
+          r.standing.push(b);
+          if (dmg > 0) r.hit.push(b);
+        }
+      }
+      r.share = down / area;
+      const was = this.ruins.get(key);
+      if (r.fallen.length || r.hit.length) {
+        const g = was ?? groundOf(at.x, at.y, list, city.seed);
+        r.ground = g.ground;
+        r.land = g.land;
+        this.ruins.set(key, r);
+      } else {
+        this.ruins.delete(key);
+      }
+      if (r.share === (was?.share ?? 0)) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const n = this.ruins.get(keyOf(at.x + dx, at.y + dy));
+          if (n && !n.fallen.length && !n.standing.length) empty.set(keyOf(n.bx, n.by), { x: n.bx, y: n.by });
+        }
       }
     }
-    const share = n ? fell / n : 0;
-    this.shareCache.set(key, share);
-    return share;
+    // Plazas, car parks and the edges of parks are strewn about as thickly as the built-up blocks around them
+    // (those known to be built up: damaged, or reached by these hits).
+    for (const [key, { x: bx, y: by }] of empty) {
+      let sum = 0;
+      let n = 0;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const k = keyOf(bx + dx, by + dy);
+          const r = this.ruins.get(k);
+          if (r && (r.fallen.length || r.standing.length)) {
+            sum += r.share;
+            n++;
+          } else if (built.has(k)) {
+            n++;
+          }
+        }
+      }
+      const g = sum ? (this.ruins.get(key) ?? groundOf(bx, by, [], city.seed)) : null;
+      if (g?.ground.length) {
+        this.ruins.set(key, { bx, by, ground: g.ground, land: g.land, share: sum / n, fallen: [], standing: [], hit: [] });
+      } else {
+        this.ruins.delete(key);
+      }
+    }
+    this.upto = upto;
+    this.far = null;
+    // Repaint only the tiles over blocks that were redone.
+    for (const key of [...this.tiles.keys()]) {
+      const [k, tx, ty] = key.split('/').map(Number);
+      const span = TILE * 2 ** k;
+      if (tx * span < (bx1 + 1) * BLOCK && (tx + 1) * span > bx0 * BLOCK && ty * span < (by1 + 1) * BLOCK && (ty + 1) * span > by0 * BLOCK) {
+        this.tiles.delete(key);
+      }
+    }
+  }
+
+  /** Damaged blocks in the camera's view. */
+  private inView(cam: Camera): Ruin[] {
+    const bx0 = Math.floor(cam.wx(0) / BLOCK);
+    const bx1 = Math.floor(cam.wx(cam.w) / BLOCK);
+    const by0 = Math.floor(cam.wy(0) / BLOCK);
+    const by1 = Math.floor(cam.wy(cam.h) / BLOCK);
+    const out: Ruin[] = [];
+    if ((bx1 - bx0 + 1) * (by1 - by0 + 1) > this.ruins.size) {
+      for (const r of this.ruins.values()) if (r.bx >= bx0 && r.bx <= bx1 && r.by >= by0 && r.by <= by1) out.push(r);
+      return out;
+    }
+    for (let by = by0; by <= by1; by++) {
+      for (let bx = bx0; bx <= bx1; bx++) {
+        const r = this.ruins.get(keyOf(bx, by));
+        if (r) out.push(r);
+      }
+    }
+    return out;
+  }
+
+  /** Tile (tx, ty) at level k, whose pixels are 2^k metres, painting it if it isn't cached. */
+  private tile(k: number, tx: number, ty: number): HTMLCanvasElement | null {
+    const key = `${k}/${tx}/${ty}`;
+    const cached = this.tiles.get(key);
+    if (cached !== undefined) {
+      this.tiles.delete(key);
+      this.tiles.set(key, cached);
+      return cached;
+    }
+    const cam = new Camera();
+    cam.w = cam.h = TILE;
+    cam.mpp = 2 ** k;
+    cam.x = (tx + 0.5) * TILE * cam.mpp;
+    cam.y = (ty + 0.5) * TILE * cam.mpp;
+    const ruins = this.inView(cam);
+    // Holes in walls only show from a pixel per metre; until then a block with nothing down has nothing to draw.
+    const holes = cam.mpp <= 1 / 1.2;
+    let tile: HTMLCanvasElement | null = null;
+    if (ruins.some((r) => r.share || (holes && r.hit.length))) {
+      tile = document.createElement('canvas');
+      tile.width = tile.height = TILE;
+      this.paint(tile.getContext('2d')!, cam, ruins);
+    }
+    this.tiles.set(key, tile);
+    return tile;
+  }
+
+  private paint(ctx: CanvasRenderingContext2D, cam: Camera, ruins: Ruin[]): void {
+    const city = this.city!;
+    const blockPx = BLOCK / cam.mpp;
+    const px = 1 / cam.mpp;
+    const rect = (path: Path2D, x0: number, y0: number, x1: number, y1: number) =>
+      path.rect(cam.sx(x0), cam.sy(y0), (x1 - x0) * px, (y1 - y0) * px);
+    const { dust, heap } = this.texture(ctx, cam);
+
+    // Debris over the whole block, thicker the more of it came down. Standing buildings are cut out (even-odd).
+    const layers: Path2D[] = [];
+    for (const r of ruins) {
+      if (!r.share) continue;
+      const q = Math.min(LEVELS - 1, Math.floor(r.share * LEVELS));
+      const path = (layers[q] ??= new Path2D());
+      for (const g of r.ground) rect(path, g.x0, g.y0, g.x1, g.y1);
+      for (const b of r.standing) rect(path, b.x0, b.y0, b.x1, b.y1);
+    }
+    // Once collapsed buildings are too small to draw, the debris over the block stands in for them.
+    ctx.fillStyle = blockPx >= HEAP_PX ? dust : heap;
+    layers.forEach((path, q) => {
+      ctx.globalAlpha = dustAlpha((q + 1) / LEVELS);
+      ctx.fill(path, 'evenodd');
+    });
+    ctx.globalAlpha = 1;
+
+    if (blockPx >= HEAP_PX) {
+      // Each collapsed building is a heap spilling past its footprint, but never over a wall still standing.
+      const heaps = new Path2D();
+      const open = new Path2D();
+      open.rect(0, 0, cam.w, cam.h);
+      for (const r of ruins) {
+        for (const b of r.fallen) {
+          const s = spill(b);
+          rect(heaps, b.x0 - s, b.y0 - s, b.x1 + s, b.y1 + s);
+        }
+        for (const b of r.standing) rect(open, b.x0, b.y0, b.x1, b.y1);
+      }
+      ctx.save();
+      ctx.clip(open, 'evenodd');
+      ctx.fillStyle = heap;
+      ctx.fill(heaps);
+      ctx.restore();
+    }
+
+    if (cam.mpp > 1 / 1.2) return;
+    ctx.fillStyle = '#1e1a17';
+    for (const r of ruins) {
+      for (const b of r.hit) for (const c of this.holes(city, b, this.upto)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
+    }
+  }
+
+  /** Zoomed far out: one pixel per block, as thick as the block's debris, stretched over the map. */
+  private drawFar(ctx: CanvasRenderingContext2D, cam: Camera): void {
+    if (!this.far) this.far = this.farImage();
+    const { img, bx0, by0 } = this.far;
+    const smooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = BLOCK / cam.mpp < 2;
+    ctx.drawImage(img, cam.sx(bx0 * BLOCK), cam.sy(by0 * BLOCK), (img.width * BLOCK) / cam.mpp, (img.height * BLOCK) / cam.mpp);
+    ctx.imageSmoothingEnabled = smooth;
+  }
+
+  private farImage(): { img: HTMLCanvasElement; bx0: number; by0: number } {
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const r of this.ruins.values()) {
+      bx0 = Math.min(bx0, r.bx);
+      by0 = Math.min(by0, r.by);
+      bx1 = Math.max(bx1, r.bx);
+      by1 = Math.max(by1, r.by);
+    }
+    const img = document.createElement('canvas');
+    img.width = bx1 - bx0 + 1;
+    img.height = by1 - by0 + 1;
+    const g = img.getContext('2d')!;
+    const data = g.createImageData(img.width, img.height);
+    for (const r of this.ruins.values()) {
+      const i = ((r.by - by0) * img.width + (r.bx - bx0)) * 4;
+      const tone = 0.9 + 0.2 * hash2(r.bx, r.by, 71);
+      data.data[i] = 128 * tone;
+      data.data[i + 1] = 121 * tone;
+      data.data[i + 2] = 111 * tone;
+      data.data[i + 3] = 255 * r.land * dustAlpha(r.share);
+    }
+    g.putImageData(data, 0, 0);
+    return { img, bx0, by0 };
   }
 
   private holes(city: CityState, bd: Building, upto: number): P[] {
@@ -130,25 +400,56 @@ export class DamageLayer {
     return holes;
   }
 
-  private rubblePattern(ctx: CanvasRenderingContext2D, cam: Camera): CanvasPattern | null {
-    if (!this.rubble) {
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const g = c.getContext('2d')!;
-      g.fillStyle = '#5a524a';
-      g.fillRect(0, 0, 64, 64);
-      let seed = 7;
-      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      for (let i = 0; i < 90; i++) {
-        g.fillStyle = rnd() < 0.5 ? '#3d3833' : '#7a736b';
-        const w = 2 + rnd() * 7;
-        g.fillRect(rnd() * 64, rnd() * 64, w, w * (0.4 + rnd()));
-      }
-      this.rubble = ctx.createPattern(c, 'repeat');
-    }
-    // Anchor the texture to the ground (64 px = 8 m) so it doesn't swim when panning.
-    const k = 8 / 64 / cam.mpp;
-    this.rubble?.setTransform(new DOMMatrix([k, 0, 0, k, cam.sx(0), cam.sy(0)]));
-    return this.rubble;
+  /**
+   * Rubble patterns anchored to the ground. Each texel covers a power-of-two
+   * number of metres, a pixel or two across, so the debris stays visible as
+   * broken ground at every zoom instead of averaging out to a flat colour.
+   */
+  private texture(ctx: CanvasRenderingContext2D, cam: Camera): { dust: CanvasPattern; heap: CanvasPattern } {
+    this.patterns ??= {
+      dust: ctx.createPattern(rubble(146, 139, 127, 0.35, 7), 'repeat')!,
+      heap: ctx.createPattern(rubble(128, 122, 113, 1, 11), 'repeat')!,
+    };
+    const t = Math.max(1 / 8, 2 * Math.pow(2, Math.ceil(Math.log2(cam.mpp))));
+    // Anchor to a nearby multiple of the pattern's period to keep the offsets small.
+    const period = TEX * t;
+    const k = t / cam.mpp;
+    const m = new DOMMatrix([k, 0, 0, k, cam.sx(Math.floor(cam.x / period) * period), cam.sy(Math.floor(cam.y / period) * period)]);
+    this.patterns.dust.setTransform(m);
+    this.patterns.heap.setTransform(m);
+    return this.patterns;
   }
+}
+
+/**
+ * A tile of broken concrete, wrapping at the edges. Fragment sizes follow a
+ * power law (mostly grit, the odd slab) so it looks like rubble at whatever
+ * scale it's drawn, and each fragment casts a little shadow so it reads as a
+ * heap rather than a stain. `rough` scales the slabs and the shadows.
+ */
+function rubble(r: number, g: number, b: number, rough: number, seed: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = TEX;
+  const ctx = c.getContext('2d')!;
+  const tone = (f: number) => `rgb(${Math.min(255, r * f) | 0},${Math.min(255, g * f) | 0},${Math.min(255, b * f) | 0})`;
+  ctx.fillStyle = tone(1);
+  ctx.fillRect(0, 0, TEX, TEX);
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const shadow = tone(1 - 0.5 * rough);
+  for (let i = 0; i < (TEX * TEX) / 7; i++) {
+    const w = 0.8 + 12 * rough * rnd() ** 5;
+    const h = w * (0.4 + 0.9 * rnd());
+    const x = rnd() * TEX;
+    const y = rnd() * TEX;
+    const lit = tone(0.8 + 0.45 * rnd());
+    for (const dx of [0, -TEX]) {
+      for (const dy of [0, -TEX]) {
+        ctx.fillStyle = shadow;
+        ctx.fillRect(x + dx + 0.7, y + dy + 0.7, w, h);
+        ctx.fillStyle = lit;
+        ctx.fillRect(x + dx, y + dy, w, h);
+      }
+    }
+  }
+  return c;
 }

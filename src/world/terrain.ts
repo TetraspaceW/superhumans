@@ -7,7 +7,7 @@ import { hash2 } from '../core/rng';
 import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, CORE_IN, CORE_OUT, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SUBURB_IN, Zone, bigPark, blockZone,
-  buildingsInBlock, elevation, isDoor, majorRoadAt, onRing, riverValue, type Building,
+  buildingsInBlock, elevation, isDoor, majorRoadAt, onRing, riverValue, streetHalfWidth, type Building,
 } from './city';
 import { fbm, gridDist } from './noise';
 
@@ -208,7 +208,7 @@ function baseColor(x: number, y: number, seed: number, s: number): RGB {
     return trees(x, y, seed, 9, 0.45) ? C.canopy : C.park;
   }
 
-  const streetW = zone === Zone.Core ? 6 : 4.5;
+  const streetW = streetHalfWidth(zone);
   const onStreet = gridDist(x, 100) < streetW + s / 2 || gridDist(y, 100) < streetW + s / 2;
   if (s <= 12 && onStreet) return roadColor(Road.Street, x, y, s);
   let c: RGB;

@@ -178,9 +178,12 @@ export class BattleScreen implements Scene {
     this.updateTip();
   }
 
+  drawGround(ctx: CanvasRenderingContext2D): void {
+    this.drawStructures(ctx);
+  }
+
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
-    this.drawStructures(ctx);
     if (this.canPlay() && this.selected && this.selected.team === 0 && !this.selected.down) this.drawOverlays(ctx);
 
     // Where enemies were last seen, if they've slipped out of sight.

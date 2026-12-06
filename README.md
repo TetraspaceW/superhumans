@@ -57,5 +57,5 @@ npm run dev          # http://localhost:5173
   the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

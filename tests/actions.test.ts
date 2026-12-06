@@ -89,6 +89,15 @@ describe('actions', () => {
     expect(u.mimic?.element).toBe('水');
   });
 
+  it('mimicking a stronger Breaker weakens its breaker state too', () => {
+    const breaker = P('Breaker', 5, '雷', { sub: [P('Brute', 6, '雷'), P('Mover', 3, '雷')] });
+    const { b, u, v } = duel(H('Echo', P('Trump', 4, '水', { variant: 'mimic' })), H('Flux', breaker));
+    doAction(b, u, act(b, u, 'mimic'), { unit: v });
+    expect(u.mimic?.rating).toBe(4);
+    expect(u.mimic?.sub?.map((s) => s.rating)).toEqual([5, 2]);
+    expect(breaker.sub?.map((s) => s.rating)).toEqual([6, 3]);
+  });
+
   it('a Mover 10 + Brute 10 crosses tens of kilometres and leaves a big crater', () => {
     const me = H('Thunderclap', P('Mover', 10, '雷'), P('Brute', 10, '山'));
     const foe = H('Monolith', P('Brute', 9, '地'));
