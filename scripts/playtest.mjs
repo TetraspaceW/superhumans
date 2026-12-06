@@ -40,7 +40,7 @@ const clickText = async (selector, text) => {
 };
 
 await page.evaluateOnNewDocument(() => localStorage.clear());
-await page.goto('http://localhost:5173/', { waitUntil: 'networkidle0' });
+await page.goto('http://localhost:5173/superhumans/', { waitUntil: 'networkidle0' });
 await sleep(1500);
 
 async function newGame() {
