@@ -12,7 +12,10 @@ const spots = [
 ];
 let total = 0;
 let sum = 0;
-for (const k of [9, 8, 6, 4, 2, 0, -1, -2, -3, -4, -6]) {
+const levels = [9, 8, 6, 4, 2, 0, -1, -2, -3, -4, -6];
+// Warm up the JIT (and the block caches, as a worker that has been running would have) before timing.
+for (const k of levels) for (const [x, y] of spots) renderTile(buf, Math.floor(x / (TILE * 2 ** k)) * TILE * 2 ** k, Math.floor(y / (TILE * 2 ** k)) * TILE * 2 ** k, 2 ** k, TILE, seed);
+for (const k of levels) {
   const span = TILE * 2 ** k;
   let n = 0;
   const t0 = performance.now();

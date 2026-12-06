@@ -3,7 +3,7 @@
 // so what you see on the map is exactly what blocks movement and sight.
 
 import { hash2 } from '../core/rng';
-import { fbm, gridDist } from './noise';
+import { fbm, fbmSlope, gridDist } from './noise';
 
 export const SEA_LEVEL = 0.43;
 export const RING_ROAD = 14_000;
@@ -15,16 +15,31 @@ export type Zone = (typeof Zone)[keyof typeof Zone];
 export const Road = { None: 0, Street: 1, Arterial: 2, Highway: 3 } as const;
 export type Road = (typeof Road)[keyof typeof Road];
 
+const ELEV_WL = 30_000;
+const ELEV_OCTAVES = 9;
+const ELEV_FALLOFF = 55_000;
+const elevMinWl = (s: number) => Math.max(120, 2 * s);
+
 export function elevation(x: number, y: number, seed: number, s = 1): number {
   const r = Math.hypot(x, y);
-  const e = fbm(x, y, seed, 30_000, Math.max(120, 2 * s), 9);
+  const e = fbm(x, y, seed, ELEV_WL, elevMinWl(s), ELEV_OCTAVES);
   // Keep the centre mostly dry and let the sea creep in near the edges.
-  return e + 0.1 - 0.2 * Math.min(1, r / 55_000);
+  return e + 0.1 - 0.2 * Math.min(1, r / ELEV_FALLOFF);
 }
 
+/** Bound on how much elevation(…, s) can change per metre of |Δx| + |Δy|. */
+export const elevationSlope = (s: number): number => fbmSlope(ELEV_WL, elevMinWl(s), ELEV_OCTAVES) + 0.2 / ELEV_FALLOFF;
+
+const RIVER_WL = 22_000;
+const RIVER_OCTAVES = 7;
+const riverMinWl = (s: number) => Math.max(200, 2 * s);
+
 export function riverValue(x: number, y: number, seed: number, s: number): number {
-  return Math.abs(fbm(x + 7_000, y - 3_000, seed + 99, 22_000, Math.max(200, 2 * s), 7) - 0.5);
+  return Math.abs(fbm(x + 7_000, y - 3_000, seed + 99, RIVER_WL, riverMinWl(s), RIVER_OCTAVES) - 0.5);
 }
+
+/** Bound on how much riverValue(…, s) can change per metre of |Δx| + |Δy|. */
+export const riverSlope = (s: number): number => fbmSlope(RIVER_WL, riverMinWl(s), RIVER_OCTAVES);
 export const RIVER_HALF_WIDTH = 0.0045;
 /** Outside the core, land this close above sea level is beach. */
 export const BEACH_MARGIN = 0.004;
@@ -38,25 +53,43 @@ function zoneAt(x: number, y: number, seed: number): Zone {
 // Small caches keyed by 100 m block. Workers and the main thread each keep their own.
 const bkey = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
 let cacheSeed = NaN;
-const zoneCache = new Map<number, Zone>();
+// Zones in a direct-mapped table: a slot holds whichever block last hashed to it (zone + 1; 0 if empty).
+const ZONE_BITS = 18;
+const zoneBx = new Int32Array(1 << ZONE_BITS);
+const zoneBy = new Int32Array(1 << ZONE_BITS);
+const zoneVal = new Uint8Array(1 << ZONE_BITS);
 const buildingCache = new Map<number, Building[]>();
+// The last lookups, since the renderer and pathfinding ask about the same block many times running.
+let lastZoneK = NaN;
+let lastZone: Zone = Zone.Rural;
+let lastBuildingsK = NaN;
+let lastBuildings: Building[] = [];
 function checkSeed(seed: number): void {
   if (seed === cacheSeed) return;
   cacheSeed = seed;
-  zoneCache.clear();
+  zoneVal.fill(0);
   buildingCache.clear();
+  lastZoneK = NaN;
+  lastBuildingsK = NaN;
 }
 
 /** Zones are decided per city block, so a block is entirely core, suburb or countryside. */
 export function blockZone(bx: number, by: number, seed: number): Zone {
   checkSeed(seed);
   const k = bkey(bx, by);
-  let z = zoneCache.get(k);
-  if (z === undefined) {
-    if (zoneCache.size > 400_000) zoneCache.clear();
+  if (k === lastZoneK) return lastZone;
+  const i = (Math.imul(bx, 0x9e3779b1) ^ Math.imul(by, 0x85ebca77)) >>> (32 - ZONE_BITS);
+  let z: Zone;
+  if (zoneVal[i] && zoneBx[i] === bx && zoneBy[i] === by) {
+    z = (zoneVal[i] - 1) as Zone;
+  } else {
     z = zoneAt(bx * BLOCK + 50, by * BLOCK + 50, seed);
-    zoneCache.set(k, z);
+    zoneBx[i] = bx;
+    zoneBy[i] = by;
+    zoneVal[i] = z + 1;
   }
+  lastZoneK = k;
+  lastZone = z;
   return z;
 }
 
@@ -70,7 +103,12 @@ export function bigPark(x: number, y: number, seed: number): boolean {
 /** Major roads only: these are drawn at coarse zoom and cross water as bridges. */
 export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
   const pad = s / 2;
-  if (Math.abs(Math.hypot(x, y) - RING_ROAD) < 24 + pad * 1.2) return Road.Highway;
+  const ring = 24 + pad * 1.2;
+  // Only points within a metre or so of the ring need the exact distance.
+  const r2 = x * x + y * y;
+  const lo = RING_ROAD - ring - 1;
+  const hi = RING_ROAD + ring + 1;
+  if ((lo <= 0 || r2 > lo * lo) && r2 < hi * hi && Math.abs(Math.hypot(x, y) - RING_ROAD) < ring) return Road.Highway;
   if (Math.abs(x) < 24 + pad || Math.abs(y) < 24 + pad) return Road.Highway;
   if (zone !== Zone.Rural && s <= 120) {
     if (gridDist(x, 1_000) < 13 + pad || gridDist(y, 1_000) < 13 + pad) return Road.Arterial;
@@ -222,12 +260,15 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
 export function buildingsInBlock(bx: number, by: number, seed: number): Building[] {
   checkSeed(seed);
   const k = bkey(bx, by);
+  if (k === lastBuildingsK) return lastBuildings;
   let list = buildingCache.get(k);
   if (!list) {
     if (buildingCache.size > 60_000) buildingCache.clear();
     list = makeBlock(bx, by, seed);
     buildingCache.set(k, list);
   }
+  lastBuildingsK = k;
+  lastBuildings = list;
   return list;
 }
 

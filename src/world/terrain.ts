@@ -7,7 +7,8 @@ import { hash2 } from '../core/rng';
 import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, CORE_IN, CORE_OUT, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SUBURB_IN, Zone, bigPark, blockZone,
-  buildingsInBlock, elevation, isDoor, majorRoadAt, onRing, riverValue, streetHalfWidth, type Building,
+  buildingsInBlock, elevation, elevationSlope, isDoor, majorRoadAt, onRing, riverSlope, riverValue, streetHalfWidth,
+  type Building,
 } from './city';
 import { fbm, gridDist } from './noise';
 
@@ -173,16 +174,23 @@ function rural(x: number, y: number, seed: number, s: number): RGB {
   return field;
 }
 
-/** Colour of the world at (x, y) sampled with footprint s metres. */
-export function sampleColor(x: number, y: number, seed: number, s: number): RGB {
-  let c = baseColor(x, y, seed, s);
+/** Facts renderTile has proven for a patch of samples, letting baseColor skip the noise behind them. */
+const DRY = 1; // above the beach
+const NO_RIVER = 2;
+const DEEP = 4; // so far below sea level that the water is at its darkest
+/** How far below sea level the water shades from shallow to deep. */
+const SHELF = 0.08;
+
+/** Colour of the world at (x, y) sampled with footprint s metres. `facts` are things already known to hold there. */
+export function sampleColor(x: number, y: number, seed: number, s: number, facts = 0): RGB {
+  let c = baseColor(x, y, seed, s, facts);
   // Fine grain so flat areas don't look plastic.
   c = shade(c, 0.95 + 0.07 * hash2(Math.floor(x / s), Math.floor(y / s), seed + 77));
   if (Math.abs(x) > REGION_HALF || Math.abs(y) > REGION_HALF) c = mix(c, C.outside, 0.65);
   return c;
 }
 
-function baseColor(x: number, y: number, seed: number, s: number): RGB {
+function baseColor(x: number, y: number, seed: number, s: number, facts: number): RGB {
   const zone = blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
   const major = majorRoadAt(x, y, zone, s);
   if (major === Road.Highway) return roadColor(major, x, y, s);
@@ -192,14 +200,14 @@ function baseColor(x: number, y: number, seed: number, s: number): RGB {
     const bc = buildingColor(x, y, seed, s, zone);
     if (bc !== null) return bc;
   }
-  const e = elevation(x, y, seed, s);
+  const e = facts & DRY ? Infinity : facts & DEEP ? -Infinity : elevation(x, y, seed, s);
   // Arterials bridge rivers but stop at the sea.
   if (major === Road.Arterial && e >= SEA_LEVEL) return roadColor(major, x, y, s);
   if (e < SEA_LEVEL) {
-    const depth = Math.min(1, (SEA_LEVEL - e) / 0.08);
+    const depth = Math.min(1, (SEA_LEVEL - e) / SHELF);
     return mix(C.shallow, C.deep, depth);
   }
-  if (riverValue(x, y, seed, s) < RIVER_HALF_WIDTH) return C.river;
+  if (!(facts & NO_RIVER) && riverValue(x, y, seed, s) < RIVER_HALF_WIDTH) return C.river;
   if (e < SEA_LEVEL + BEACH_MARGIN && zone !== Zone.Core) return C.sand;
 
   if (zone === Zone.Rural) return rural(x, y, seed, s);
@@ -226,13 +234,75 @@ function baseColor(x: number, y: number, seed: number, s: number): RGB {
   return c;
 }
 
+/** Samples per side of the patches renderTile checks for water, and of the smaller patches it falls back to. */
+const PATCH = 16;
+const SUBPATCH = 4;
+/** Don't bother proving a fact over a patch where the field could drift further than this. */
+const MAX_DRIFT = 0.06;
+
+interface Slopes {
+  elevation: number;
+  river: number;
+}
+
+/** A patch where these hold needs no noise at all. */
+const settled = (facts: number): boolean => (facts & DEEP) !== 0 || (facts & (DRY | NO_RIVER)) === (DRY | NO_RIVER);
+
+/**
+ * Which of DRY, NO_RIVER and DEEP hold at every sample in the n × n patch whose
+ * first sample is (x, y), on top of those already `known`. The fields are sampled
+ * once, at the middle, and can't drift further than their slope bound allows.
+ */
+function patchFacts(x: number, y: number, n: number, s: number, seed: number, slopes: Slopes, known: number): number {
+  const half = ((n - 1) * s) / 2;
+  const reach = 2 * half; // |Δx| + |Δy| from the middle to a corner
+  let facts = known;
+  const drift = slopes.elevation * reach;
+  if (!(facts & (DRY | DEEP)) && drift < MAX_DRIFT) {
+    const e = elevation(x + half, y + half, seed, s);
+    if (e - drift > SEA_LEVEL + BEACH_MARGIN + 1e-9) facts |= DRY;
+    else if (e + drift < SEA_LEVEL - SHELF - 1e-9) facts |= DEEP;
+  }
+  if (!(facts & (NO_RIVER | DEEP)) && slopes.river * reach < MAX_DRIFT) {
+    if (riverValue(x + half, y + half, seed, s) - slopes.river * reach > RIVER_HALF_WIDTH + 1e-9) facts |= NO_RIVER;
+  }
+  return facts;
+}
+
 /** Fill an RGBA buffer for a square tile: `size` samples of `s` metres from (x0, y0). */
 export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number): void {
-  let i = 0;
-  for (let py = 0; py < size; py++) {
+  const slopes = { elevation: elevationSlope(s), river: riverSlope(s) };
+  // Most of the map is nowhere near water: prove that a patch at a time, then the samples needn't check.
+  for (let py = 0; py < size; py += PATCH) {
+    for (let px = 0; px < size; px += PATCH) {
+      const w = Math.min(PATCH, size - px);
+      const h = Math.min(PATCH, size - py);
+      const facts = patchFacts(x0 + (px + 0.5) * s, y0 + (py + 0.5) * s, Math.max(w, h), s, seed, slopes, 0);
+      if (settled(facts) || Math.max(w, h) <= SUBPATCH) {
+        renderPatch(buf, x0, y0, s, size, seed, px, py, w, h, facts);
+        continue;
+      }
+      for (let qy = py; qy < py + h; qy += SUBPATCH) {
+        for (let qx = px; qx < px + w; qx += SUBPATCH) {
+          const qw = Math.min(SUBPATCH, px + w - qx);
+          const qh = Math.min(SUBPATCH, py + h - qy);
+          const sub = patchFacts(x0 + (qx + 0.5) * s, y0 + (qy + 0.5) * s, Math.max(qw, qh), s, seed, slopes, facts);
+          renderPatch(buf, x0, y0, s, size, seed, qx, qy, qw, qh, sub);
+        }
+      }
+    }
+  }
+}
+
+function renderPatch(
+  buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number,
+  px0: number, py0: number, w: number, h: number, facts: number,
+): void {
+  for (let py = py0; py < py0 + h; py++) {
     const y = y0 + (py + 0.5) * s;
-    for (let px = 0; px < size; px++) {
-      const c = sampleColor(x0 + (px + 0.5) * s, y, seed, s);
+    let i = (py * size + px0) * 4;
+    for (let px = px0; px < px0 + w; px++) {
+      const c = sampleColor(x0 + (px + 0.5) * s, y, seed, s, facts);
       buf[i++] = (c >> 16) & 255;
       buf[i++] = (c >> 8) & 255;
       buf[i++] = c & 255;
