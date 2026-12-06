@@ -1,15 +1,17 @@
 import { ELEMENT_INFO } from '../core/elements';
 import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
 import { aiTurn, runUnit } from '../battle/ai';
+import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
   actionsFor, approachAndAct, approachFor, beginTurn, classSymbol, doAction, effectivePowers, endTurn,
-  findStandable, hpOf, moveProfile, moveUnit, primaryPower, routeTo, standError, unitById, unitStats, visibleTo,
+  findStandable, groundAt, hpOf, moveProfile, moveUnit, primaryPower, routeTo, standError, unitById, unitStats, visibleTo,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
+import { FieldLayer, fieldTip } from '../render/fields';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
 import { elementBadge, powerChip } from './cards';
@@ -72,13 +74,17 @@ export class BattleScreen implements Scene {
   private craterCount: number;
   private clusters: Cluster[] = [];
   private craterBorn = new Map<Crater, number>();
-  /** During playback, how many structural hits the map shows so far. */
+  /** During playback, how many structural hits and fields the map shows so far. */
   private structShown = 0;
+  private fieldsShown: number;
+  /** When fresh fields started spreading. */
+  private fieldBorn = new Map<Field, number>();
   private visCache = { v: -1, map: new Map<string, boolean>() };
   private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null } | null = null;
   private reachCache: { key: string; img: HTMLCanvasElement | null; x0: number; y0: number; size: number } | null = null;
   private hintCache: { key: string; text: string } | null = null;
   private damage = new DamageLayer();
+  private ground = new FieldLayer();
   cinematic = true;
 
   constructor(view: MapView, battle: Battle, onEnd: (o: BattleOutcome) => void) {
@@ -86,6 +92,7 @@ export class BattleScreen implements Scene {
     this.b = battle;
     this.onEnd = onEnd;
     this.craterCount = battle.craters.length;
+    this.fieldsShown = battle.city.fields.length;
     this.hud = this.buildHud();
     document.body.append(this.hud);
     view.scene = this;
@@ -141,6 +148,7 @@ export class BattleScreen implements Scene {
       m.set(u.id, { x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: u.team === 0 || this.visible(u) });
     }
     this.structShown = this.b.city.hits.length;
+    this.fieldsShown = this.b.city.fields.length;
     return m;
   }
 
@@ -170,7 +178,8 @@ export class BattleScreen implements Scene {
   }
 
   animating(): boolean {
-    return this.selected !== null;
+    // Fire flickers, water ripples, storms flash; settled rock and rifts sit still.
+    return this.selected !== null || this.fieldBorn.size > 0 || this.b.city.ground.some((f) => f.kind !== 'crags' && f.kind !== 'rift');
   }
 
   onViewChange(): void {
@@ -178,8 +187,19 @@ export class BattleScreen implements Scene {
     this.updateTip();
   }
 
-  drawGround(ctx: CanvasRenderingContext2D): void {
+  drawGround(ctx: CanvasRenderingContext2D, _v: MapView, now: number): void {
     this.drawStructures(ctx);
+    const spread = 1300 / this.view.speed;
+    this.ground.draw(ctx, this.view.cam, this.b.city, now, {
+      upto: this.display ? this.fieldsShown : undefined,
+      grow: (f) => {
+        const born = this.fieldBorn.get(f);
+        if (born === undefined) return 1;
+        const t = (now - born) / spread;
+        if (t >= 1) this.fieldBorn.delete(f);
+        return t >= 1 ? 1 : 1 - Math.pow(1 - Math.max(0, t), 3);
+      },
+    });
   }
 
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
@@ -372,7 +392,8 @@ export class BattleScreen implements Scene {
       ctx.fillText(text, cam.sx(to.x) + 10, cam.sy(to.y));
     } else if (a.kind === 'aoe') {
       const p = this.view.snap(this.hover.wx, this.hover.wy);
-      this.square(ctx, p, a.radius ?? 1, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * (a.radius ?? 1) + 1)}`);
+      const leaves = a.element ? ` · leaves ${FIELD_INFO[FIELD_OF[a.element]].name.toLowerCase()}` : '';
+      this.square(ctx, p, a.radius ?? 1, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * (a.radius ?? 1) + 1)}${leaves}`);
     }
   }
 
@@ -835,6 +856,18 @@ export class BattleScreen implements Scene {
           this.view.addEffect(floatText(p, 'Breach!', '#e6d5bd', 13, 1100, 10));
           break;
         }
+        case 'field': {
+          this.fieldsShown = this.b.city.fields.indexOf(e.field) + 1;
+          const f = e.field;
+          if (!this.skipping) this.fieldBorn.set(f, performance.now());
+          const p = { x: f.x + 0.5, y: f.y + 0.5 };
+          // Rock and rifts rumble on; the rest hit and go.
+          const rumble = f.kind === 'crags' || f.kind === 'rift' ? 1300 : 600;
+          this.view.shake(Math.min(16, 4 + f.rating * 1.2), rumble);
+          this.view.addEffect(floatText(p, FIELD_INFO[f.kind].name, ELEMENT_INFO[f.element].color, 18, 1700, 60));
+          await this.wait(rumble);
+          break;
+        }
         case 'crater': {
           this.craterCount++;
           const c = e.crater;
@@ -893,6 +926,7 @@ export class BattleScreen implements Scene {
     this.display = null;
     this.craterCount = this.b.craters.length;
     this.structShown = this.b.city.hits.length;
+    this.fieldsShown = this.b.city.fields.length;
     this.skipping = false;
     this.view.requestRender();
   }
@@ -1077,6 +1111,14 @@ export class BattleScreen implements Scene {
       return;
     }
     const u = this.busy ? null : this.hoverUnit();
+    const ground = !u && this.hover && !this.busy ? fieldsAt(this.b.city.ground, Math.floor(this.hover.wx), Math.floor(this.hover.wy)) : [];
+    if (ground.length) {
+      clear(tip).append(
+        ...ground.map((f) => h('div', null, h('div', { class: 'tip-name', style: { color: ELEMENT_INFO[f.element].color } }, FIELD_INFO[f.kind].name), h('div', { class: 'small' }, fieldTip(f, this.b.turn)))),
+      );
+      place();
+      return;
+    }
     if (!u && this.hover && !this.busy && this.view.cam.mpp < 1 / 2) {
       const cell = this.b.city.cell(Math.floor(this.hover.wx), Math.floor(this.hover.wy));
       const bd = cell.building;
@@ -1119,6 +1161,7 @@ export class BattleScreen implements Scene {
       lines.push(h('div', { class: 'hint' }, this.hintCache.text));
     }
     if (this.b.city.inside(u.x, u.y)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
+    for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
     clear(tip).append(...lines);
     place();
   }

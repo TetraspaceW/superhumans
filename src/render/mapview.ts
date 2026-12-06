@@ -16,7 +16,7 @@ export interface PointerInfo {
 export interface Scene {
   craters?(): readonly Crater[];
   /** Drawn onto the ground itself, under craters, the grid and everything else. */
-  drawGround?(ctx: CanvasRenderingContext2D, v: MapView): void;
+  drawGround?(ctx: CanvasRenderingContext2D, v: MapView, now: number): void;
   drawWorld?(ctx: CanvasRenderingContext2D, v: MapView, now: number): void;
   onClick?(p: PointerInfo): void;
   onContext?(p: PointerInfo): void;
@@ -203,7 +203,7 @@ export class MapView {
     this.tiles.draw(ctx, cam, this.dpr);
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.scene?.drawGround?.(ctx, this);
+    this.scene?.drawGround?.(ctx, this, now);
     // Dim the map slightly so units and overlays pop.
     ctx.fillStyle = 'rgba(10,12,18,0.18)';
     ctx.fillRect(0, 0, cam.w, cam.h);

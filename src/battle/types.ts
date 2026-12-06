@@ -1,6 +1,7 @@
 import type { Element } from '../core/elements';
 import type { Power } from '../core/powers';
 import type { Rng } from '../core/rng';
+import type { Field } from './fields';
 import type { CityState } from './structures';
 
 export type Team = 0 | 1;
@@ -118,6 +119,8 @@ export type BattleEvent =
   | { t: 'heal'; id: string; amount: number; health: number }
   | { t: 'knockback'; id: string; from: P; to: P }
   | { t: 'crater'; crater: Crater }
+  /** A Shake has changed the ground: the map now shows the fields up to and including this one. */
+  | { t: 'field'; field: Field }
   /** Structural damage: the city now shows the first `count` structural hits. */
   | { t: 'struct'; count: number }
   | { t: 'collapse'; x0: number; y0: number; x1: number; y1: number; height: number }

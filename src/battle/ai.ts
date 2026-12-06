@@ -1,7 +1,7 @@
 import * as S from '../core/scale';
-import { findPath, lineOfSight, walkPath } from './nav';
+import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, hasStatus, hpOf, moveProfile, moveUnit, standError,
+  actionsFor, alive, approachFor, approachAndAct, dist, hasStatus, hazardAt, hpOf, moveProfile, moveUnit, standError,
   unitStats, visibleTo,
 } from './rules';
 import type { ActionDef, Battle, BattleEvent, P, Target, Team, Unit } from './types';
@@ -149,19 +149,21 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   const range = a && goal.visible ? a.range : 1;
-  const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfSight(b.city, p, g));
+  const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g));
   if (inPosition(u)) return [];
   const prof = moveProfile(u);
   // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
   const route = findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), { partial: true, nodeLimit: 25_000 });
   if (!route) return [];
   const walked = walkPath(b.city, prof, route, u.moveLeft, inPosition);
-  // Back up along the walk until there's somewhere free to stand.
-  for (let i = walked.cells.length - 1; i > 0; i--) {
-    const c = walked.cells[i];
-    if (standError(b, u, c.x, c.y)) continue;
-    const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
-    return moveUnit(b, u, c, r);
+  // Back up along the walk until there's somewhere free to stand, out of the fire if we can help it.
+  for (const careful of [true, false]) {
+    for (let i = walked.cells.length - 1; i > 0; i--) {
+      const c = walked.cells[i];
+      if (standError(b, u, c.x, c.y) || (careful && hazardAt(b, c.x, c.y))) continue;
+      const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
+      return moveUnit(b, u, c, r);
+    }
   }
   return [];
 }

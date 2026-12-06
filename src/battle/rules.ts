@@ -4,7 +4,8 @@ import { clamp, makeRng } from '../core/rng';
 import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { buildingsInRect } from '../world/city';
-import { castLine, findPath, lineOfSight, type MoveProfile, type PathResult } from './nav';
+import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
+import { castLine, findPath, lineOfFire, lineOfSight, type MoveProfile, type PathResult } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from './types';
 
@@ -135,8 +136,18 @@ export function standError(b: Battle, u: Unit, x: number, y: number): string | n
   const kind = b.city.cell(x, y).kind;
   if (kind === 'wall') return 'Wall';
   if (kind === 'open' && b.city.isWater(x, y) && !unitStats(u).aquatic) return 'Water — needs a Mover or a 水/澤 power';
-  return null;
+  return b.city.ground.length ? blockedAt(b.city.ground, x, y) : null;
 }
+
+/** The terrain that reaches whoever stands at (x, y). */
+export const groundAt = (b: Battle, x: number, y: number): Field[] =>
+  b.city.ground.length ? fieldsAt(b.city.ground, x, y, !!b.city.inside(x, y)) : [];
+
+/** Is (x, y) out in a glare, where nobody can hide or dodge? */
+export const inGlare = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].exposes);
+
+/** Does standing at (x, y) hurt at the start of a turn (fire, lightning)? */
+export const hazardAt = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].hazard);
 
 /** Nearest cell to (x, y) where `u` can stand, searching outward. */
 export function findStandable(b: Battle, u: Unit, x: number, y: number, maxR = 24, within?: (x: number, y: number) => boolean): P | null {
@@ -219,7 +230,7 @@ export function canSee(b: Battle, o: Unit, t: Unit): boolean {
 export function visibleTo(b: Battle, team: Team, u: Unit): boolean {
   if (u.team === team) return true;
   if (u.down) return false;
-  if (u.revealed > 0) return true;
+  if (u.revealed > 0 || inGlare(b, u.x, u.y)) return true;
   for (const o of b.units) {
     if (o.team === team && canSee(b, o, u)) return true;
   }
@@ -276,13 +287,16 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
           desc: `Ranged hit for ~${S.formatNum(S.damageFor(p.rating) * 0.8)} up to ${S.formatMeters(S.blastRange(p.rating))}. ${effectLine(p.element, 0.35)}`,
         });
         break;
-      case 'Shaker':
+      case 'Shaker': {
+        const field = FIELD_INFO[FIELD_OF[p.element]];
+        const lasts = field.turns ? `for ${field.turns(p.rating)} turns` : 'for good';
         out.push({
           id: `aoe:${p.id}`, kind: 'aoe', label: `Shake ${p.rating}`, power: p, rating: p.rating, element: p.element,
-          range: S.shakeRange(p.rating), radius: S.shakeRadius(p.rating), mult: 0.6, proc: 0.25, target: 'point',
-          desc: `Hits everyone (allies too) within ${S.formatMeters(S.shakeRadius(p.rating))} of a point up to ${S.formatMeters(S.shakeRange(p.rating))} away for ~${S.formatNum(S.damageFor(p.rating) * 0.6)}. ${effectLine(p.element, 0.25)}`,
+          range: S.shakeRange(p.rating), radius: S.shakeRadius(p.rating), mult: SHAKE_MULT, proc: 0.25, target: 'point',
+          desc: `Hits everyone (allies too) within ${S.formatMeters(S.shakeRadius(p.rating))} of a point up to ${S.formatMeters(S.shakeRange(p.rating))} away for ~${S.formatNum(S.damageFor(p.rating) * SHAKE_MULT)}, and changes the ground there ${lasts}. ${field.rules} ${effectLine(p.element, 0.25)}`,
         });
         break;
+      }
       case 'Master': {
         const have = ownedBy(b, u, 'minion').length;
         if (have < minionCap(p.rating)) {
@@ -374,7 +388,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
     if (attack) {
       const kind = b.city.cell(t.x, t.y).kind;
       if (kind !== 'wall' && kind !== 'door') return 'Pick an enemy or a wall';
-      if (a.kind === 'ranged' && !lineOfSight(b.city, u, { x: t.x, y: t.y })) return 'No line of sight';
+      if (a.kind === 'ranged') return shotError(b, u, { x: t.x, y: t.y });
     }
     return null;
   }
@@ -385,7 +399,12 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   if (a.target === 'other' && v === u) return 'Pick someone else';
   if (v.team !== u.team && !visibleTo(b, u.team, v)) return 'Cannot see target';
   if (dist(u, v) > a.range) return 'Out of range';
-  if (a.kind === 'ranged' && !lineOfSight(b.city, u, v)) return 'No line of sight';
+  return a.kind === 'ranged' ? shotError(b, u, v) : null;
+}
+
+function shotError(b: Battle, from: P, to: P): string | null {
+  if (!lineOfSight(b.city, from, to)) return 'No line of sight';
+  if (!lineOfFire(b.city, from, to)) return 'The gale would blow the shot off course';
   return null;
 }
 
@@ -400,7 +419,7 @@ export interface Approach extends P {
  */
 export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach | null {
   const los = a.kind === 'ranged';
-  const fits = (x: number, y: number) => S.cheb(x, y, tp.x, tp.y) <= a.range && (!los || lineOfSight(b.city, { x, y }, tp));
+  const fits = (x: number, y: number) => S.cheb(x, y, tp.x, tp.y) <= a.range && (!los || lineOfFire(b.city, { x, y }, tp));
   if (fits(u.x, u.y)) return { x: u.x, y: u.y, path: null };
   const d = dist(u, tp);
   if (d - a.range > u.moveLeft) return null;
@@ -577,7 +596,7 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   const splash = opts.splash ?? false;
   let dodge = clamp(st.dodge - 0.03 * sa.best.Thinker, 0, 0.45);
   if (a.kind === 'aoe') dodge *= 0.5;
-  if (el === '天' || splash || hasStatus(tgt, 'stun')) dodge = 0;
+  if (el === '天' || splash || hasStatus(tgt, 'stun') || inGlare(b, tgt.x, tgt.y)) dodge = 0;
   if (rng.chance(dodge)) {
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
     log(b, ev, `${tgt.name} dodges ${att.name}'s ${a.label}.`, att.id, tgt.id);
@@ -649,26 +668,9 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
         say(tgt, 'Shocked');
       }
       break;
-    case 'gust': {
-      if (tgt.down) break;
-      const dx = tgt.x - att.x;
-      const dy = tgt.y - att.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const kb = S.knockbackDist(a.rating);
-      const lim = S.REGION_HALF - 2;
-      const aim = { x: Math.round(clamp(tgt.x + (dx / len) * kb, -lim, lim)), y: Math.round(clamp(tgt.y + (dy / len) * kb, -lim, lim)) };
-      // Flung bodies crash through walls they're hit hard enough to break, and stop at the rest.
-      const power = S.damageFor(a.rating);
-      const flight = castLine(b.city, { fly: false, aquatic: true, breakPower: power }, tgt, aim, kb);
-      const from = { x: tgt.x, y: tgt.y };
-      for (const c of flight.breaks) structural(b, ev, { x: c.x + 0.5, y: c.y + 0.5, r: 1, square: true, dmg: power });
-      const to = findStandable(b, tgt, flight.end.x, flight.end.y, 6) ?? from;
-      ev.push({ t: 'knockback', id: tgt.id, from, to });
-      tgt.x = to.x;
-      tgt.y = to.y;
-      say(tgt, `Hurled ${S.formatMeters(dist(from, to))}${flight.breaks.length ? ` through ${flight.breaks.length} wall${flight.breaks.length === 1 ? '' : 's'}` : ''}`);
+    case 'gust':
+      if (!tgt.down) hurl(b, tgt, tgt.x - att.x, tgt.y - att.y, S.knockbackDist(a.rating), S.damageFor(a.rating), info.color, ev);
       break;
-    }
     case 'drain': {
       const heal = dmg * 0.3;
       const sa = unitStats(att);
@@ -688,6 +690,115 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
         if (dist(o, tgt) <= radius) strike(b, att, o, a, ev, { mult: (a.mult ?? 1) * 0.3, splash: true });
       }
       break;
+    }
+  }
+}
+
+/** Fling `u` up to `kb` metres along (dx, dy). */
+function hurl(b: Battle, u: Unit, dx: number, dy: number, kb: number, power: number, color: string, ev: BattleEvent[]): void {
+  const len = Math.hypot(dx, dy) || 1;
+  const lim = S.REGION_HALF - 2;
+  const aim = { x: Math.round(clamp(u.x + (dx / len) * kb, -lim, lim)), y: Math.round(clamp(u.y + (dy / len) * kb, -lim, lim)) };
+  // Flung bodies crash through walls they're hit hard enough to break, and stop at the rest.
+  const flight = castLine(b.city, { fly: false, aquatic: true, breakPower: power }, u, aim, kb);
+  const from = { x: u.x, y: u.y };
+  for (const c of flight.breaks) structural(b, ev, { x: c.x + 0.5, y: c.y + 0.5, r: 1, square: true, dmg: power });
+  const to = findStandable(b, u, flight.end.x, flight.end.y, 6) ?? from;
+  ev.push({ t: 'knockback', id: u.id, from, to });
+  u.x = to.x;
+  u.y = to.y;
+  const walls = flight.breaks.length;
+  ev.push({ t: 'status', id: u.id, text: `Hurled ${S.formatMeters(dist(from, to))}${walls ? ` through ${walls} wall${walls === 1 ? '' : 's'}` : ''}`, color });
+}
+
+// ------------------------------------------------------------------ terrain
+
+/**
+ * A Shake changes the ground it lands on. Rock and fissures open under whoever
+ * is standing there and throw them clear (into the rift first, if it's a
+ * rift); water puts out fires; light finds anyone hiding.
+ */
+function raiseField(b: Battle, u: Unit, a: ActionDef, at: P, ev: BattleEvent[]): void {
+  const kind = FIELD_OF[a.element!];
+  const info = FIELD_INFO[kind];
+  const f: Field = {
+    kind, element: a.element!, x: at.x, y: at.y, r: a.radius ?? 1, rating: a.rating, seed: b.rng.int(0, 1 << 30),
+    until: info.turns ? b.turn + info.turns(a.rating) : undefined,
+  };
+  if (kind === 'flood' || kind === 'marsh') {
+    for (const g of b.city.ground) {
+      if (g.kind === 'fire' && S.cheb(g.x, g.y, f.x, f.y) <= g.r + f.r) {
+        b.city.endField(g);
+        log(b, ev, 'The water puts the fire out.');
+      }
+    }
+  }
+  b.city.addField(f);
+  ev.push({ t: 'field', field: f });
+  log(b, ev, info.rises, u.id);
+  const reach = kind === 'crags' ? cragSize(f) + 4 : kind === 'rift' ? Math.ceil(riftCracks(f).half) + 4 : 0;
+  for (const o of alive(b)) {
+    if (S.cheb(o.x, o.y, f.x, f.y) > f.r) continue;
+    if (reach && blockedAt([f], o.x, o.y)) {
+      if (kind === 'rift') {
+        log(b, ev, `${o.name} falls into the rift.`, o.id);
+        applyDamage(b, o, S.damageFor(a.rating) * SHAKE_MULT * 0.4 * (0.85 + 0.3 * b.rng.next()), ev, { element: a.element });
+        if (o.down) continue;
+      }
+      const from = { x: o.x, y: o.y };
+      const to = findStandable(b, o, o.x, o.y, reach);
+      if (to) {
+        ev.push({ t: 'knockback', id: o.id, from, to });
+        o.x = to.x;
+        o.y = to.y;
+        ev.push({ t: 'status', id: o.id, text: kind === 'rift' ? 'Climbs out' : 'Thrown clear', color: ELEMENT_INFO[f.element].color });
+      }
+    }
+    if (info.exposes && o.hidden && inGlare(b, o.x, o.y)) {
+      o.hidden = false;
+      ev.push({ t: 'state', id: o.id, text: 'Revealed', hidden: false });
+    }
+  }
+}
+
+/** A new round: weather that has run its course passes, and fires keep eating the buildings they're in. */
+function weatherRound(b: Battle, ev: BattleEvent[]): void {
+  for (const f of b.city.ground) {
+    const info = FIELD_INFO[f.kind];
+    if (f.until !== undefined && b.turn >= f.until) {
+      b.city.endField(f);
+      if (info.passes) log(b, ev, info.passes);
+    } else if (info.burns) {
+      const dmg = S.damageFor(f.rating) * SHAKE_MULT * STRUCT_MULT.aoe * info.burns;
+      structural(b, ev, { x: f.x + 0.5, y: f.y + 0.5, r: f.r + 0.5, square: true, dmg });
+    }
+  }
+}
+
+/** What the ground does to `u` as its turn starts. */
+function groundTurn(b: Battle, u: Unit, ev: BattleEvent[]): void {
+  for (const f of groundAt(b, u.x, u.y)) {
+    if (u.down) return;
+    const info = FIELD_INFO[f.kind];
+    const color = ELEMENT_INFO[f.element].color;
+    if (info.hazard) {
+      const dmg = S.damageFor(f.rating) * SHAKE_MULT * info.hazard * (0.85 + 0.3 * b.rng.next());
+      log(b, ev, `${u.name} ${f.kind === 'fire' ? 'is caught in the fire' : 'is struck by lightning'} for ${S.formatNum(dmg)}.`, u.id);
+      applyDamage(b, u, dmg, ev, { element: f.element });
+      if (info.stun && !u.down && b.rng.chance(info.stun)) {
+        addStatus(u, { kind: 'stun', turns: 1, value: 0 });
+        ev.push({ t: 'status', id: u.id, text: 'Shocked', color });
+      }
+    }
+    if (info.blows && !u.down) {
+      // Out from the eye and round with the wind.
+      const ang = u.x === f.x && u.y === f.y ? b.rng.next() * Math.PI * 2 : Math.atan2(u.y - f.y, u.x - f.x) + 0.9;
+      log(b, ev, `The gale throws ${u.name} about.`, u.id);
+      hurl(b, u, Math.cos(ang), Math.sin(ang), Math.max(2, f.r * 0.5), S.damageFor(f.rating), color, ev);
+    }
+    if (info.exposes && u.hidden) {
+      u.hidden = false;
+      ev.push({ t: 'state', id: u.id, text: 'Revealed', hidden: false });
     }
   }
 }
@@ -723,10 +834,8 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         if (o === u) continue;
         if (S.cheb(o.x, o.y, at.x, at.y) <= r) strike(b, u, o, a, ev);
       }
-      const crater = { x: at.x + 0.5, y: at.y + 0.5, r, element: a.element, scorch: true };
-      b.craters.push(crater);
-      ev.push({ t: 'crater', crater });
       structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: r + 0.5, square: true, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a) });
+      if (a.element) raiseField(b, u, a, at, ev);
       break;
     }
     case 'summon': {
@@ -858,7 +967,10 @@ export function checkWinner(b: Battle, ev?: BattleEvent[]): Team | null {
 export function beginTurn(b: Battle, team: Team): BattleEvent[] {
   const ev: BattleEvent[] = [];
   b.active = team;
-  if (team === 0) b.turn++;
+  if (team === 0) {
+    b.turn++;
+    weatherRound(b, ev);
+  }
   for (const u of b.units) {
     if (u.team !== team || u.down) continue;
     if (u.revealed > 0) u.revealed--;
@@ -868,6 +980,7 @@ export function beginTurn(b: Battle, team: Team): BattleEvent[] {
         log(b, ev, `${u.name} burns for ${S.formatNum(s.value)}.`, u.id);
       }
     }
+    if (!u.down) groundTurn(b, u, ev);
     if (u.down) continue;
     const st = unitStats(u);
     u.moveLeft = st.move * (hasStatus(u, 'mire') ? 0.25 : 1);
@@ -920,7 +1033,7 @@ export interface BattleSetup {
   player: Combatant[];
   enemy: Combatant[];
   /** Damage the city still shows from earlier fights. */
-  scars?: { hits: StructHit[]; craters: Crater[] };
+  scars?: { hits: StructHit[]; craters: Crater[]; fields?: Field[] };
 }
 
 export function createBattle(opts: BattleSetup): Battle {
@@ -930,6 +1043,7 @@ export function createBattle(opts: BattleSetup): Battle {
     center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, version: 0,
   };
   for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
+  for (const f of opts.scars?.fields ?? []) b.city.addField({ ...f });
   const teams: Unit[][] = [opts.player.map((c) => unitFromHero(b, c, 0)), opts.enemy.map((c) => unitFromHero(b, c, 1))];
   const sep = startSeparation(teamTier(teams[0]), teamTier(teams[1]));
   const ang = rng.next() * Math.PI * 2;
