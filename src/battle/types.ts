@@ -54,6 +54,8 @@ export interface Crater {
   r: number;
   element?: Element;
   scorch?: boolean;
+  /** How far the city has filled it back in: 0 fresh, 1 gone. */
+  fade?: number;
 }
 
 export interface Sighting {
@@ -77,6 +79,8 @@ export interface Battle {
   nextId: number;
   /** Buildings and the damage done to them. */
   city: CityState;
+  /** Buildings brought down during this battle. */
+  toppled: number;
   /** Bumped on every state change, for caches. */
   version: number;
 }

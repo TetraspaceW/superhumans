@@ -261,11 +261,14 @@ export class MapView {
     if (!craters) return;
     const cam = this.cam;
     for (const c of craters) {
-      const r = c.r / cam.mpp;
+      // Old craters shrink and pale as the city fills them in.
+      const fade = c.fade ?? 0;
+      const r = (c.r * (1 - 0.35 * fade)) / cam.mpp;
       if (r < 0.6) continue;
       const x = cam.sx(c.x);
       const y = cam.sy(c.y);
       if (x + r < 0 || y + r < 0 || x - r > cam.w || y - r > cam.h) continue;
+      ctx.globalAlpha = 1 - 0.85 * fade;
       const tint = c.element ? ELEMENT_INFO[c.element].color : '#999999';
       if (c.scorch) {
         // Shaker zones are squares, like everything else on the grid.
@@ -287,6 +290,7 @@ export class MapView {
       ctx.arc(x, y, r * 1.35, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
   }
 
   private drawScale(ctx: CanvasRenderingContext2D): void {

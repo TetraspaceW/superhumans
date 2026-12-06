@@ -1,6 +1,7 @@
 // Automated playtest: drives the dev server in headless Chrome and saves screenshots.
 //   node scripts/playtest.mjs <scenario> [outdir]
-// Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight).
+// Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
+// underworld (days pass, gangs, a fight that goes badly, and what it leaves behind).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -343,6 +344,122 @@ if (scenario === 'play') {
   await shot('end');
   console.log(await page.evaluate(() => [...document.querySelectorAll('.log > div')].map((d) => d.textContent).join('\n')));
   console.log('modal:', await page.evaluate(() => document.querySelector('.modal')?.textContent?.slice(0, 300)));
+}
+
+if (scenario === 'underworld') {
+  await newGame();
+  await page.evaluate(() => window.__sh.days(8));
+  await sleep(800);
+  await page.evaluate(() => window.__sh.view.flyTo(window.__sh.view.regionView()));
+  await sleep(2200);
+  await shot('city-turf-news');
+  await clickText('button', 'Underworld');
+  await sleep(600);
+  await shot('underworld');
+  await page.keyboard.press('Escape');
+  // Pick a threat with a cape in it, reveal it and open its card.
+  const target = await page.evaluate(() => {
+    const c = window.__sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.some((m) => !m.mook));
+    for (const x of c.sightings) x.found = true;
+    window.__sh.screen().render();
+    return s && { id: s.id, name: s.threat.name, members: s.threat.members.map((m) => `${m.name}${m.mook ? ' (goon)' : ''}`) };
+  });
+  console.log('target', target);
+  await page.evaluate((id) => [...document.querySelectorAll('.srow.threat')].find((r) => r.textContent.includes(window.__sh.campaign().sightings.find((s) => s.id === id).threat.name))?.click(), target.id);
+  await sleep(2500);
+  await shot('threat-card');
+  // Fight it with the starter, leave scars, then pull out.
+  await page.evaluate((id) => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.id === id);
+    sh.startBattle(s, c.roster);
+  }, target.id);
+  await sleep(4500);
+  await shot('battle-start');
+  const hurt = await page.evaluate(() => {
+    const scr = window.__sh.screen();
+    const b = scr.b;
+    // Rough the fight up: knock one villain down, hurt our cape, flatten the block they're on.
+    const foe = b.units.find((u) => u.team === 1 && u.kind === 'hero');
+    foe.down = true; foe.health = 0;
+    const me = b.units.find((u) => u.team === 0);
+    me.health = 0.35;
+    b.city.addHit({ x: foe.x + 0.5, y: foe.y + 0.5, r: 220, square: true, dmg: 50_000 });
+    b.craters.push({ x: foe.x + 0.5, y: foe.y + 0.5, r: 30, element: '火' });
+    b.version++;
+    return { foe: foe.name, at: [foe.x, foe.y] };
+  });
+  console.log('roughed up', hurt);
+  await sleep(600);
+  await clickText('button', 'Retreat');
+  await sleep(1000);
+  await shot('result');
+  console.log('result:', await page.evaluate(() => document.querySelector('.result')?.innerText));
+  await clickText('button', 'Back to the city');
+  await sleep(3000);
+  await shot('back-in-city');
+  const after = await page.evaluate((id) => {
+    const c = window.__sh.campaign();
+    const s = c.sightings.find((x) => x.id === id);
+    return {
+      day: c.day,
+      stillThere: !!s,
+      members: s?.threat.members.map((m) => `${m.name} ${m.health ?? 1}`),
+      roster: c.roster.map((h) => `${h.name} health=${h.health ?? 1} out=${h.outUntil ?? '-'}`),
+      scars: c.damage.hits.length,
+      news: c.news.slice(-3).map((n) => n.text),
+    };
+  }, target.id);
+  console.log('after', JSON.stringify(after, null, 2));
+  // Zoom in on the ruins.
+  await page.evaluate(([x, y]) => window.__sh.view.flyTo({ x, y, mpp: 1.5 }), hurt.at);
+  await sleep(2500);
+  await shot('ruins-close');
+  await page.evaluate(([x, y]) => window.__sh.view.flyTo({ x, y, mpp: 6 }), hurt.at);
+  await sleep(2000);
+  await shot('ruins-wide');
+  // A week later the city has rebuilt the edges.
+  await page.evaluate(() => window.__sh.days(7));
+  await sleep(1200);
+  await shot('ruins-week-later');
+  console.log('scars after a week', await page.evaluate(() => window.__sh.campaign().damage.hits.length));
+  await clickText('button', 'Roster');
+  await sleep(500);
+  await shot('roster');
+  await page.keyboard.press('Escape');
+  // Now win one: the crew goes down and into custody, and the powers they used are remembered.
+  const second = await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.some((m) => !m.mook));
+    sh.startBattle(s, c.roster);
+    return s.threat.name;
+  });
+  console.log('second fight', second);
+  await sleep(4000);
+  await page.evaluate(() => {
+    const scr = window.__sh.screen();
+    for (const u of scr.b.units) {
+      if (u.team !== 1) continue;
+      u.known.add(u.powers[0].id);
+      u.down = true;
+      u.health = 0;
+    }
+    scr.b.winner = 0;
+    scr.b.version++;
+    scr.checkEnd();
+  });
+  await sleep(2500);
+  await shot('victory');
+  console.log('victory:', await page.evaluate(() => document.querySelector('.result')?.innerText));
+  const offered = await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Decline'));
+  await clickText('button', offered ? 'Decline' : 'Back to the city');
+  await sleep(2500);
+  await clickText('button', 'Underworld');
+  await sleep(600);
+  await shot('underworld-after-capture');
 }
 
 await browser.close();

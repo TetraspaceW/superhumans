@@ -4,17 +4,20 @@ import { CLASSES, CLASS_INFO, RATING_LABELS, type PowerClass } from './core/powe
 import { hashStr, makeRng } from './core/rng';
 import { blastRange, damageFor, formatMeters, formatNum, hpFor, moveRange } from './core/scale';
 import { createBattle } from './battle/rules';
+import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
+import { liveCraters, liveHits } from './campaign/damage';
 import {
   advanceDay, clearSave, gadgetsFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type ThreatSighting,
 } from './campaign/state';
+import { villainById } from './campaign/underworld';
 import { generateHero, generateThreat, type Hero } from './core/generate';
 import { MapView } from './render/mapview';
 import { buildingsInBlock } from './world/city';
 import { BattleScreen, type BattleOutcome } from './ui/battleScreen';
 import { heroCard } from './ui/cards';
 import { h, modal, toast } from './ui/dom';
-import { HubScreen, MAX_ROSTER } from './ui/hubScreen';
+import { HubScreen } from './ui/hubScreen';
 
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 let campaign: Campaign | null = load();
@@ -40,7 +43,8 @@ function enterHub(focus?: { x: number; y: number }): void {
   screen?.destroy();
   const c = campaign!;
   screen = new HubScreen(view, c, hubHooks);
-  if (focus) void view.flyTo({ ...focus, mpp: Math.max(view.cam.mpp, 8) }, { maxMs: 2000 });
+  // Coming back from a fight, stay close enough to see what it did to the city.
+  if (focus) void view.flyTo({ ...focus, mpp: Math.min(60, Math.max(view.cam.mpp * 1.5, 1)) }, { maxMs: 2000 });
   else void view.flyTo(view.cam.fit(-20_000, -20_000, 20_000, 20_000, 40), { maxMs: 2000 });
 }
 
@@ -95,32 +99,40 @@ function startBattle(s: ThreatSighting, squad: Hero[]): void {
     seed: hashStr(`${s.id}:${c.day}:${c.nonce++}`),
     center: { x: s.x, y: s.y },
     player: squad.map((hero) => ({ hero, gadgets: gadgetsFor(c, hero.id) })),
-    enemy: s.threat.members.map((hero) => ({ hero })),
+    enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
+    scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day) },
   });
-  const bs = new BattleScreen(view, b, (o) => endBattle(s, o));
+  const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length };
+  const bs = new BattleScreen(view, b, (o) => endBattle(s, o, base));
   screen = bs;
   void bs.start();
 }
 
-function endBattle(s: ThreatSighting, o: BattleOutcome): void {
+const names = (hs: Hero[]): string => hs.map((x) => x.name).join(', ');
+
+function endBattle(s: ThreatSighting, o: BattleOutcome, base: ScarBase): void {
   const c = campaign!;
   const b = o.battle;
   screen?.destroy();
   screen = null;
-  const won = o.winner === 0 && !o.retreated;
+  const a = resolveBattle(c, s, b, o.retreated, base);
   const lines: (HTMLElement | null)[] = [];
-  let offer: Hero | null = null;
-  if (won) {
-    c.renown += s.threat.reward;
-    c.victories++;
-    c.sightings = c.sightings.filter((x) => x !== s);
-    lines.push(h('p', { class: 'big' }, `+◆ ${s.threat.reward} renown`));
-    const beaten = s.threat.members.filter((m) => !m.mook);
-    if (beaten.length && c.roster.length < MAX_ROSTER && Math.random() < 0.4) offer = beaten[Math.floor(Math.random() * beaten.length)];
+  if (a.won) {
+    lines.push(h('p', { class: 'big' }, `+◆ ${a.reward} renown`));
+    if (a.captured.length) lines.push(h('p', null, `Taken into custody: ${names(a.captured.map((v) => v.hero))}.`));
   } else {
-    lines.push(h('p', null, o.retreated ? 'You pulled out. The threat is still out there.' : 'Your squad was defeated. They\'ll recover, but the threat is still out there.'));
+    lines.push(h('p', null, a.retreated ? 'You pulled out.' : 'Your squad was defeated.'));
+    const carried = a.carriedOff.length ? `${names(a.carriedOff)} went down and ${a.carriedOff.length === 1 ? 'was' : 'were'} carried off to recover. ` : '';
+    if (a.ongoing) lines.push(h('p', null, `${carried}The ${carried ? 'rest of the ' : ''}crew are still out there, wounds and all.`));
+    else if (carried) lines.push(h('p', null, carried));
   }
-  const biggest = b.craters.filter((x) => !x.scorch).reduce((m, x) => Math.max(m, x.r), 0);
+  const laid = a.hurt.filter((x) => x.outUntil !== undefined);
+  const wounded = a.hurt.filter((x) => x.outUntil === undefined);
+  if (laid.length) lines.push(h('p', { class: 'bad' }, `Laid up until day ${Math.max(...laid.map((x) => x.outUntil!))}: ${names(laid)}.`));
+  if (wounded.length) lines.push(h('p', null, `Wounded: ${wounded.map((x) => `${x.name} (${Math.round((x.health ?? 1) * 100)}%)`).join(', ')}.`));
+  if (a.toppled) lines.push(h('p', null, `${a.toppled} building${a.toppled === 1 ? '' : 's'} came down. Repair crews will need up to ${a.repair} days.`));
+  else if (a.repair) lines.push(h('p', { class: 'muted' }, `The damage will take the city up to ${a.repair} days to fix.`));
+  const biggest = b.craters.slice(base.craters).filter((x) => !x.scorch).reduce((m, x) => Math.max(m, x.r), 0);
   const fallen = b.units.filter((u) => u.down && u.team === 1 && (u.kind === 'hero' || u.kind === 'mook')).length;
   lines.push(
     h('p', { class: 'muted' }, `${b.turn} turn(s). ${fallen} enemies down. ${biggest > 0 ? `Largest crater: ${formatMeters(biggest * 2)} across.` : ''}`),
@@ -128,19 +140,19 @@ function endBattle(s: ThreatSighting, o: BattleOutcome): void {
   advanceDay(c);
   save(c);
 
-  const body = h('div', { class: 'result' }, h('h2', { class: won ? 'good' : 'bad' }, won ? 'Victory' : o.retreated ? 'Retreat' : 'Defeat'), ...lines);
-  const dlg = modal(body, { wide: !!offer, dismissable: false });
+  const body = h('div', { class: 'result' }, h('h2', { class: a.won ? 'good' : 'bad' }, a.won ? 'Victory' : a.retreated ? 'Retreat' : 'Defeat'), ...lines);
+  const dlg = modal(body, { wide: !!a.offer, dismissable: false });
   const back = () => {
     dlg.close();
     enterHub({ x: s.x, y: s.y });
   };
-  if (offer) {
-    const hero = offer;
+  if (a.offer) {
+    const hero = a.offer;
     body.append(
-      h('p', null, `${hero.name} was impressed and offers to join you.`),
+      h('p', null, `${hero.name} was impressed and offers to join you once they've recovered.`),
       heroCard(hero, {
         footer: [
-          h('button', { class: 'primary', onclick: () => { c.roster.push(hero); save(c); toast(`${hero.name} joins your team!`, 'good'); back(); } }, 'Welcome aboard'),
+          h('button', { class: 'primary', onclick: () => { acceptDefector(c, hero); save(c); toast(`${hero.name} joins your team!`, 'good'); back(); } }, 'Welcome aboard'),
           h('button', { class: 'ghost', onclick: back }, 'Decline'),
         ],
       }),
@@ -180,6 +192,8 @@ function showHelp(): void {
       h('li', null, h('b', null, 'Scale: '), 'ratings are logarithmic. Every two ratings is ~10× the damage and HP, and ranges grow from metres to a hundred kilometres. A 10 can only really be hurt by another 10 — or by a Trump who drags its ratings down.'),
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
       h('li', null, h('b', null, 'Buildings: '), 'walls block walking and sight. Movers fly over them; everyone else goes around or in through the doors. Brutes, and Breakers in breaker state, crash straight through any wall they can break in one blow. Duck inside to hide: only Thinkers, or enemies close enough to hear you, will notice. Blasters need a clear line of fire. Hit a wall with any melee or ranged attack to breach it (walls have HP). Shakers do ×6 damage to structures and can bring whole blocks down on whoever is inside.'),
+      h('li', null, h('b', null, 'Underworld: '), "villains don't go away. Loners team up or found gangs, gangs recruit, split and fight over turf, and capes you put away come back when they're released or break out. Jobs nobody stops make the crew more notorious. You remember every power you've seen a villain use."),
+      h('li', null, h('b', null, 'Aftermath: '), 'nothing resets after a fight. Wounds carry over and heal a quarter a day; anyone who went down is laid up for a few days. Lose and the crew stays on the job, still hurt. Rubble and craters stay on the map, in later fights too, until the city has repaired them: days for a wall, weeks for a flattened district.'),
       h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),
     ),
     h('h3', null, 'Ratings'),
@@ -235,6 +249,11 @@ if (import.meta.env.DEV) {
   const rng = makeRng(Date.now() >>> 0);
   (window as unknown as Record<string, unknown>).__sh = {
     view, campaign: () => campaign, screen: () => screen, startBattle, startNew,
+    days: (n = 1) => {
+      for (let i = 0; i < n; i++) advanceDay(campaign!);
+      save(campaign!);
+      if (screen instanceof HubScreen) screen.render();
+    },
     hero: (tier: number, cls?: PowerClass) => generateHero(rng, tier, { cls }),
     threat: (tier: number) => generateThreat(rng, tier),
     buildingsInBlock,

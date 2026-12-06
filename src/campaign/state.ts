@@ -1,8 +1,12 @@
-import { generateHero, generateThreat, heroTier, recruitCost, type Hero, type Threat } from '../core/generate';
+import { generateHero, heroTier, recruitCost, type Hero, type Threat } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
 import type { Power } from '../core/powers';
-import { isWater } from '../world/city';
+import { emptyDamage, repairCity, type CityDamage } from './damage';
+import { landPoint } from './places';
+import {
+  adoptCrew, jobSucceeded, nameTaken, planJob, seedUnderworld, tickUnderworld, type Faction, type NewsItem, type Villain,
+} from './underworld';
 
 export interface RecruitSighting {
   id: string;
@@ -23,12 +27,16 @@ export interface ThreatSighting {
   threat: Threat;
   expires: number;
   found: boolean;
+  /** The gang behind the job, if any. */
+  factionId?: string;
+  /** What they're up to, for the news if they get away with it. */
+  crime?: string;
 }
 
 export type CitySighting = RecruitSighting | ThreatSighting;
 
 export interface Campaign {
-  version: 1;
+  version: 2;
   worldSeed: number;
   nonce: number;
   day: number;
@@ -38,9 +46,18 @@ export interface Campaign {
   equip: Record<string, string>;
   sightings: CitySighting[];
   victories: number;
+  /** Every villain in the city, including the ones in custody. Threat members are these same Hero objects. */
+  villains: Villain[];
+  factions: Faction[];
+  news: NewsItem[];
+  /** Damage from past fights that the city hasn't finished repairing. */
+  damage: CityDamage;
 }
 
 export const MAX_SQUAD = 4;
+export const MAX_ROSTER = 8;
+/** Share of max HP a cape gets back each day. */
+const HEAL_PER_DAY = 0.25;
 const SAVE_KEY = 'superhumans-save-v1';
 
 export function campaignRng(c: Campaign): Rng {
@@ -48,7 +65,10 @@ export function campaignRng(c: Campaign): Rng {
 }
 
 export function newCampaign(worldSeed: number): Campaign {
-  return { version: 1, worldSeed, nonce: 1, day: 1, renown: 100, roster: [], equip: {}, sightings: [], victories: 0 };
+  return {
+    version: 2, worldSeed, nonce: 1, day: 1, renown: 100, roster: [], equip: {}, sightings: [], victories: 0,
+    villains: [], factions: [], news: [], damage: emptyDamage(),
+  };
 }
 
 export function starterChoices(c: Campaign): Hero[] {
@@ -64,6 +84,9 @@ export function rosterThinker(c: Campaign): number {
   return best;
 }
 
+/** Can this cape fight today? */
+export const fitToFight = (c: Campaign, h: Hero): boolean => (h.outUntil ?? 0) <= c.day;
+
 /** How far away a sighting can be noticed, before zoom thresholds. */
 export function sightingSignature(s: CitySighting): number {
   const heroes = s.kind === 'recruit' ? [s.hero] : s.threat.members;
@@ -77,23 +100,13 @@ export function sightingSignature(s: CitySighting): number {
   return best;
 }
 
-function landPoint(c: Campaign, rng: Rng, maxR: number): { x: number; y: number } {
-  for (let i = 0; i < 200; i++) {
-    const r = maxR * Math.sqrt(rng.next());
-    const a = rng.next() * Math.PI * 2;
-    const x = Math.round(Math.cos(a) * r);
-    const y = Math.round(Math.sin(a) * r);
-    if (!isWater(x, y, c.worldSeed)) return { x, y };
-  }
-  return { x: 0, y: 0 };
-}
-
 function addRecruit(c: Campaign, rng: Rng): void {
   const t = rosterTier(c);
   const tier = Math.max(1, Math.min(10, rng.weighted([[t - 3, 1], [t - 2, 2], [t - 1, 3], [t, 3], [t + 1, 2], [t + 2, 1]])));
-  const hero = generateHero(rng, tier);
+  let hero = generateHero(rng, tier);
+  for (let i = 0; i < 5 && nameTaken(c, hero.name); i++) hero = generateHero(rng, tier);
   c.sightings.push({
-    id: `s${c.nonce++}`, kind: 'recruit', ...landPoint(c, rng, 40_000), hero, cost: recruitCost(hero),
+    id: `s${c.nonce++}`, kind: 'recruit', ...landPoint(c.worldSeed, rng, 40_000), hero, cost: recruitCost(hero),
     expires: c.day + rng.int(3, 6), found: false,
   });
 }
@@ -101,22 +114,35 @@ function addRecruit(c: Campaign, rng: Rng): void {
 function addThreat(c: Campaign, rng: Rng): void {
   const t = rosterTier(c);
   const tier = rng.chance(0.06) ? Math.min(10, t + 4) : Math.max(1, Math.min(10, rng.weighted([[t - 1, 2], [t, 3], [t + 1, 2], [t + 2, 1]])));
-  c.sightings.push({
-    id: `s${c.nonce++}`, kind: 'threat', ...landPoint(c, rng, 38_000), threat: generateThreat(rng, tier),
-    expires: c.day + rng.int(3, 5), found: false,
-  });
+  c.sightings.push(planJob(c, rng, tier));
 }
 
 export function populateCity(c: Campaign): void {
   const rng = campaignRng(c);
+  seedUnderworld(c, rng, rosterTier(c));
   for (let i = 0; i < 7; i++) addRecruit(c, rng);
   for (let i = 0; i < 4; i++) addThreat(c, rng);
 }
 
+/** Everyone heals a little each day; capes who went down are back on their feet once their time is up. */
+function mend(c: Campaign): void {
+  const goons = c.sightings.flatMap((s) => (s.kind === 'threat' ? s.threat.members.filter((m) => m.mook) : []));
+  for (const h of [...c.roster, ...c.villains.map((v) => v.hero), ...goons]) {
+    if (h.outUntil !== undefined && h.outUntil <= c.day) delete h.outUntil;
+    if (h.health === undefined) continue;
+    h.health += HEAL_PER_DAY;
+    if (h.health >= 1) delete h.health;
+  }
+}
+
 export function advanceDay(c: Campaign): void {
   c.day++;
-  c.sightings = c.sightings.filter((s) => s.expires >= c.day);
   const rng = campaignRng(c);
+  for (const s of c.sightings) if (s.kind === 'threat' && s.expires < c.day) jobSucceeded(c, rng, s);
+  c.sightings = c.sightings.filter((s) => s.expires >= c.day);
+  mend(c);
+  repairCity(c.damage, c.day);
+  tickUnderworld(c, rng, rosterTier(c));
   const recruits = c.sightings.filter((s) => s.kind === 'recruit').length;
   const threats = c.sightings.length - recruits;
   for (let i = recruits; i < 7; i++) if (rng.chance(0.6)) addRecruit(c, rng);
@@ -162,12 +188,30 @@ export function save(c: Campaign): void {
 export function load(): Campaign | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const c = JSON.parse(raw) as Campaign;
-    return c.version === 1 ? c : null;
+    return raw ? parseSave(raw) : null;
   } catch {
     return null;
   }
+}
+
+/** Read a saved campaign, upgrading older saves. */
+export function parseSave(raw: string): Campaign | null {
+  const c = JSON.parse(raw) as Omit<Campaign, 'version'> & { version: number };
+  if (c.version === 1) {
+    // Before the underworld: put the crews already on the map on record and give the city its gangs.
+    const up = Object.assign(c, { version: 2 as const, villains: [], factions: [], news: [], damage: emptyDamage() });
+    const rng = campaignRng(up);
+    for (const s of up.sightings) if (s.kind === 'threat') adoptCrew(up, rng, s);
+    seedUnderworld(up, rng, rosterTier(up));
+  }
+  if (c.version !== 2) return null;
+  const campaign = c as Campaign;
+  // JSON splits shared objects apart: point threat members back at the villain records.
+  const heroes = new Map(campaign.villains.map((v) => [v.hero.id, v.hero]));
+  for (const s of campaign.sightings) {
+    if (s.kind === 'threat') s.threat.members = s.threat.members.map((m) => heroes.get(m.id) ?? m);
+  }
+  return campaign;
 }
 
 export function clearSave(): void {

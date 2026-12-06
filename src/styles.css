@@ -422,13 +422,60 @@ button.act.active {
 
 /* ---------------------------------------------------------------- hub */
 
-.sightings {
+/* Right-hand column: sightings on top, city news pinned to the bottom. */
+.hud > .hub-side {
   position: absolute;
   right: 10px;
   top: 62px;
+  bottom: 10px;
   width: 290px;
-  max-height: calc(100vh - 140px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.hub-side > * {
+  pointer-events: auto;
+}
+.sightings {
+  flex: 0 1 auto;
+  min-height: 80px;
   overflow: auto;
+}
+.news {
+  flex: 0 0 auto;
+  margin-top: auto;
+  max-height: 32vh;
+  overflow: auto;
+}
+.news-row {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: 6px;
+  padding: 3px 4px;
+  font-size: 12px;
+  line-height: 1.35;
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+}
+.news-row.tone-bad {
+  border-left-color: rgba(255, 77, 94, 0.6);
+}
+.news-row.tone-good {
+  border-left-color: rgba(93, 224, 138, 0.6);
+}
+.news-row.tone-info {
+  border-left-color: rgba(127, 209, 255, 0.45);
+}
+.news-row.go {
+  cursor: pointer;
+}
+.news-row.go:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.news-day {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .list-head {
   margin: 10px 0 4px;
@@ -721,6 +768,94 @@ select.equip {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+.pick.out {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A cape's condition: laid up, wounded, in custody, busy. */
+.cond {
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+.cond.out {
+  background: rgba(255, 77, 94, 0.18);
+  color: #ffb0b8;
+}
+.cond.hurt {
+  background: rgba(240, 192, 74, 0.16);
+  color: #f0c04a;
+}
+.cond.jail {
+  background: rgba(160, 170, 190, 0.16);
+  color: #c4ccd8;
+}
+.cond.job {
+  background: rgba(255, 138, 74, 0.16);
+  color: #ffb27f;
+}
+
+/* Gangs: the threat card's gang line and the underworld roll call. */
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c);
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+.gang-line {
+  margin: 6px 0;
+}
+.gang-line b {
+  color: var(--c);
+}
+.gang {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--c, var(--line));
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-top: 10px;
+}
+.gang-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.gang-head .muted {
+  margin-right: auto;
+}
+.gang-name {
+  font-size: 15px;
+  color: var(--c, inherit);
+}
+.vrow {
+  display: grid;
+  grid-template-columns: 30px 170px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.vrow.jailed {
+  opacity: 0.6;
+}
+.vrow .chips {
+  margin: 0;
+}
+.vnotes {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
 }
 
 .title {

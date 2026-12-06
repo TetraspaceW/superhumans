@@ -2,14 +2,13 @@ import { ELEMENT_INFO } from '../core/elements';
 import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
 import { aiTurn, runUnit } from '../battle/ai';
 import { flood, type PathResult } from '../battle/nav';
-import { touchesRect } from '../battle/structures';
-import { buildingsInRect, type Building } from '../world/city';
 import {
   actionsFor, approachAndAct, approachFor, beginTurn, classSymbol, doAction, effectivePowers, endTurn,
   findStandable, hpOf, moveProfile, moveUnit, primaryPower, routeTo, standError, unitById, unitStats, visibleTo,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
+import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
@@ -78,10 +77,8 @@ export class BattleScreen implements Scene {
   private visCache = { v: -1, map: new Map<string, boolean>() };
   private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null } | null = null;
   private reachCache: { key: string; img: HTMLCanvasElement | null; x0: number; y0: number; size: number } | null = null;
-  private holeCache = new Map<string, { n: number; holes: P[] }>();
-  private shareCache = new Map<string, number>();
   private hintCache: { key: string; text: string } | null = null;
-  private rubble: CanvasPattern | null = null;
+  private damage = new DamageLayer();
   cinematic = true;
 
   constructor(view: MapView, battle: Battle, onEnd: (o: BattleOutcome) => void) {
@@ -100,7 +97,7 @@ export class BattleScreen implements Scene {
   }
 
   async start(): Promise<void> {
-    this.view.cam.set(this.view.regionView());
+    // Same map as the city view: fly from wherever the camera already is.
     this.renderHud();
     this.banner(`Turn ${this.b.turn} · Your move`);
     await new Promise((r) => setTimeout(r, 500));
@@ -286,125 +283,9 @@ export class BattleScreen implements Scene {
     }
   }
 
-  /** Damaged buildings: rubble where they've collapsed, holes where walls are breached. */
+  /** Damaged buildings, as of how far playback has got. */
   private drawStructures(ctx: CanvasRenderingContext2D): void {
-    const city = this.b.city;
-    const upto = this.display ? this.structShown : city.hits.length;
-    if (!upto) return;
-    const cam = this.view.cam;
-    const x0 = cam.wx(0);
-    const x1 = cam.wx(cam.w);
-    const y0 = cam.wy(0);
-    const y1 = cam.wy(cam.h);
-    if (cam.mpp > 4) {
-      // Zoomed out, buildings are a few pixels: wash big blast zones in rubble instead.
-      for (let i = 0; i < upto; i++) {
-        const h = city.hits[i];
-        if (h.r < 150 || h.x + h.r < x0 || h.x - h.r > x1 || h.y + h.r < y0 || h.y - h.r > y1) continue;
-        const f = this.rubbleShare(i, upto);
-        if (f < 0.05) continue;
-        ctx.globalAlpha = 0.6 * f;
-        ctx.fillStyle = '#5d554c';
-        ctx.beginPath();
-        if (h.square) ctx.rect(cam.sx(h.x - h.r), cam.sy(h.y - h.r), (2 * h.r) / cam.mpp, (2 * h.r) / cam.mpp);
-        else ctx.arc(cam.sx(h.x), cam.sy(h.y), h.r / cam.mpp, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-      return;
-    }
-    const found = new Map<string, Building>();
-    for (let i = 0; i < upto && found.size < 6000; i++) {
-      const h = city.hits[i];
-      const hx0 = Math.max(x0, h.x - h.r);
-      const hx1 = Math.min(x1, h.x + h.r);
-      const hy0 = Math.max(y0, h.y - h.r);
-      const hy1 = Math.min(y1, h.y + h.r);
-      if (hx0 > hx1 || hy0 > hy1) continue;
-      for (const bd of buildingsInRect(hx0, hy0, hx1, hy1, city.seed, 6000)) if (touchesRect(h, bd)) found.set(bd.id, bd);
-    }
-    const px = 1 / cam.mpp;
-    for (const bd of found.values()) {
-      const sx = cam.sx(bd.x0);
-      const sy = cam.sy(bd.y0);
-      if (city.collapsed(bd, upto)) {
-        ctx.fillStyle = px < 0.5 ? '#5d554c' : (this.rubblePattern(ctx) ?? '#5d554c');
-        ctx.fillRect(sx - px, sy - px, (bd.x1 - bd.x0 + 2) * px, (bd.y1 - bd.y0 + 2) * px);
-        continue;
-      }
-      if (px < 1.2) continue;
-      ctx.fillStyle = '#1e1a17';
-      for (const c of this.holes(bd, upto)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
-    }
-  }
-
-  /** Roughly what share of the buildings under hit i have collapsed (sampled, cached). */
-  private rubbleShare(i: number, upto: number): number {
-    const key = `${i}:${upto}`;
-    const cached = this.shareCache.get(key);
-    if (cached !== undefined) return cached;
-    const city = this.b.city;
-    const h = city.hits[i];
-    let n = 0;
-    let fell = 0;
-    for (let k = 0; k < 40; k++) {
-      // Deterministic spread of sample points over the zone.
-      const a = (k * 2.399963) % (Math.PI * 2);
-      const r = h.r * Math.sqrt((k + 0.5) / 40) * (h.square ? 1.2 : 1);
-      const bx = Math.floor((h.x + Math.cos(a) * r) / 100);
-      const by = Math.floor((h.y + Math.sin(a) * r) / 100);
-      for (const bd of buildingsInRect(bx * 100, by * 100, bx * 100 + 99, by * 100 + 99, city.seed)) {
-        if (!touchesRect(h, bd)) continue;
-        n++;
-        if (city.collapsed(bd, upto)) fell++;
-      }
-    }
-    const share = n ? fell / n : 0;
-    this.shareCache.set(key, share);
-    return share;
-  }
-
-  private holes(bd: Building, upto: number): P[] {
-    const cached = this.holeCache.get(bd.id);
-    if (cached && cached.n === upto) return cached.holes;
-    const city = this.b.city;
-    const holes: P[] = [];
-    const check = (x: number, y: number) => {
-      if (city.wallBroken(bd, x, y, upto)) holes.push({ x, y });
-    };
-    for (let x = bd.x0; x < bd.x1; x++) {
-      check(x, bd.y0);
-      check(x, bd.y1 - 1);
-    }
-    for (let y = bd.y0 + 1; y < bd.y1 - 1; y++) {
-      check(bd.x0, y);
-      check(bd.x1 - 1, y);
-    }
-    this.holeCache.set(bd.id, { n: upto, holes });
-    return holes;
-  }
-
-  private rubblePattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
-    if (!this.rubble) {
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const g = c.getContext('2d')!;
-      g.fillStyle = '#5a524a';
-      g.fillRect(0, 0, 64, 64);
-      let seed = 7;
-      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      for (let i = 0; i < 90; i++) {
-        g.fillStyle = rnd() < 0.5 ? '#3d3833' : '#7a736b';
-        const w = 2 + rnd() * 7;
-        g.fillRect(rnd() * 64, rnd() * 64, w, w * (0.4 + rnd()));
-      }
-      this.rubble = ctx.createPattern(c, 'repeat');
-    }
-    // Anchor the texture to the ground (64 px = 8 m) so it doesn't swim when panning.
-    const cam = this.view.cam;
-    const k = 8 / 64 / cam.mpp;
-    this.rubble?.setTransform(new DOMMatrix([k, 0, 0, k, cam.sx(0), cam.sy(0)]));
-    return this.rubble;
+    this.damage.draw(ctx, this.view.cam, this.b.city, this.display ? this.structShown : this.b.city.hits.length);
   }
 
   /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */

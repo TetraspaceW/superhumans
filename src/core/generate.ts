@@ -9,6 +9,10 @@ export interface Hero {
   bio: string;
   /** Unpowered armed humans that pad out villain teams. */
   mook?: boolean;
+  /** Fraction of max HP, carried from one fight to the next. Missing means unhurt. */
+  health?: number;
+  /** Went down in a fight: laid up until this day. */
+  outUntil?: number;
 }
 
 export interface Threat {
@@ -131,6 +135,13 @@ export function generateHero(rng: Rng, tier: number, opts: HeroOptions = {}): He
   };
 }
 
+export function renameHero(hero: Hero, name: string): void {
+  for (const p of hero.powers) {
+    for (const g of p.sub ?? []) if (g.builtBy === hero.name) g.builtBy = name;
+  }
+  hero.name = name;
+}
+
 const MOOK_KINDS: [string, Element, string][] = [
   ['Gang enforcer', '火', 'Carries a rifle loaded with incendiary rounds.'],
   ['Mercenary', '雷', 'Carries a shock-rifle and body armour.'],
@@ -162,6 +173,18 @@ const CRIMES = [
   'raiding a PRT evidence locker', 'trying to steal a Tinker\'s workshop',
 ];
 
+/** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
+export function gangName(rng: Rng, element?: Element): string {
+  const first = element && rng.chance(0.5) ? rng.pick(ELEMENT_INFO[element].lex.name) : rng.pick(GANG_A);
+  return `${first} ${rng.pick(GANG_B)}`;
+}
+
+export const crimeReport = (rng: Rng): string => rng.pick(CRIMES);
+
+/** Renown for stopping a threat. Notorious villains are worth more. */
+export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>
+  Math.round(30 * Math.pow(2, tier - 3) * (0.8 + 0.4 * rng.next()) * (1 + 0.1 * Math.min(10, notoriety)));
+
 export function generateThreat(rng: Rng, tier: number): Threat {
   tier = r10(tier);
   const members: Hero[] = [];
@@ -188,7 +211,7 @@ export function generateThreat(rng: Rng, tier: number): Threat {
     }
   }
   const capes = members.filter((m) => !m.mook);
-  const gang = `${rng.pick(GANG_A)} ${rng.pick(GANG_B)}`;
+  const gang = gangName(rng);
   let name: string;
   if (capes.length === 0) name = `The ${gang}`;
   else if (capes.length === 1 && members.length === 1) name = tier >= 9 ? `${capes[0].name}, a walking catastrophe` : `${capes[0].name}, gone rogue`;
@@ -197,8 +220,8 @@ export function generateThreat(rng: Rng, tier: number): Threat {
     name,
     tier,
     members,
-    reward: Math.round(30 * Math.pow(2, tier - 3) * (0.8 + 0.4 * rng.next())),
-    desc: `Reported ${rng.pick(CRIMES)}.`,
+    reward: threatReward(rng, tier),
+    desc: `Reported ${crimeReport(rng)}.`,
   };
 }
 

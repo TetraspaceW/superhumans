@@ -6,7 +6,7 @@ import type { Hero } from '../core/generate';
 import { buildingsInRect } from '../world/city';
 import { castLine, findPath, lineOfSight, type MoveProfile, type PathResult } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
-import type { ActionDef, Battle, BattleEvent, P, Status, Target, Team, Unit } from './types';
+import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from './types';
 
 // ------------------------------------------------------------------ powers & stats
 
@@ -505,6 +505,7 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
     if (city.wallBroken(bd, wx, wy) && city.damageAt(wx, wy) - hit.dmg < bd.wallHp) breach = { x: wx, y: wy };
   }
   if (breach) ev.push({ t: 'breach', ...breach });
+  b.toppled += fell;
   if (fell) {
     const wide = hit.r > R;
     log(b, ev, fell === 1 && !wide ? 'A building collapses.' : `${fell}${wide ? '+' : ''} buildings collapse${wide ? ` across ${S.formatMeters(2 * hit.r)}` : ''}.`);
@@ -887,13 +888,19 @@ export interface Combatant {
   hero: Hero;
   /** Gadget powers equipped on this hero, from any Tinker. */
   gadgets?: Power[];
+  /** Ids of this hero's powers the other side has seen in earlier fights. */
+  known?: string[];
 }
 
 export function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
-  return newUnit(b, {
+  const u = newUnit(b, {
     name: c.hero.name, team, kind: c.hero.mook ? 'mook' : 'hero', heroId: c.hero.id, x: 0, y: 0,
     powers: [...c.hero.powers, ...(c.gadgets ?? [])],
   });
+  // Wounds from earlier fights carry over.
+  u.health = c.hero.health ?? 1;
+  for (const id of c.known ?? []) u.known.add(id);
+  return u;
 }
 
 export const teamTier = (units: Unit[]): number => Math.max(1, ...units.map((u) => unitStats(u).maxRating));
@@ -902,12 +909,23 @@ export const teamTier = (units: Unit[]): number => Math.max(1, ...units.map((u) 
 export const startSeparation = (tierA: number, tierB: number): number =>
   clamp(2.2 * S.moveRange(Math.max(1, (tierA + tierB) / 2 - 2)), 40, 60_000);
 
-export function createBattle(opts: { worldSeed: number; seed: number; center: P; player: Combatant[]; enemy: Combatant[] }): Battle {
+export interface BattleSetup {
+  worldSeed: number;
+  seed: number;
+  center: P;
+  player: Combatant[];
+  enemy: Combatant[];
+  /** Damage the city still shows from earlier fights. */
+  scars?: { hits: StructHit[]; craters: Crater[] };
+}
+
+export function createBattle(opts: BattleSetup): Battle {
   const rng = makeRng(opts.seed);
   const b: Battle = {
-    worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [], log: [], winner: null,
-    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), version: 0,
+    worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [...(opts.scars?.craters ?? [])], log: [], winner: null,
+    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, version: 0,
   };
+  for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
   const teams: Unit[][] = [opts.player.map((c) => unitFromHero(b, c, 0)), opts.enemy.map((c) => unitFromHero(b, c, 1))];
   const sep = startSeparation(teamTier(teams[0]), teamTier(teams[1]));
   const ang = rng.next() * Math.PI * 2;

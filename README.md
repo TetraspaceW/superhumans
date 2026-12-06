@@ -37,11 +37,25 @@ npm run dev          # http://localhost:5173
   when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
   so the same city stays consistent from region view down to lane markings.
+- **Underworld** (`src/campaign/underworld.ts`): villains are a persistent cast. Each has a record that outlives any
+  fight: wounds, notoriety, which powers you've seen them use, time in custody. Every day loners with a reputation
+  found gangs, loners working the same part of town team up, gangs recruit, stronger members stage takeovers or split
+  off, rival gangs fight over turf, and prisoners are released or break out. Every threat on the map is a job pulled by
+  someone from this cast; jobs nobody stops make the crew more notorious. The Underworld button lists every gang and
+  villain; the city news panel reports what they've been up to.
+- **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
+  Capes keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
+  you beat go into custody; lose or retreat and the ones who went down are carried off to recover while the rest stay
+  on the job, still hurt. Every structural hit and crater is kept with the day it happened and shows on the city map
+  and in later battles nearby. The city repairs it over time: each hit's force fades linearly over 2 + 4·log₁₀(1 + r)
+  days, so a smashed wall is patched in about 3 days and the middle of a flattened district stays rubble for weeks.
 
 ## Dev scripts
 
 - `npm run sim -- 300 9` — simulate AI-vs-AI battles, print balance stats and one battle log.
+- `bun scripts/chronicle.ts 120 1` — run the underworld for 120 days with nobody fighting back and print the news,
+  the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
-- `npm run playtest -- tour|punch|battle|play|ui|buildings` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.
