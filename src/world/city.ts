@@ -155,7 +155,12 @@ export const streetHalfWidth = (zone: Zone): number => (zone === Zone.Core ? 6 :
 const overlapsBand = (a0: number, a1: number, period: number, half: number): boolean =>
   Math.floor((a1 + half) / period) * period >= a0 - half;
 
-function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number): boolean {
+const ELEV_SLOPE_1 = elevationSlope(1);
+const RIVER_SLOPE_1 = riverSlope(1);
+const BLOCK_ELEV_DRIFT = ELEV_SLOPE_1 * BLOCK + 1e-9;
+const BLOCK_RIVER_DRIFT = RIVER_SLOPE_1 * BLOCK + 1e-9;
+
+function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
   const { x0, y0, x1, y1 } = b;
   if ((x0 < 26 && x1 > -26) || (y0 < 26 && y1 > -26)) return false;
   const nx = Math.max(x0, Math.min(0, x1));
@@ -164,27 +169,51 @@ function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number): boolean {
   const dmax = Math.hypot(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1)));
   if (dmax > RING_ROAD - 28 && dmin < RING_ROAD + 28) return false;
   if (zone !== Zone.Rural && (overlapsBand(x0, x1, 1_000, 14) || overlapsBand(y0, y1, 1_000, 14))) return false;
-  return siteIsDry(b, zone, seed);
+  return (drySea && dryRiver) || siteIsDry(b, zone, seed, drySea, dryRiver);
 }
 
 /**
  * Is the whole footprint dry land that can be built on: no sea, no river and,
- * outside the core, no beach? A cheap 9-point check settles most sites; ones
- * near a shoreline or riverbank get sampled every 4 m.
+ * outside the core, no beach? A single centre sample with the field's slope
+ * bound settles most footprints; ones near a shoreline or riverbank fall back
+ * to a 9-point check and then a 4 m grid.
  */
-function siteIsDry(b: Building, zone: Zone, seed: number): boolean {
+function siteIsDry(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
   const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
-  const dry = (x: number, y: number) => elevation(x, y, seed) >= shore && riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH;
-  const xs = [b.x0 + 0.5, (b.x0 + b.x1) / 2, b.x1 - 0.5];
-  const ys = [b.y0 + 0.5, (b.y0 + b.y1) / 2, b.y1 - 0.5];
+  const mx = (b.x0 + b.x1) / 2;
+  const my = (b.y0 + b.y1) / 2;
+  const reach = (b.x1 - b.x0 + b.y1 - b.y0) / 2;
+  if (!drySea) {
+    const e = elevation(mx, my, seed);
+    if (e < shore) return false;
+    if (e >= shore + ELEV_SLOPE_1 * reach + 1e-9) drySea = true;
+  }
+  if (!dryRiver) {
+    const rv = riverValue(mx, my, seed, 1);
+    if (rv < RIVER_HALF_WIDTH) return false;
+    if (rv >= RIVER_HALF_WIDTH + RIVER_SLOPE_1 * reach + 1e-9) dryRiver = true;
+  }
+  if (drySea && dryRiver) return true;
+  const dry = (x: number, y: number) =>
+    (drySea || elevation(x, y, seed) >= shore) && (dryRiver || riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH);
+  const xs = [b.x0 + 0.5, mx, b.x1 - 0.5];
+  const ys = [b.y0 + 0.5, my, b.y1 - 0.5];
+  const subReach = Math.max(0.5, (b.x1 - b.x0) / 4) + Math.max(0.5, (b.y1 - b.y0) / 4);
+  const eMargin = shore + ELEV_SLOPE_1 * subReach + 1e-9;
+  const rMargin = RIVER_HALF_WIDTH + RIVER_SLOPE_1 * subReach + 1e-9;
   let near = false;
   for (const x of xs) {
     for (const y of ys) {
-      const e = elevation(x, y, seed);
-      const rv = riverValue(x, y, seed, 1);
-      if (e < shore || rv < RIVER_HALF_WIDTH) return false;
-      // Terrain can't change faster than this across a footprint, so anything further out is safe.
-      if (e < shore + 0.03 || rv < RIVER_HALF_WIDTH + 0.03) near = true;
+      if (!drySea) {
+        const e = elevation(x, y, seed);
+        if (e < shore) return false;
+        if (e < eMargin) near = true;
+      }
+      if (!dryRiver) {
+        const rv = riverValue(x, y, seed, 1);
+        if (rv < RIVER_HALF_WIDTH) return false;
+        if (rv < rMargin) near = true;
+      }
     }
   }
   if (!near) return true;
@@ -213,11 +242,18 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
   if (zone === Zone.Rural) return [];
   const ox = bx * BLOCK;
   const oy = by * BLOCK;
-  const out: Building[] = [];
   if (zone === Zone.Core) {
     if (bigPark(ox + 50, oy + 50, seed)) return [];
-    const hb = hash2(bx, by, seed + 11);
-    if (hb < 0.09) return []; // park or plaza
+    if (hash2(bx, by, seed + 11) < 0.09) return []; // park or plaza
+  }
+  // Most blocks are well clear of sea and rivers: prove it once from the centre.
+  const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
+  const ce = elevation(ox + 50, oy + 50, seed);
+  if (ce < shore - BLOCK_ELEV_DRIFT) return [];
+  const drySea = ce >= shore + BLOCK_ELEV_DRIFT;
+  const dryRiver = riverValue(ox + 50, oy + 50, seed, 1) >= RIVER_HALF_WIDTH + BLOCK_RIVER_DRIFT;
+  const out: Building[] = [];
+  if (zone === Zone.Core) {
     const nx = 1 + Math.floor(hash2(bx, by, seed + 12) * 3);
     const ny = 1 + Math.floor(hash2(bx, by, seed + 13) * 3);
     const span = CORE_OUT - CORE_IN;
@@ -236,7 +272,7 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
         b.wallHp = Math.round(600 + 20 * height);
         b.structHp = Math.round(b.wallHp * Math.max(4, ((b.x1 - b.x0) * (b.y1 - b.y0)) / 60));
         addDoors(b, hl, [0, 1, 2, 3].filter((side) => hash2(bx * 4 + ix, by * 4 + iy, seed + 50 + side) < 0.45));
-        if (clearOfRoadsAndWater(b, zone, seed)) out.push(b);
+        if (clearOfRoadsAndWater(b, zone, seed, drySea, dryRiver)) out.push(b);
       }
     }
   } else {
@@ -250,7 +286,7 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
           height: 6, house: true, wallHp: 120, structHp: 600, doors: [], roof: Math.floor(h * 977),
         };
         addDoors(b, h, h < 0.3 ? [0, 2] : [0]);
-        if (clearOfRoadsAndWater(b, zone, seed)) out.push(b);
+        if (clearOfRoadsAndWater(b, zone, seed, drySea, dryRiver)) out.push(b);
       }
     }
   }

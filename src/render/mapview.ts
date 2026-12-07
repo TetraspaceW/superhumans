@@ -254,9 +254,7 @@ export class MapView {
     const a = cam.sx(-REGION_HALF), b = cam.sy(-REGION_HALF), c = cam.sx(REGION_HALF), d = cam.sy(REGION_HALF);
     ctx.strokeStyle = 'rgba(255,120,120,0.55)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([12, 8]);
-    ctx.strokeRect(a, b, c - a, d - b);
-    ctx.setLineDash([]);
+    strokeClippedRect(ctx, a, b, c, d, cam.w, cam.h, [12, 8]);
   }
 
   private drawCraters(ctx: CanvasRenderingContext2D): void {
@@ -415,4 +413,43 @@ export class MapView {
   }
 
   static readonly MAX_MPP = MAX_MPP;
+}
+
+/**
+ * Stroke a rectangle [x0, x1] × [y0, y1] clipped to the viewport [0, w] × [0, h].
+ * A dashed rectangle spanning millions of pixels at street zoom would otherwise
+ * ask the canvas backend to tessellate hundreds of thousands of off-screen dashes.
+ */
+export function strokeClippedRect(
+  ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, w: number, h: number, dash?: number[],
+): void {
+  const pad = Math.max(4, ctx.lineWidth + 2);
+  if (x1 < -pad || y1 < -pad || x0 > w + pad || y0 > h + pad) return;
+  if (x0 < -pad && y0 < -pad && x1 > w + pad && y1 > h + pad) return;
+  if (dash) ctx.setLineDash(dash);
+  if (x0 >= -pad && y0 >= -pad && x1 <= w + pad && y1 <= h + pad) {
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  } else {
+    const period = dash ? dash.reduce((a, b) => a + b, 0) : 0;
+    const clipStart = (a: number, lo: number) => (a >= lo ? a : period > 0 ? a + Math.floor((lo - a) / period) * period : lo);
+    ctx.beginPath();
+    if (y0 >= -pad && y0 <= h + pad) {
+      ctx.moveTo(clipStart(x0, -pad), y0);
+      ctx.lineTo(Math.min(x1, w + pad), y0);
+    }
+    if (y1 >= -pad && y1 <= h + pad) {
+      ctx.moveTo(clipStart(x0, -pad), y1);
+      ctx.lineTo(Math.min(x1, w + pad), y1);
+    }
+    if (x0 >= -pad && x0 <= w + pad) {
+      ctx.moveTo(x0, clipStart(y0, -pad));
+      ctx.lineTo(x0, Math.min(y1, h + pad));
+    }
+    if (x1 >= -pad && x1 <= w + pad) {
+      ctx.moveTo(x1, clipStart(y0, -pad));
+      ctx.lineTo(x1, Math.min(y1, h + pad));
+    }
+    ctx.stroke();
+  }
+  if (dash) ctx.setLineDash([]);
 }
