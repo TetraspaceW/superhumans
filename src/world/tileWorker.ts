@@ -14,9 +14,17 @@ const ctx = self as unknown as {
   postMessage: (msg: unknown, transfer: Transferable[]) => void;
 };
 
+let buf = new Uint8ClampedArray(0);
+let img: ImageData | null = null;
+
 ctx.onmessage = (e) => {
   const { key, x0, y0, s, size, seed } = e.data;
-  const buf = new Uint8ClampedArray(size * size * 4);
+  if (buf.length !== size * size * 4) {
+    buf = new Uint8ClampedArray(size * size * 4);
+    img = new ImageData(buf, size, size);
+  }
   renderTile(buf, x0, y0, s, size, seed);
-  ctx.postMessage({ key, buf }, [buf.buffer]);
+  void createImageBitmap(img!).then((bmp) => {
+    ctx.postMessage({ key, bmp }, [bmp]);
+  });
 };

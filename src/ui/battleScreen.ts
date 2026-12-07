@@ -10,7 +10,7 @@ import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, U
 import { easeInOut, type View } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
-import type { MapView, PointerInfo, Scene } from '../render/mapview';
+import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
 import { TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
@@ -265,19 +265,22 @@ export class BattleScreen implements Scene {
 
   private square(ctx: CanvasRenderingContext2D, p: P, R: number, fill: string, stroke: string, dashed = false, label?: string): void {
     const cam = this.view.cam;
-    const lim = 1e5;
-    const x0 = Math.max(-lim, cam.sx(p.x - R));
-    const y0 = Math.max(-lim, cam.sy(p.y - R));
-    const x1 = Math.min(lim, cam.sx(p.x + R + 1));
-    const y1 = Math.min(lim, cam.sy(p.y + R + 1));
-    ctx.fillStyle = fill;
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    const x0 = cam.sx(p.x - R);
+    const y0 = cam.sy(p.y - R);
+    const x1 = cam.sx(p.x + R + 1);
+    const y1 = cam.sy(p.y + R + 1);
+    const fx0 = Math.max(0, x0);
+    const fy0 = Math.max(0, y0);
+    const fx1 = Math.min(cam.w, x1);
+    const fy1 = Math.min(cam.h, y1);
+    if (fx1 > fx0 && fy1 > fy0) {
+      ctx.fillStyle = fill;
+      ctx.fillRect(fx0, fy0, fx1 - fx0, fy1 - fy0);
+    }
     ctx.strokeStyle = stroke;
     ctx.lineWidth = 2;
-    if (dashed) ctx.setLineDash([8, 6]);
-    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.setLineDash([]);
-    if (label && x0 > -50 && y0 > -50) {
+    strokeClippedRect(ctx, x0, y0, x1, y1, cam.w, cam.h, dashed ? [8, 6] : undefined);
+    if (label && x0 > -50 && y0 > -50 && x0 < cam.w + 50 && y0 < cam.h + 50) {
       ctx.font = '600 12px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';

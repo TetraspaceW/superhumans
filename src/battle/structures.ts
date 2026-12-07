@@ -4,7 +4,7 @@
 // building collapses when the hits touching it add up to its structure HP.
 
 import { REGION_HALF } from '../core/scale';
-import { buildingAt, isDoor, isWater, onRing, type Building } from '../world/city';
+import { BLOCK, buildingAt, buildingsInBlock, isDoor, isWater, onRing, type Building } from '../world/city';
 
 export interface StructHit {
   x: number;
@@ -27,6 +27,22 @@ export interface CellInfo {
 const BUCKET = 256;
 const BIG = 400;
 const OPEN: CellInfo = { kind: 'open', building: null };
+
+/** Cells per side of a chunk of the layout cache. */
+const LAYOUT = 64;
+/**
+ * Layout codes: 0 is open ground; otherwise the low two bits are one of these
+ * and the bits above are 1 + the building's index in its chunk's list.
+ */
+export const FLOOR = 1;
+export const WALL = 2;
+export const DOOR = 3;
+
+/** Which building, if any, covers each cell of a chunk, and whether the cell is floor, wall or door. */
+interface Layout {
+  code: Uint16Array;
+  blds: Building[];
+}
 
 export const covers = (h: StructHit, x: number, y: number): boolean => {
   const dx = x + 0.5 - h.x;
@@ -52,6 +68,10 @@ export class CityState {
   private lastKy = NaN;
   private lastChunk: Uint8Array | null = null;
   private collapseCache = new Map<string, { n: number; dmg: number }>();
+  private layouts = new Map<number, Layout>();
+  private layoutKx = NaN;
+  private layoutKy = NaN;
+  private lastLayout: Layout | null = null;
 
   constructor(seed: number) {
     this.seed = seed;
@@ -129,12 +149,89 @@ export class CityState {
   }
 
   cell(x: number, y: number, upto = this.hits.length): CellInfo {
+    if ((x | 0) !== x || (y | 0) !== y) return this.cellAt(x, y, upto);
+    const code = this.layout(x, y);
+    if (!code) return OPEN;
+    const b = this.layoutBuilding(code);
+    if (this.collapsed(b, upto)) return { kind: 'rubble', building: b };
+    const kind = code & 3;
+    if (kind === FLOOR) return { kind: 'floor', building: b };
+    if (this.wallBroken(b, x, y, upto)) return { kind: 'hole', building: b };
+    return { kind: kind === DOOR ? 'door' : 'wall', building: b };
+  }
+
+  /** `cell` worked out from the buildings directly, for points that aren't on the 1 m grid. */
+  private cellAt(x: number, y: number, upto: number): CellInfo {
     const b = buildingAt(x, y, this.seed);
     if (!b) return OPEN;
     if (this.collapsed(b, upto)) return { kind: 'rubble', building: b };
     if (!onRing(b, x, y)) return { kind: 'floor', building: b };
     if (this.wallBroken(b, x, y, upto)) return { kind: 'hole', building: b };
     return { kind: isDoor(b, x, y) ? 'door' : 'wall', building: b };
+  }
+
+  /**
+   * Layout code of the 1 m cell (x, y) as the city was built, before any damage
+   * (see FLOOR, WALL, DOOR). x and y must be integers. Pathfinding asks this for
+   * every cell it looks at, so the layout is cached in chunks.
+   */
+  layout(x: number, y: number): number {
+    const kx = x >> 6;
+    const ky = y >> 6;
+    let chunk = this.lastLayout;
+    if (kx !== this.layoutKx || ky !== this.layoutKy || !chunk) {
+      const k = (kx + 4096) * 8192 + (ky + 4096);
+      chunk = this.layouts.get(k) ?? null;
+      if (!chunk) {
+        if (this.layouts.size > 2_048) this.layouts.clear();
+        chunk = this.buildLayout(kx, ky);
+        this.layouts.set(k, chunk);
+      }
+      this.layoutKx = kx;
+      this.layoutKy = ky;
+      this.lastLayout = chunk;
+    }
+    return chunk.code[(y & 63) * LAYOUT + (x & 63)];
+  }
+
+  /** The building behind a nonzero code just returned by `layout`. */
+  layoutBuilding(code: number): Building {
+    return this.lastLayout!.blds[(code >> 2) - 1];
+  }
+
+  /** Rasterise the buildings over chunk (kx, ky), each clipped to its own block as `buildingAt` sees it. */
+  private buildLayout(kx: number, ky: number): Layout {
+    const code = new Uint16Array(LAYOUT * LAYOUT);
+    const blds: Building[] = [];
+    const x0 = kx * LAYOUT;
+    const y0 = ky * LAYOUT;
+    const x1 = x0 + LAYOUT;
+    const y1 = y0 + LAYOUT;
+    for (let by = Math.floor(y0 / BLOCK); by <= Math.floor((y1 - 1) / BLOCK); by++) {
+      for (let bx = Math.floor(x0 / BLOCK); bx <= Math.floor((x1 - 1) / BLOCK); bx++) {
+        for (const b of buildingsInBlock(bx, by, this.seed)) {
+          const cx0 = Math.max(b.x0, x0, bx * BLOCK);
+          const cx1 = Math.min(b.x1, x1, (bx + 1) * BLOCK);
+          const cy0 = Math.max(b.y0, y0, by * BLOCK);
+          const cy1 = Math.min(b.y1, y1, (by + 1) * BLOCK);
+          if (cx0 >= cx1 || cy0 >= cy1) continue;
+          const tag = blds.push(b) << 2;
+          for (let y = cy0; y < cy1; y++) {
+            for (let x = cx0; x < cx1; x++) {
+              const i = (y - y0) * LAYOUT + (x - x0);
+              // Where footprints overlap, the first building listed wins, as in buildingAt.
+              if (!code[i]) code[i] = tag | (onRing(b, x, y) ? WALL : FLOOR);
+            }
+          }
+          for (const d of b.doors) {
+            if (d.x < cx0 || d.x >= cx1 || d.y < cy0 || d.y >= cy1) continue;
+            const i = (d.y - y0) * LAYOUT + (d.x - x0);
+            if (code[i] === (tag | WALL)) code[i] = tag | DOOR;
+          }
+        }
+      }
+    }
+    return { code, blds };
   }
 
   /** The intact building a cell is inside of (floor or doorway), if any. */

@@ -105,7 +105,8 @@ export class DamageLayer {
   private ruins = new Map<number, Ruin>();
   private far: { img: HTMLCanvasElement; bx0: number; by0: number } | null = null;
   /** Painted tiles by level/x/y, least recently drawn first; null where there's nothing to paint. */
-  private tiles = new Map<string, HTMLCanvasElement | null>();
+  private tiles = new Map<string, { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>();
+  private pool: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }[] = [];
   private holeCache = new Map<string, { n: number; holes: P[] }>();
   private patterns: { dust: CanvasPattern; heap: CanvasPattern } | null = null;
 
@@ -138,9 +139,10 @@ export class DamageLayer {
       }
     }
     const keep = Math.max(48, 1.5 * (tx1 - tx0 + 1) * (ty1 - ty0 + 1));
-    for (const key of this.tiles.keys()) {
+    for (const [key, entry] of this.tiles) {
       if (this.tiles.size <= keep) break;
       this.tiles.delete(key);
+      if (entry && this.pool.length < 64) this.pool.push(entry);
     }
   }
 
@@ -150,6 +152,7 @@ export class DamageLayer {
       this.city = city;
       this.upto = 0;
       this.ruins.clear();
+      for (const entry of this.tiles.values()) if (entry && this.pool.length < 64) this.pool.push(entry);
       this.tiles.clear();
       this.holeCache.clear();
       this.far = null;
@@ -239,11 +242,12 @@ export class DamageLayer {
     this.upto = upto;
     this.far = null;
     // Repaint only the tiles over blocks that were redone.
-    for (const key of [...this.tiles.keys()]) {
+    for (const [key, entry] of [...this.tiles]) {
       const [k, tx, ty] = key.split('/').map(Number);
       const span = TILE * 2 ** k;
       if (tx * span < (bx1 + 1) * BLOCK && (tx + 1) * span > bx0 * BLOCK && ty * span < (by1 + 1) * BLOCK && (ty + 1) * span > by0 * BLOCK) {
         this.tiles.delete(key);
+        if (entry && this.pool.length < 64) this.pool.push(entry);
       }
     }
   }
@@ -275,7 +279,7 @@ export class DamageLayer {
     if (cached !== undefined) {
       this.tiles.delete(key);
       this.tiles.set(key, cached);
-      return cached;
+      return cached ? cached.canvas : null;
     }
     const cam = new Camera();
     cam.w = cam.h = TILE;
@@ -285,14 +289,20 @@ export class DamageLayer {
     const ruins = this.inView(cam);
     // Holes in walls only show from a pixel per metre; until then a block with nothing down has nothing to draw.
     const holes = cam.mpp <= 1 / 1.2;
-    let tile: HTMLCanvasElement | null = null;
+    let entry: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
     if (ruins.some((r) => r.share || (holes && r.hit.length))) {
-      tile = document.createElement('canvas');
-      tile.width = tile.height = TILE;
-      this.paint(tile.getContext('2d')!, cam, ruins);
+      entry = this.pool.pop() ?? null;
+      if (entry) {
+        entry.ctx.clearRect(0, 0, TILE, TILE);
+      } else {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = TILE;
+        entry = { canvas, ctx: canvas.getContext('2d')! };
+      }
+      this.paint(entry.ctx, cam, ruins);
     }
-    this.tiles.set(key, tile);
-    return tile;
+    this.tiles.set(key, entry);
+    return entry ? entry.canvas : null;
   }
 
   private paint(ctx: CanvasRenderingContext2D, cam: Camera, ruins: Ruin[]): void {
@@ -421,6 +431,8 @@ export class DamageLayer {
   }
 }
 
+const rubbleCache = new Map<string, HTMLCanvasElement>();
+
 /**
  * A tile of broken concrete, wrapping at the edges. Fragment sizes follow a
  * power law (mostly grit, the odd slab) so it looks like rubble at whatever
@@ -428,28 +440,52 @@ export class DamageLayer {
  * heap rather than a stain. `rough` scales the slabs and the shadows.
  */
 function rubble(r: number, g: number, b: number, rough: number, seed: number): HTMLCanvasElement {
+  const key = `${r},${g},${b},${rough},${seed}`;
+  const cached = rubbleCache.get(key);
+  if (cached) return cached;
   const c = document.createElement('canvas');
   c.width = c.height = TEX;
   const ctx = c.getContext('2d')!;
-  const tone = (f: number) => `rgb(${Math.min(255, r * f) | 0},${Math.min(255, g * f) | 0},${Math.min(255, b * f) | 0})`;
-  ctx.fillStyle = tone(1);
-  ctx.fillRect(0, 0, TEX, TEX);
+  const img = ctx.createImageData(TEX, TEX);
+  const d = img.data;
+  const mask = TEX - 1;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = r;
+    d[i + 1] = g;
+    d[i + 2] = b;
+    d[i + 3] = 255;
+  }
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const shadow = tone(1 - 0.5 * rough);
-  for (let i = 0; i < (TEX * TEX) / 7; i++) {
-    const w = 0.8 + 12 * rough * rnd() ** 5;
-    const h = w * (0.4 + 0.9 * rnd());
-    const x = rnd() * TEX;
-    const y = rnd() * TEX;
-    const lit = tone(0.8 + 0.45 * rnd());
-    for (const dx of [0, -TEX]) {
-      for (const dy of [0, -TEX]) {
-        ctx.fillStyle = shadow;
-        ctx.fillRect(x + dx + 0.7, y + dy + 0.7, w, h);
-        ctx.fillStyle = lit;
-        ctx.fillRect(x + dx, y + dy, w, h);
+  const sf = 1 - 0.5 * rough;
+  const sr = Math.min(255, (r * sf) | 0);
+  const sg = Math.min(255, (g * sf) | 0);
+  const sb = Math.min(255, (b * sf) | 0);
+  const paint = (x0: number, y0: number, w: number, h: number, pr: number, pg: number, pb: number) => {
+    for (let dy = 0; dy < h; dy++) {
+      const row = ((y0 + dy) & mask) * TEX;
+      for (let dx = 0; dx < w; dx++) {
+        const i = (row + ((x0 + dx) & mask)) << 2;
+        d[i] = pr;
+        d[i + 1] = pg;
+        d[i + 2] = pb;
       }
     }
+  };
+  for (let i = 0; i < (TEX * TEX) / 7; i++) {
+    const wf = 0.8 + 12 * rough * rnd() ** 5;
+    const hf = wf * (0.4 + 0.9 * rnd());
+    const w = Math.max(1, Math.round(wf));
+    const h = Math.max(1, Math.round(hf));
+    const x = (rnd() * TEX) | 0;
+    const y = (rnd() * TEX) | 0;
+    const f = 0.8 + 0.45 * rnd();
+    const lr = Math.min(255, (r * f) | 0);
+    const lg = Math.min(255, (g * f) | 0);
+    const lb = Math.min(255, (b * f) | 0);
+    paint(x + 1, y + 1, w, h, sr, sg, sb);
+    paint(x, y, w, h, lr, lg, lb);
   }
+  ctx.putImageData(img, 0, 0);
+  rubbleCache.set(key, c);
   return c;
 }

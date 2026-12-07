@@ -173,7 +173,19 @@ export class HubScreen implements Scene {
       const x = cam.sx(f.x);
       const y = cam.sy(f.y);
       if (R < 8 || R > 6000 || x + R < 0 || y + R < 0 || x - R > cam.w || y - R > cam.h) continue;
+      // Skip circles whose bounding box overlaps the viewport but whose disc does not.
+      const nx = Math.max(0, Math.min(cam.w, x)) - x;
+      const ny = Math.max(0, Math.min(cam.h, y)) - y;
+      if (nx * nx + ny * ny > (R + 2) * (R + 2)) continue;
       const color = ELEMENT_INFO[f.element].color;
+      // When the whole viewport sits inside the circle, its dashed rim is completely off-screen.
+      const fx = Math.max(Math.abs(x), Math.abs(cam.w - x));
+      const fy = Math.max(Math.abs(y), Math.abs(cam.h - y));
+      if (fx * fx + fy * fy < (R - 2) * (R - 2)) {
+        ctx.fillStyle = withAlpha(color, 0.045);
+        ctx.fillRect(0, 0, cam.w, cam.h);
+        continue;
+      }
       ctx.beginPath();
       ctx.arc(x, y, R, 0, Math.PI * 2);
       ctx.fillStyle = withAlpha(color, 0.045);
@@ -183,12 +195,13 @@ export class HubScreen implements Scene {
       ctx.strokeStyle = withAlpha(color, 0.45);
       ctx.stroke();
       ctx.setLineDash([]);
-      if (R < 24) continue;
+      const ly = y - R - 4;
+      if (R < 24 || ly < -20 || ly > cam.h + 20 || x < -200 || x > cam.w + 200) continue;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(f.name, x, y - R - 4);
+      ctx.strokeText(f.name, x, ly);
       ctx.fillStyle = color;
-      ctx.fillText(f.name, x, y - R - 4);
+      ctx.fillText(f.name, x, ly);
     }
     ctx.restore();
   }

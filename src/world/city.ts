@@ -3,7 +3,7 @@
 // so what you see on the map is exactly what blocks movement and sight.
 
 import { hash2 } from '../core/rng';
-import { fbm, gridDist } from './noise';
+import { fbm, fbmSlope, gridDist } from './noise';
 
 export const SEA_LEVEL = 0.43;
 export const RING_ROAD = 14_000;
@@ -15,16 +15,31 @@ export type Zone = (typeof Zone)[keyof typeof Zone];
 export const Road = { None: 0, Street: 1, Arterial: 2, Highway: 3 } as const;
 export type Road = (typeof Road)[keyof typeof Road];
 
+const ELEV_WL = 30_000;
+const ELEV_OCTAVES = 9;
+const ELEV_FALLOFF = 55_000;
+const elevMinWl = (s: number) => Math.max(120, 2 * s);
+
 export function elevation(x: number, y: number, seed: number, s = 1): number {
   const r = Math.hypot(x, y);
-  const e = fbm(x, y, seed, 30_000, Math.max(120, 2 * s), 9);
+  const e = fbm(x, y, seed, ELEV_WL, elevMinWl(s), ELEV_OCTAVES);
   // Keep the centre mostly dry and let the sea creep in near the edges.
-  return e + 0.1 - 0.2 * Math.min(1, r / 55_000);
+  return e + 0.1 - 0.2 * Math.min(1, r / ELEV_FALLOFF);
 }
 
+/** Bound on how much elevation(…, s) can change per metre of |Δx| + |Δy|. */
+export const elevationSlope = (s: number): number => fbmSlope(ELEV_WL, elevMinWl(s), ELEV_OCTAVES) + 0.2 / ELEV_FALLOFF;
+
+const RIVER_WL = 22_000;
+const RIVER_OCTAVES = 7;
+const riverMinWl = (s: number) => Math.max(200, 2 * s);
+
 export function riverValue(x: number, y: number, seed: number, s: number): number {
-  return Math.abs(fbm(x + 7_000, y - 3_000, seed + 99, 22_000, Math.max(200, 2 * s), 7) - 0.5);
+  return Math.abs(fbm(x + 7_000, y - 3_000, seed + 99, RIVER_WL, riverMinWl(s), RIVER_OCTAVES) - 0.5);
 }
+
+/** Bound on how much riverValue(…, s) can change per metre of |Δx| + |Δy|. */
+export const riverSlope = (s: number): number => fbmSlope(RIVER_WL, riverMinWl(s), RIVER_OCTAVES);
 export const RIVER_HALF_WIDTH = 0.0045;
 /** Outside the core, land this close above sea level is beach. */
 export const BEACH_MARGIN = 0.004;
@@ -38,25 +53,43 @@ function zoneAt(x: number, y: number, seed: number): Zone {
 // Small caches keyed by 100 m block. Workers and the main thread each keep their own.
 const bkey = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
 let cacheSeed = NaN;
-const zoneCache = new Map<number, Zone>();
+// Zones in a direct-mapped table: a slot holds whichever block last hashed to it (zone + 1; 0 if empty).
+const ZONE_BITS = 18;
+const zoneBx = new Int32Array(1 << ZONE_BITS);
+const zoneBy = new Int32Array(1 << ZONE_BITS);
+const zoneVal = new Uint8Array(1 << ZONE_BITS);
 const buildingCache = new Map<number, Building[]>();
+// The last lookups, since the renderer and pathfinding ask about the same block many times running.
+let lastZoneK = NaN;
+let lastZone: Zone = Zone.Rural;
+let lastBuildingsK = NaN;
+let lastBuildings: Building[] = [];
 function checkSeed(seed: number): void {
   if (seed === cacheSeed) return;
   cacheSeed = seed;
-  zoneCache.clear();
+  zoneVal.fill(0);
   buildingCache.clear();
+  lastZoneK = NaN;
+  lastBuildingsK = NaN;
 }
 
 /** Zones are decided per city block, so a block is entirely core, suburb or countryside. */
 export function blockZone(bx: number, by: number, seed: number): Zone {
   checkSeed(seed);
   const k = bkey(bx, by);
-  let z = zoneCache.get(k);
-  if (z === undefined) {
-    if (zoneCache.size > 400_000) zoneCache.clear();
+  if (k === lastZoneK) return lastZone;
+  const i = (Math.imul(bx, 0x9e3779b1) ^ Math.imul(by, 0x85ebca77)) >>> (32 - ZONE_BITS);
+  let z: Zone;
+  if (zoneVal[i] && zoneBx[i] === bx && zoneBy[i] === by) {
+    z = (zoneVal[i] - 1) as Zone;
+  } else {
     z = zoneAt(bx * BLOCK + 50, by * BLOCK + 50, seed);
-    zoneCache.set(k, z);
+    zoneBx[i] = bx;
+    zoneBy[i] = by;
+    zoneVal[i] = z + 1;
   }
+  lastZoneK = k;
+  lastZone = z;
   return z;
 }
 
@@ -70,7 +103,12 @@ export function bigPark(x: number, y: number, seed: number): boolean {
 /** Major roads only: these are drawn at coarse zoom and cross water as bridges. */
 export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
   const pad = s / 2;
-  if (Math.abs(Math.hypot(x, y) - RING_ROAD) < 24 + pad * 1.2) return Road.Highway;
+  const ring = 24 + pad * 1.2;
+  // Only points within a metre or so of the ring need the exact distance.
+  const r2 = x * x + y * y;
+  const lo = RING_ROAD - ring - 1;
+  const hi = RING_ROAD + ring + 1;
+  if ((lo <= 0 || r2 > lo * lo) && r2 < hi * hi && Math.abs(Math.hypot(x, y) - RING_ROAD) < ring) return Road.Highway;
   if (Math.abs(x) < 24 + pad || Math.abs(y) < 24 + pad) return Road.Highway;
   if (zone !== Zone.Rural && s <= 120) {
     if (gridDist(x, 1_000) < 13 + pad || gridDist(y, 1_000) < 13 + pad) return Road.Arterial;
@@ -117,7 +155,12 @@ export const streetHalfWidth = (zone: Zone): number => (zone === Zone.Core ? 6 :
 const overlapsBand = (a0: number, a1: number, period: number, half: number): boolean =>
   Math.floor((a1 + half) / period) * period >= a0 - half;
 
-function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number): boolean {
+const ELEV_SLOPE_1 = elevationSlope(1);
+const RIVER_SLOPE_1 = riverSlope(1);
+const BLOCK_ELEV_DRIFT = ELEV_SLOPE_1 * BLOCK + 1e-9;
+const BLOCK_RIVER_DRIFT = RIVER_SLOPE_1 * BLOCK + 1e-9;
+
+function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
   const { x0, y0, x1, y1 } = b;
   if ((x0 < 26 && x1 > -26) || (y0 < 26 && y1 > -26)) return false;
   const nx = Math.max(x0, Math.min(0, x1));
@@ -126,27 +169,51 @@ function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number): boolean {
   const dmax = Math.hypot(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1)));
   if (dmax > RING_ROAD - 28 && dmin < RING_ROAD + 28) return false;
   if (zone !== Zone.Rural && (overlapsBand(x0, x1, 1_000, 14) || overlapsBand(y0, y1, 1_000, 14))) return false;
-  return siteIsDry(b, zone, seed);
+  return (drySea && dryRiver) || siteIsDry(b, zone, seed, drySea, dryRiver);
 }
 
 /**
  * Is the whole footprint dry land that can be built on: no sea, no river and,
- * outside the core, no beach? A cheap 9-point check settles most sites; ones
- * near a shoreline or riverbank get sampled every 4 m.
+ * outside the core, no beach? A single centre sample with the field's slope
+ * bound settles most footprints; ones near a shoreline or riverbank fall back
+ * to a 9-point check and then a 4 m grid.
  */
-function siteIsDry(b: Building, zone: Zone, seed: number): boolean {
+function siteIsDry(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
   const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
-  const dry = (x: number, y: number) => elevation(x, y, seed) >= shore && riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH;
-  const xs = [b.x0 + 0.5, (b.x0 + b.x1) / 2, b.x1 - 0.5];
-  const ys = [b.y0 + 0.5, (b.y0 + b.y1) / 2, b.y1 - 0.5];
+  const mx = (b.x0 + b.x1) / 2;
+  const my = (b.y0 + b.y1) / 2;
+  const reach = (b.x1 - b.x0 + b.y1 - b.y0) / 2;
+  if (!drySea) {
+    const e = elevation(mx, my, seed);
+    if (e < shore) return false;
+    if (e >= shore + ELEV_SLOPE_1 * reach + 1e-9) drySea = true;
+  }
+  if (!dryRiver) {
+    const rv = riverValue(mx, my, seed, 1);
+    if (rv < RIVER_HALF_WIDTH) return false;
+    if (rv >= RIVER_HALF_WIDTH + RIVER_SLOPE_1 * reach + 1e-9) dryRiver = true;
+  }
+  if (drySea && dryRiver) return true;
+  const dry = (x: number, y: number) =>
+    (drySea || elevation(x, y, seed) >= shore) && (dryRiver || riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH);
+  const xs = [b.x0 + 0.5, mx, b.x1 - 0.5];
+  const ys = [b.y0 + 0.5, my, b.y1 - 0.5];
+  const subReach = Math.max(0.5, (b.x1 - b.x0) / 4) + Math.max(0.5, (b.y1 - b.y0) / 4);
+  const eMargin = shore + ELEV_SLOPE_1 * subReach + 1e-9;
+  const rMargin = RIVER_HALF_WIDTH + RIVER_SLOPE_1 * subReach + 1e-9;
   let near = false;
   for (const x of xs) {
     for (const y of ys) {
-      const e = elevation(x, y, seed);
-      const rv = riverValue(x, y, seed, 1);
-      if (e < shore || rv < RIVER_HALF_WIDTH) return false;
-      // Terrain can't change faster than this across a footprint, so anything further out is safe.
-      if (e < shore + 0.03 || rv < RIVER_HALF_WIDTH + 0.03) near = true;
+      if (!drySea) {
+        const e = elevation(x, y, seed);
+        if (e < shore) return false;
+        if (e < eMargin) near = true;
+      }
+      if (!dryRiver) {
+        const rv = riverValue(x, y, seed, 1);
+        if (rv < RIVER_HALF_WIDTH) return false;
+        if (rv < rMargin) near = true;
+      }
     }
   }
   if (!near) return true;
@@ -175,11 +242,18 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
   if (zone === Zone.Rural) return [];
   const ox = bx * BLOCK;
   const oy = by * BLOCK;
-  const out: Building[] = [];
   if (zone === Zone.Core) {
     if (bigPark(ox + 50, oy + 50, seed)) return [];
-    const hb = hash2(bx, by, seed + 11);
-    if (hb < 0.09) return []; // park or plaza
+    if (hash2(bx, by, seed + 11) < 0.09) return []; // park or plaza
+  }
+  // Most blocks are well clear of sea and rivers: prove it once from the centre.
+  const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
+  const ce = elevation(ox + 50, oy + 50, seed);
+  if (ce < shore - BLOCK_ELEV_DRIFT) return [];
+  const drySea = ce >= shore + BLOCK_ELEV_DRIFT;
+  const dryRiver = riverValue(ox + 50, oy + 50, seed, 1) >= RIVER_HALF_WIDTH + BLOCK_RIVER_DRIFT;
+  const out: Building[] = [];
+  if (zone === Zone.Core) {
     const nx = 1 + Math.floor(hash2(bx, by, seed + 12) * 3);
     const ny = 1 + Math.floor(hash2(bx, by, seed + 13) * 3);
     const span = CORE_OUT - CORE_IN;
@@ -198,7 +272,7 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
         b.wallHp = Math.round(600 + 20 * height);
         b.structHp = Math.round(b.wallHp * Math.max(4, ((b.x1 - b.x0) * (b.y1 - b.y0)) / 60));
         addDoors(b, hl, [0, 1, 2, 3].filter((side) => hash2(bx * 4 + ix, by * 4 + iy, seed + 50 + side) < 0.45));
-        if (clearOfRoadsAndWater(b, zone, seed)) out.push(b);
+        if (clearOfRoadsAndWater(b, zone, seed, drySea, dryRiver)) out.push(b);
       }
     }
   } else {
@@ -212,7 +286,7 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
           height: 6, house: true, wallHp: 120, structHp: 600, doors: [], roof: Math.floor(h * 977),
         };
         addDoors(b, h, h < 0.3 ? [0, 2] : [0]);
-        if (clearOfRoadsAndWater(b, zone, seed)) out.push(b);
+        if (clearOfRoadsAndWater(b, zone, seed, drySea, dryRiver)) out.push(b);
       }
     }
   }
@@ -222,12 +296,15 @@ function makeBlock(bx: number, by: number, seed: number): Building[] {
 export function buildingsInBlock(bx: number, by: number, seed: number): Building[] {
   checkSeed(seed);
   const k = bkey(bx, by);
+  if (k === lastBuildingsK) return lastBuildings;
   let list = buildingCache.get(k);
   if (!list) {
     if (buildingCache.size > 60_000) buildingCache.clear();
     list = makeBlock(bx, by, seed);
     buildingCache.set(k, list);
   }
+  lastBuildingsK = k;
+  lastBuildings = list;
   return list;
 }
 

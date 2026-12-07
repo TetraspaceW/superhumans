@@ -49,7 +49,7 @@ export class TileManager {
     const n = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
       const w = new TileWorker();
-      w.onmessage = (e: MessageEvent<{ key: string; buf: Uint8ClampedArray }>) => this.receive(w, e.data.key, e.data.buf);
+      w.onmessage = (e: MessageEvent<{ key: string; bmp: ImageBitmap }>) => this.receive(w, e.data.key, e.data.bmp);
       this.workers.push(w);
       this.idle.push(w);
     }
@@ -143,15 +143,13 @@ export class TileManager {
     }
   }
 
-  private receive(w: Worker, key: string, buf: Uint8ClampedArray): void {
+  private receive(w: Worker, key: string, bmp: ImageBitmap): void {
     this.idle.push(w);
+    this.inflight.delete(key);
+    this.cache.set(key, { bmp, used: this.frame, base: this.baseKeys.has(key) });
+    this.evict();
     this.pump();
-    createImageBitmap(new ImageData(buf as Uint8ClampedArray<ArrayBuffer>, TILE, TILE)).then((bmp) => {
-      this.inflight.delete(key);
-      this.cache.set(key, { bmp, used: this.frame, base: this.baseKeys.has(key) });
-      this.evict();
-      this.onUpdate();
-    });
+    this.onUpdate();
   }
 
   private evict(): void {
