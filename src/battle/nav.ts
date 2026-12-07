@@ -80,56 +80,50 @@ function straight(city: CityState, prof: MoveProfile, a: P, b: P, maxCost: numbe
   return { path: [a, b], cost, breaks };
 }
 
-/** Binary min-heap of node ids, in typed arrays that are kept between searches. */
+/** Binary min-heap of node ids, kept between searches. Each entry is [priority, id], side by side. */
 class Heap {
-  private ids = new Int32Array(1024);
-  private pri = new Float64Array(1024);
+  private h = new Float64Array(2048);
   size = 0;
   clear(): void {
     this.size = 0;
   }
   push(id: number, p: number): void {
-    if (this.size === this.ids.length) {
-      const ids = new Int32Array(this.size * 2);
-      const pri = new Float64Array(this.size * 2);
-      ids.set(this.ids);
-      pri.set(this.pri);
-      this.ids = ids;
-      this.pri = pri;
+    if (2 * this.size === this.h.length) {
+      const grown = new Float64Array(this.h.length * 2);
+      grown.set(this.h);
+      this.h = grown;
     }
-    const ids = this.ids;
-    const pri = this.pri;
+    const h = this.h;
     let i = this.size++;
     while (i > 0) {
       const up = (i - 1) >> 1;
-      if (pri[up] <= p) break;
-      ids[i] = ids[up];
-      pri[i] = pri[up];
+      if (h[2 * up] <= p) break;
+      h[2 * i] = h[2 * up];
+      h[2 * i + 1] = h[2 * up + 1];
       i = up;
     }
-    ids[i] = id;
-    pri[i] = p;
+    h[2 * i] = p;
+    h[2 * i + 1] = id;
   }
   pop(): number {
-    const ids = this.ids;
-    const pri = this.pri;
-    const top = ids[0];
+    const h = this.h;
+    const top = h[1];
     const n = --this.size;
-    const lastId = ids[n];
-    const lastP = pri[n];
+    const lastP = h[2 * n];
+    const lastId = h[2 * n + 1];
     if (n) {
       let i = 0;
       for (;;) {
         let c = 2 * i + 1;
         if (c >= n) break;
-        if (c + 1 < n && pri[c + 1] < pri[c]) c++;
-        if (pri[c] >= lastP) break;
-        ids[i] = ids[c];
-        pri[i] = pri[c];
+        if (c + 1 < n && h[2 * c + 2] < h[2 * c]) c++;
+        if (h[2 * c] >= lastP) break;
+        h[2 * i] = h[2 * c];
+        h[2 * i + 1] = h[2 * c + 1];
         i = c;
       }
-      ids[i] = lastId;
-      pri[i] = lastP;
+      h[2 * i] = lastP;
+      h[2 * i + 1] = lastId;
     }
     return top;
   }
@@ -152,12 +146,15 @@ function ensure(limit: number): void {
   par = new Int32Array(cap);
   closed = new Uint8Array(cap);
 }
-// Open-addressing hash from cell to node index; stamped per search so it never needs clearing.
+// Open-addressing table from cell to node index, stamped per search so it never needs clearing.
+// Each slot is [stamp, x, y, node]. A cell's first slot comes from the low bits of its coordinates,
+// so neighbouring cells sit side by side in memory; cells 512 m apart across or 256 m apart down
+// share a first slot, and probe on from there in odd strides.
 const TABLE = 1 << 17;
-const tx = new Int32Array(TABLE);
-const ty = new Int32Array(TABLE);
-const tidx = new Int32Array(TABLE);
-const tstamp = new Int32Array(TABLE);
+const table = new Int32Array(TABLE * 4);
+const QMASK = (TABLE - 1) << 2;
+const QSTEP = 40_503 << 2;
+const firstSlot = (x: number, y: number): number => (((y & 255) << 9) | (x & 511)) << 2;
 let generation = 0;
 
 /**
@@ -187,16 +184,13 @@ export function findPath(
   const limit = Math.min(opts.nodeLimit ?? 60_000, TABLE / 2);
   ensure(limit);
   const gen = ++generation;
-  const MASK = TABLE - 1;
   const gx = goal.x;
   const gy = goal.y;
   const partial = !!opts.partial;
   /** Is (x, y) in the node table yet? */
   const found = (x: number, y: number): boolean => {
-    let s = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) & MASK;
-    while (tstamp[s] === gen) {
-      if (tx[s] === x && ty[s] === y) return true;
-      s = (s + 1) & MASK;
+    for (let q = firstSlot(x, y); table[q] === gen; q = (q + QSTEP) & QMASK) {
+      if (table[q + 1] === x && table[q + 2] === y) return true;
     }
     return false;
   };
@@ -209,11 +203,11 @@ export function findPath(
   gs[0] = 0;
   par[0] = -1;
   closed[0] = 0;
-  const k0 = (Math.imul(a.x, 73856093) ^ Math.imul(a.y, 19349663)) & MASK;
-  tstamp[k0] = gen;
-  tx[k0] = a.x;
-  ty[k0] = a.y;
-  tidx[k0] = 0;
+  const q0 = firstSlot(a.x, a.y);
+  table[q0] = gen;
+  table[q0 + 1] = a.x;
+  table[q0 + 2] = a.y;
+  table[q0 + 3] = 0;
   heap.push(0, cheb(a.x, a.y, gx, gy));
   let best = 0;
   let bestH = cheb(a.x, a.y, gx, gy);
@@ -246,10 +240,10 @@ export function findPath(
       const nh = cheb(nx, ny, gx, gy);
       if (!partial && ng + nh > maxCost) continue;
       // Find the cell in the open-addressed table (entries from earlier searches count as empty).
-      let s = (Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663)) & MASK;
-      while (tstamp[s] === gen && (tx[s] !== nx || ty[s] !== ny)) s = (s + 1) & MASK;
+      let q = firstSlot(nx, ny);
+      while (table[q] === gen && (table[q + 1] !== nx || table[q + 2] !== ny)) q = (q + QSTEP) & QMASK;
       let j: number;
-      if (tstamp[s] !== gen) {
+      if (table[q] !== gen) {
         if (count >= limit) {
           if (!full) {
             full = true;
@@ -264,17 +258,17 @@ export function findPath(
           continue;
         }
         j = count++;
-        tstamp[s] = gen;
-        tx[s] = nx;
-        ty[s] = ny;
-        tidx[s] = j;
+        table[q] = gen;
+        table[q + 1] = nx;
+        table[q + 2] = ny;
+        table[q + 3] = j;
         xs[j] = nx;
         ys[j] = ny;
         gs[j] = ng;
         par[j] = i;
         closed[j] = 0;
       } else {
-        j = tidx[s];
+        j = table[q + 3];
         if (closed[j] || ng >= gs[j]) continue;
         gs[j] = ng;
         par[j] = i;
