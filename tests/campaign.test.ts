@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { createBattle } from '../src/battle/rules';
 import type { Battle } from '../src/battle/types';
 import { makeRng } from '../src/core/rng';
-import { generateHero, generateThreat, heroTier } from '../src/core/generate';
+import { generateHero, generatePower, generateThreat, heroTier, type Hero } from '../src/core/generate';
 import { acceptDefector, resolveBattle, type ScarBase } from '../src/campaign/aftermath';
 import { cityToday, emptyDamage, liveCraters, liveFields, liveHits, recordDamage, repairCity, repairDays } from '../src/campaign/damage';
 import {
-  advanceDay, newCampaign, parseSave, populateCity, starterChoices, type Campaign, type ThreatSighting,
+  advanceDay, allKit, buyGear, canCarry, hireHuman, kitFor, newCampaign, parseSave, populateCity, settleKit, starterChoices,
+  type Campaign, type ThreatSighting,
 } from '../src/campaign/state';
 import { factionById, factionMembers, inCustody, villainById } from '../src/campaign/underworld';
 import { buildingsInBlock, type Building } from '../src/world/city';
@@ -224,6 +225,60 @@ describe('hiring', () => {
     expect(a.hurt).toContain(hire);
     expect(hire.outUntil).toBeGreaterThan(c.day);
   });
+
+  it('a hire brings their kit: it joins the armoury, in their hands', () => {
+    const c = campaign(8);
+    for (let d = 0; d < 30 && !c.forHire.some((x) => x.kit.length); d++) advanceDay(c);
+    const x = c.forHire.find((y) => y.kit.length)!;
+    c.renown = x.cost;
+    expect(hireHuman(c, x)).toBe(true);
+    expect(c.renown).toBe(0);
+    expect(c.roster).toContain(x.hero);
+    expect(c.forHire).not.toContain(x);
+    for (const g of x.kit) expect(c.gear).toContain(g);
+    expect(kitFor(c, x.hero.id)).toEqual(x.kit);
+  });
+});
+
+describe('armoury', () => {
+  const person = (id: string): Hero => ({ id, name: id, bio: '', powers: [generatePower(makeRng(1), 'Blaster', 4, '火')] });
+
+  it('sells equipment into the armoury, for renown', () => {
+    const c = campaign(4);
+    c.renown = 20;
+    const rifle = buyGear(c, 'Assault rifle')!;
+    expect(c.renown).toBe(8);
+    expect(allKit(c).find((k) => k.item === rifle)?.holderId).toBeNull();
+    expect(buyGear(c, 'Sniper rifle')).toBeNull();
+    expect(c.renown).toBe(8);
+  });
+
+  it('lets everyone carry two pieces of kit, or all of their own gadgets if they have more', () => {
+    const c = campaign(5);
+    const tinker: Hero = { id: 'tinker', name: 'Forge', bio: '', powers: [generatePower(makeRng(3), 'Tinker', 9, '火')] };
+    const [a, b] = [person('a'), person('b')];
+    c.roster = [tinker, a, b];
+    c.renown = 1000;
+    const [rifle, knife, goggles] = ['Assault rifle', 'Combat knife', 'Thermal goggles'].map((name) => buyGear(c, name)!);
+    const gadgets = kitFor(c, tinker.id);
+    expect(gadgets.length).toBe(3);
+    expect(canCarry(c, tinker.id, rifle)).toBe(false);
+    c.equip[rifle.id] = a.id;
+    c.equip[knife.id] = a.id;
+    expect(canCarry(c, a.id, goggles)).toBe(false);
+    expect(canCarry(c, a.id, gadgets[0])).toBe(false);
+    // Hand two gadgets on and the Tinker has room for something else.
+    c.equip[gadgets[0].id] = b.id;
+    c.equip[gadgets[1].id] = b.id;
+    expect(canCarry(c, tinker.id, goggles)).toBe(true);
+    c.equip[goggles.id] = tinker.id;
+    // When b leaves, the gadgets go home and fill the Tinker's hands again: the goggles go back in the armoury.
+    c.roster = c.roster.filter((h) => h !== b);
+    settleKit(c);
+    expect(kitFor(c, tinker.id)).toEqual(gadgets);
+    expect(allKit(c).find((k) => k.item === goggles)?.holderId).toBeNull();
+    expect(kitFor(c, a.id)).toEqual([rifle, knife]);
+  });
 });
 
 describe('saves', () => {
@@ -255,11 +310,22 @@ describe('saves', () => {
     expect(heroTier(c.roster[0])).toBeGreaterThan(0);
   });
 
-  it('gives a save from before hiring some people looking for work', () => {
+  it('gives a save from before hiring some people looking for work, and an empty armoury', () => {
     const c = campaign(21);
-    const { forHire: _, ...old } = c;
+    const { forHire: _, gear: __, ...old } = c;
     const back = parseSave(JSON.stringify(old))!;
     expect(back.forHire.length).toBe(4);
     for (const x of back.forHire) expect(x.hero.mook).toBe(true);
+    expect(back.gear).toEqual([]);
+  });
+
+  it('round-trips the armoury and who is carrying what', () => {
+    const c = campaign(22);
+    c.renown = 100;
+    const shotgun = buyGear(c, 'Combat shotgun')!;
+    const who = c.roster.find((h) => canCarry(c, h.id, shotgun))!;
+    c.equip[shotgun.id] = who.id;
+    const back = parseSave(JSON.stringify(c))!;
+    expect(kitFor(back, who.id).map((g) => g.gear)).toContain('Combat shotgun');
   });
 });

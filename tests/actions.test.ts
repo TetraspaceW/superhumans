@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
-import type { Hero } from '../src/core/generate';
+import { GEAR, gearPower, type Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { hpFor, moveRange } from '../src/core/scale';
 import {
@@ -43,6 +43,23 @@ describe('actions', () => {
     expect(canBreakWalls(v)).toBe(true);
     const goon: Hero = { ...H('Goon', P('Blaster', 3, '火', { mundane: true })), mook: true };
     expect(unitStats(duel(goon, H('Wall', P('Brute', 4))).u).maxHp).toBe(hpFor(2));
+  });
+
+  it('equipment works for capes too: armour makes them tougher, but only real powers let them leap or smash walls', () => {
+    const gear = (name: string) => gearPower(GEAR.find((g) => g.name === name)!, `${name}-${n++}`);
+    const b = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: H('Bolt', P('Blaster', 4)) }, { hero: H('Plated', P('Blaster', 4)), kit: [gear('Body armour'), gear('Shock-rifle')] }],
+      enemy: [{ hero: H('Wall', P('Brute', 4)) }],
+    });
+    const [bare, plated] = b.units;
+    expect(unitStats(bare).maxHp).toBe(hpFor(2));
+    expect(unitStats(plated).maxHp).toBe(hpFor(3));
+    expect(unitStats(plated).move).toBe(unitStats(bare).move);
+    expect(canBreakWalls(plated)).toBe(false);
+    const labels = actionsFor(b, plated).map((a) => a.label);
+    expect(labels).toContain('Shock-rifle 3');
+    expect(labels).toContain('Smash 3');
   });
 
   it('suppress drags ratings and durability down', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeRng } from '../src/core/rng';
 import { ELEMENTS, ELEMENT_INFO } from '../src/core/elements';
 import { CLASSES } from '../src/core/powers';
-import { generateHero, generateHuman, generatePower, generateThreat, heroTier, recruitCost } from '../src/core/generate';
+import { GEAR, gearCost, generateHero, generateHuman, generatePower, generateThreat, heroTier, recruitCost } from '../src/core/generate';
 
 describe('hero generation', () => {
   it('produces valid heroes across many seeds', () => {
@@ -45,7 +45,7 @@ describe('hero generation', () => {
   it('has humans for hire from street muscle up to badasses who count as low Brutes', () => {
     const tiers = new Set<number>();
     for (let seed = 1; seed < 300; seed++) {
-      const h = generateHuman(makeRng(seed));
+      const { hero: h, kit } = generateHuman(makeRng(seed));
       const tier = heroTier(h);
       tiers.add(tier);
       expect(h.mook).toBe(true);
@@ -53,14 +53,25 @@ describe('hero generation', () => {
       expect(tier).toBeLessThanOrEqual(4);
       for (const p of h.powers) {
         expect(p.mundane).toBe(true);
+        expect(p.gear).toBeUndefined();
         expect(ELEMENT_INFO[p.element].aquatic).toBe(false);
         expect(p.sub).toBeUndefined();
+      }
+      // What they bring is equipment from the catalogue, and no more than anyone can carry.
+      expect(kit.length).toBeLessThanOrEqual(2);
+      for (const g of kit) {
+        expect(g.mundane).toBe(true);
+        expect(GEAR.map((x) => x.name)).toContain(g.gear);
       }
       // Holding your own against a squad of armed men takes being hard to put down.
       if (tier === 4) expect(Math.max(0, ...h.powers.filter((p) => p.cls === 'Brute').map((p) => p.rating))).toBeGreaterThanOrEqual(3);
       expect(recruitCost(h)).toBeGreaterThan(0);
     }
     expect([...tiers].sort()).toEqual([2, 3, 4]);
+    for (const g of GEAR) {
+      expect(ELEMENT_INFO[g.element].aquatic).toBe(false);
+      expect(gearCost(g)).toBeGreaterThan(0);
+    }
   });
 
   it('builds threats around the requested tier', () => {

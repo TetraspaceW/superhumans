@@ -1,4 +1,4 @@
-import { generateHero, generateHuman, heroTier, recruitCost, type Hero, type Threat } from '../core/generate';
+import { GEAR, gearCost, generateHero, generateHuman, heroTier, makeGear, recruitCost, type Hero, type Threat } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
 import type { Power } from '../core/powers';
@@ -38,6 +38,9 @@ export type CitySighting = RecruitSighting | ThreatSighting;
 /** An unpowered human looking for work. They come to you, so there's no searching the city for them. */
 export interface Hire {
   hero: Hero;
+  /** Equipment they bring with them. It joins the armoury, and they carry it to start with. */
+  kit: Power[];
+  /** Their fee and their kit together. */
   cost: number;
   expires: number;
 }
@@ -49,8 +52,13 @@ export interface Campaign {
   day: number;
   renown: number;
   roster: Hero[];
-  /** gadget power id → hero id it is equipped on. Unlisted gadgets sit with their Tinker. */
+  /**
+   * Gadget or equipment id → id of the hero carrying it, or ARMOURY. Unlisted gadgets sit with their Tinker;
+   * unlisted equipment stays in the armoury.
+   */
   equip: Record<string, string>;
+  /** Equipment the team owns, bought or brought along by people you hired. */
+  gear: Power[];
   sightings: CitySighting[];
   forHire: Hire[];
   victories: number;
@@ -66,6 +74,10 @@ export const MAX_SQUAD = 4;
 export const MAX_ROSTER = 8;
 /** How many people are looking for work at once. */
 const HIRE_BOARD = 4;
+/** Pieces of kit anyone can carry. A Tinker can carry all of their own gadgets if that's more. */
+export const MAX_KIT = 2;
+/** Where kit nobody is carrying sits. */
+export const ARMOURY = 'armoury';
 /** Share of max HP a cape gets back each day. */
 const HEAL_PER_DAY = 0.25;
 const SAVE_KEY = 'superhumans-save-v1';
@@ -76,7 +88,7 @@ export function campaignRng(c: Campaign): Rng {
 
 export function newCampaign(worldSeed: number): Campaign {
   return {
-    version: 2, worldSeed, nonce: 1, day: 1, renown: 100, roster: [], equip: {}, sightings: [], forHire: [], victories: 0,
+    version: 2, worldSeed, nonce: 1, day: 1, renown: 100, roster: [], equip: {}, gear: [], sightings: [], forHire: [], victories: 0,
     villains: [], factions: [], news: [], damage: emptyDamage(),
   };
 }
@@ -122,9 +134,23 @@ function addRecruit(c: Campaign, rng: Rng): void {
 }
 
 function addHire(c: Campaign, rng: Rng): void {
-  let hero = generateHuman(rng);
-  for (let i = 0; i < 5 && nameTaken(c, hero.name); i++) hero = generateHuman(rng);
-  c.forHire.push({ hero, cost: recruitCost(hero), expires: c.day + rng.int(2, 5) });
+  let human = generateHuman(rng);
+  for (let i = 0; i < 5 && nameTaken(c, human.hero.name); i++) human = generateHuman(rng);
+  const cost = recruitCost(human.hero) + human.kit.reduce((sum, g) => sum + gearCost(g), 0);
+  c.forHire.push({ ...human, cost, expires: c.day + rng.int(2, 5) });
+}
+
+/** Take someone on. Their kit joins the armoury, in their hands. */
+export function hireHuman(c: Campaign, x: Hire): boolean {
+  if (c.renown < x.cost || c.roster.length >= MAX_ROSTER || !c.forHire.includes(x)) return false;
+  c.renown -= x.cost;
+  c.roster.push(x.hero);
+  c.forHire = c.forHire.filter((y) => y !== x);
+  for (const g of x.kit) {
+    c.gear.push(g);
+    c.equip[g.id] = x.hero.id;
+  }
+  return true;
 }
 
 function addThreat(c: Campaign, rng: Rng): void {
@@ -169,30 +195,77 @@ export function advanceDay(c: Campaign): void {
   for (let i = c.forHire.length; i < HIRE_BOARD; i++) if (rng.chance(0.5)) addHire(c, rng);
 }
 
-// ------------------------------------------------------------------ gadgets
+// ------------------------------------------------------------------ kit
 
-export interface GadgetRef {
-  gadget: Power;
-  tinker: Hero;
-  holderId: string;
+/** A gadget or a piece of equipment, and who has it. */
+export interface KitRef {
+  item: Power;
+  /** The Tinker who built it. Bought equipment has none. */
+  tinker?: Hero;
+  /** Who is carrying it, or null if it's in the armoury. */
+  holderId: string | null;
 }
 
-export function allGadgets(c: Campaign): GadgetRef[] {
-  const out: GadgetRef[] = [];
+export function allKit(c: Campaign): KitRef[] {
+  const holder = (id: string, otherwise: string | null): string | null => {
+    const to = c.equip[id];
+    if (to === ARMOURY) return null;
+    return to && c.roster.some((r) => r.id === to) ? to : otherwise;
+  };
+  const out: KitRef[] = [];
   for (const h of c.roster) {
     for (const p of h.powers) {
       if (p.cls !== 'Tinker') continue;
-      for (const g of p.sub ?? []) {
-        const holder = c.equip[g.id];
-        out.push({ gadget: g, tinker: h, holderId: holder && c.roster.some((r) => r.id === holder) ? holder : h.id });
-      }
+      for (const g of p.sub ?? []) out.push({ item: g, tinker: h, holderId: holder(g.id, h.id) });
     }
   }
+  for (const g of c.gear) out.push({ item: g, holderId: holder(g.id, null) });
   return out;
 }
 
-export const gadgetsFor = (c: Campaign, heroId: string): Power[] =>
-  allGadgets(c).filter((g) => g.holderId === heroId).map((g) => g.gadget);
+export const kitFor = (c: Campaign, heroId: string): Power[] =>
+  allKit(c).filter((k) => k.holderId === heroId).map((k) => k.item);
+
+/** Can `heroId` carry everything they've got? Two pieces of kit, or all of their own gadgets if that's more. */
+function withinLimit(held: KitRef[], heroId: string): boolean {
+  return held.length <= Math.max(MAX_KIT, held.filter((k) => k.tinker?.id === heroId).length);
+}
+
+/** Could `heroId` take `item` on top of what they're carrying? */
+export function canCarry(c: Campaign, heroId: string, item: Power, kit = allKit(c)): boolean {
+  const ref = kit.find((k) => k.item === item);
+  if (!ref) return false;
+  return withinLimit([...kit.filter((k) => k.holderId === heroId && k !== ref), ref], heroId);
+}
+
+/**
+ * Put anything nobody can carry any more back in the armoury: when the roster changes a gadget can fall back
+ * to its Tinker with their hands already full.
+ */
+export function settleKit(c: Campaign): void {
+  const kit = allKit(c);
+  const ids = new Set(kit.map((k) => k.item.id));
+  for (const id of Object.keys(c.equip)) if (!ids.has(id)) delete c.equip[id];
+  for (const h of c.roster) {
+    const held = kit.filter((k) => k.holderId === h.id);
+    // Someone else's kit goes first; your own gadgets always fit.
+    for (const k of held.filter((x) => x.tinker?.id !== h.id).reverse()) {
+      if (withinLimit(held, h.id)) break;
+      c.equip[k.item.id] = ARMOURY;
+      held.splice(held.indexOf(k), 1);
+    }
+  }
+}
+
+/** Buy a piece of equipment. It goes into the armoury. */
+export function buyGear(c: Campaign, name: string): Power | null {
+  const kind = GEAR.find((g) => g.name === name);
+  if (!kind || c.renown < gearCost(kind)) return null;
+  c.renown -= gearCost(kind);
+  const item = makeGear(campaignRng(c), name);
+  c.gear.push(item);
+  return item;
+}
 
 // ------------------------------------------------------------------ persistence
 
@@ -218,7 +291,7 @@ export function parseSave(raw: string): Campaign | null {
   const c = JSON.parse(raw) as Omit<Campaign, 'version'> & { version: number };
   if (c.version === 1) {
     // Before the underworld: put the crews already on the map on record and give the city its gangs.
-    const up = Object.assign(c, { version: 2 as const, villains: [], factions: [], news: [], damage: emptyDamage(), forHire: [] });
+    const up = Object.assign(c, { version: 2 as const, villains: [], factions: [], news: [], damage: emptyDamage(), forHire: [], gear: [] });
     const rng = campaignRng(up);
     for (const s of up.sightings) if (s.kind === 'threat') adoptCrew(up, rng, s);
     seedUnderworld(up, rng, rosterTier(up));
@@ -227,12 +300,15 @@ export function parseSave(raw: string): Campaign | null {
   const campaign = c as Campaign;
   // Saves from before Shakers changed the ground.
   campaign.damage.fields ??= [];
-  // Saves from before you could hire unpowered help.
-  if (!campaign.forHire) {
+  // Saves from before you could hire unpowered help, and from before they brought their own equipment.
+  campaign.gear ??= [];
+  if (!campaign.forHire || campaign.forHire.some((x) => !x.kit)) {
     campaign.forHire = [];
     const rng = campaignRng(campaign);
     for (let i = 0; i < HIRE_BOARD; i++) addHire(campaign, rng);
   }
+  // Saves from before carrying had a limit.
+  settleKit(campaign);
   // JSON splits shared objects apart: point threat members back at the villain records.
   const heroes = new Map(campaign.villains.map((v) => [v.hero.id, v.hero]));
   for (const s of campaign.sightings) {

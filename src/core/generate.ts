@@ -165,93 +165,116 @@ export function generateMook(rng: Rng, rating = 3): Hero {
   };
 }
 
-/** [class, rating, element, what it really is]. Never 水/澤: those would let a human stand on water. */
+/** [class, rating, element, what it is]. Never 水/澤 for anything mundane: those would let people stand on water. */
 type Skill = [PowerClass, number, Element, string];
+
+/** A piece of equipment you can buy. Ratings are the item's, whoever carries it. */
+export interface GearKind {
+  name: string;
+  cls: PowerClass;
+  rating: number;
+  element: Element;
+  desc: string;
+}
+
+export const GEAR: GearKind[] = [
+  { name: 'Combat knife', cls: 'Striker', rating: 2, element: '天', desc: 'Short, sharp and easy to hide.' },
+  { name: 'Riot baton', cls: 'Striker', rating: 2, element: '山', desc: 'Blocks as well as it hits.' },
+  { name: 'Pistol', cls: 'Blaster', rating: 2, element: '天', desc: 'Accurate enough in trained hands.' },
+  { name: 'Assault rifle', cls: 'Blaster', rating: 3, element: '山', desc: 'Suppressing fire keeps heads down.' },
+  { name: 'Incendiary rifle', cls: 'Blaster', rating: 3, element: '火', desc: 'A rifle loaded with incendiary rounds.' },
+  { name: 'Shock-rifle', cls: 'Blaster', rating: 3, element: '雷', desc: 'Fires tethered shock darts.' },
+  { name: 'Combat shotgun', cls: 'Blaster', rating: 3, element: '風', desc: 'Knocks people off their feet.' },
+  { name: 'Sniper rifle', cls: 'Blaster', rating: 4, element: '天', desc: 'Scoped, long-barrelled, and rarely misses.' },
+  { name: 'Incendiary grenades', cls: 'Shaker', rating: 2, element: '火', desc: 'Sets a room alight.' },
+  { name: 'Flash-bangs', cls: 'Shaker', rating: 2, element: '天', desc: 'Nobody can hide or dodge in the glare.' },
+  { name: 'Body armour', cls: 'Brute', rating: 3, element: '山', desc: 'Ceramic plates over Kevlar, and an armoured elbow to hit back with.' },
+  { name: 'Thermal goggles', cls: 'Thinker', rating: 2, element: '天', desc: 'Shows body heat, even through walls.' },
+];
+
+/** A piece of equipment as a power: whoever carries it can use it. */
+export const gearPower = (g: GearKind, id: string): Power => ({
+  id, cls: g.cls, rating: g.rating, element: g.element, desc: g.desc, mundane: true, gear: g.name,
+});
+
+export function makeGear(rng: Rng, name: string): Power {
+  const g = GEAR.find((x) => x.name === name);
+  if (!g) throw new Error(`no such gear: ${name}`);
+  return gearPower(g, newId(rng, 'g'));
+}
+
+/** What a piece of equipment costs to buy. */
+export const gearCost = (g: Pick<Power, 'rating'>): number => Math.round(12 * Math.pow(2, g.rating - 3));
 
 interface HumanKind {
   role: string;
   bio: string;
-  skills: Skill[];
+  /** What they've learned. It's part of who they are. */
+  training: Skill[];
+  /** What they bring with them: equipment anyone on the team could carry. At most two pieces. */
+  kit: string[];
 }
 
 // People you can hire, from muscle to the kind of operative who fights their way out of a room full of armed
-// guards. What keeps the best of them alive is training, not powers, but on the rating scale it counts as a
-// low Brute rating: a 4 is worth a squad of armed men.
+// guards. A gun or body armour makes anyone dangerous; what sets the best of them apart is training, which on the
+// rating scale counts as a low Brute rating: a 4 is worth a squad of armed men, with or without the gun.
 const HUMAN_KINDS: HumanKind[] = [
-  { role: 'Street tough', bio: 'Will hit whoever you point at, for cash.', skills: [['Striker', 2, '山', 'Swings a length of pipe.']] },
-  { role: 'Knife fighter', bio: 'Grew up fighting in back alleys and never stopped.', skills: [['Striker', 2, '地', 'Fights dirty with a knife.']] },
-  { role: 'Bouncer', bio: 'Has thrown out drunks, gangsters and, once, briefly, a cape.', skills: [['Brute', 2, '風', 'Big, and very good at throwing people out of places.']] },
-  {
-    role: 'Private investigator', bio: 'Knows the city, its gangs, and who owes whom.',
-    skills: [['Thinker', 2, '天', 'Notices everything and forgets none of it.'], ['Blaster', 2, '火', 'A snub-nosed revolver.']],
-  },
-  { role: 'Hired gun', bio: 'Used to enforce for a gang; now works for whoever pays.', skills: [['Blaster', 3, '火', 'Carries a rifle loaded with incendiary rounds.']] },
-  { role: 'Security contractor', bio: 'Spent ten years guarding oil fields and embassies.', skills: [['Blaster', 3, '雷', 'Carries a shock-rifle and body armour.']] },
-  { role: 'Prizefighter', bio: 'Undefeated on the underground circuit.', skills: [['Brute', 3, '山', 'Takes a punch and gives back worse.']] },
-  {
-    role: 'Bodyguard', bio: 'Has kept three diplomats and a pop star alive.',
-    skills: [['Blaster', 3, '風', 'A pump shotgun that knocks people off their feet.'], ['Brute', 2, '山', 'Body armour, and the habit of stepping in front of bullets.']],
-  },
-  {
-    role: 'Marksman', bio: 'Former police sniper.',
-    skills: [['Blaster', 3, '天', 'A scoped rifle. Rarely misses.'], ['Stranger', 2, '地', 'Lies still under a tarp for hours.']],
-  },
-  {
-    role: 'Cat burglar', bio: 'Never been caught, and would like to keep it that way.',
-    skills: [['Stranger', 3, '地', 'Gets in through skylights, vents and windows nobody locks.'], ['Striker', 2, '山', 'A cosh, for the guard who turns round at the wrong moment.']],
-  },
-  {
-    role: 'SWAT veteran', bio: 'Twenty years of kicking in doors.',
-    skills: [['Blaster', 3, '風', 'A breaching shotgun.'], ['Brute', 2, '山', 'Riot armour.'], ['Shaker', 2, '天', 'Flash-bangs.']],
-  },
-  {
-    role: 'Ex-soldier', bio: 'Two tours abroad; came home to a city full of capes.',
-    skills: [['Blaster', 3, '火', 'An assault rifle.'], ['Brute', 2, '山', 'Body armour and basic training.'], ['Shaker', 2, '火', 'A few incendiary grenades.']],
-  },
+  { role: 'Street tough', bio: 'Will hit whoever you point at, for cash.', training: [['Striker', 2, '地', 'Fights dirty: headbutts, elbows, whatever is to hand.']], kit: [] },
+  { role: 'Bouncer', bio: 'Has thrown out drunks, gangsters and, once, briefly, a cape.', training: [['Brute', 2, '風', 'Big, and very good at throwing people out of places.']], kit: [] },
+  { role: 'Private investigator', bio: 'Knows the city, its gangs, and who owes whom.', training: [['Thinker', 2, '天', 'Notices everything and forgets none of it.']], kit: ['Pistol'] },
+  { role: 'Hired gun', bio: 'Used to enforce for a gang; now works for whoever pays.', training: [['Striker', 2, '地', 'Fights dirty when the ammo runs out.']], kit: ['Incendiary rifle'] },
+  { role: 'Security contractor', bio: 'Spent ten years guarding oil fields and embassies.', training: [['Brute', 2, '山', 'Drilled to hold a position.']], kit: ['Shock-rifle', 'Body armour'] },
+  { role: 'Bodyguard', bio: 'Has kept three diplomats and a pop star alive.', training: [['Brute', 2, '山', 'The habit of stepping in front of bullets.']], kit: ['Combat shotgun', 'Body armour'] },
+  { role: 'Ex-soldier', bio: 'Two tours abroad; came home to a city full of capes.', training: [['Brute', 2, '山', 'Basic training, and two tours of using it.']], kit: ['Assault rifle', 'Incendiary grenades'] },
+  { role: 'SWAT veteran', bio: 'Twenty years of kicking in doors.', training: [['Brute', 2, '山', 'Goes through a door first and stays standing.']], kit: ['Combat shotgun', 'Flash-bangs'] },
+  { role: 'Marksman', bio: 'Former police sniper.', training: [['Stranger', 2, '地', 'Lies still under a tarp for hours.']], kit: ['Sniper rifle'] },
+  { role: 'Cat burglar', bio: 'Never been caught, and would like to keep it that way.', training: [['Stranger', 3, '地', 'Gets in through skylights, vents and windows nobody locks.']], kit: ['Flash-bangs'] },
+  { role: 'Prizefighter', bio: 'Undefeated on the underground circuit.', training: [['Brute', 3, '山', 'Takes a punch and gives back worse.']], kit: [] },
+  // The badasses: no powers, but they fight their way through rooms full of armed men.
   {
     role: 'Secret agent', bio: 'Officially retired. Unofficially, nobody retires.',
-    skills: [
+    training: [
       ['Brute', 4, '風', 'Fights through rooms full of armed guards and walks out without a crease.'],
-      ['Blaster', 3, '天', 'A silenced pistol, and the patience to wait for the shot.'],
       ['Stranger', 2, '地', 'Passes for a waiter, a guest or a guard.'],
       ['Thinker', 2, '天', 'Clocks every exit and every gun on the way in.'],
     ],
+    kit: ['Pistol', 'Flash-bangs'],
   },
   {
     role: 'Martial arts master', bio: 'Runs a dojo downtown. The gangs give it a wide berth.',
-    skills: [
+    training: [
       ['Brute', 4, '山', 'Decades of training: turns aside blows that should break bones.'],
       ['Striker', 3, '風', 'Throws attackers twice their size across the room.'],
       ['Thinker', 2, '天', 'Sees the punch before it is thrown.'],
     ],
+    kit: [],
   },
   {
     role: 'Assassin', bio: 'Retired from the trade, with a long list of old contracts and a new conscience.',
-    skills: [
-      ['Striker', 4, '天', 'Knows exactly where to put a blade.'],
+    training: [
+      ['Striker', 4, '天', 'Knows exactly where to strike.'],
       ['Stranger', 3, '地', 'Nobody remembers seeing them arrive.'],
       ['Brute', 3, '山', 'Hard to kill, and harder to catch.'],
     ],
+    kit: ['Sniper rifle'],
   },
   {
     role: 'Commando', bio: 'Special forces veteran, worth a squad on their own.',
-    skills: [
-      ['Brute', 4, '山', 'Has walked away from fights that killed whole squads.'],
-      ['Blaster', 3, '火', 'An assault rifle with incendiary rounds.'],
-      ['Shaker', 2, '火', 'A belt of grenades.'],
-    ],
+    training: [['Brute', 4, '山', 'Has walked away from fights that killed whole squads.']],
+    kit: ['Assault rifle', 'Incendiary grenades'],
   },
   {
     role: 'Masked vigilante', bio: 'Has been cleaning up the docks for years without a single power.',
-    skills: [
-      ['Brute', 4, '風', 'An armoured suit, and the training to take on a gang alone.'],
+    training: [
+      ['Brute', 4, '風', 'Years of training: takes on whole gangs alone.'],
       ['Thinker', 3, '天', 'A detective first: studies every enemy before the fight.'],
       ['Stranger', 3, '地', 'Strikes from the shadows.'],
     ],
+    kit: ['Flash-bangs'],
   },
 ];
 
-/** How often each grade turns up looking for work: plenty of muscle, the odd badass. */
+/** How often each grade of training turns up looking for work: plenty of muscle, the odd badass. */
 const HIRE_ODDS: Record<number, number> = { 2: 3, 3: 2, 4: 1 };
 
 const FIRST_NAMES = [
@@ -263,16 +286,17 @@ const SURNAMES = [
   'Park', 'Quint', 'Holloway', 'Abara', 'Kerr', 'Delacroix', 'Novak', 'Ferreira', 'Strand', 'Calloway', 'Rourke', 'Varga', 'Ochoa',
 ];
 
-/** An unpowered human looking for work, anywhere from street muscle to a secret agent. */
-export function generateHuman(rng: Rng): Hero {
-  const kind = rng.weighted(HUMAN_KINDS.map((k) => [k, HIRE_ODDS[Math.max(...k.skills.map((s) => s[1]))]] as const));
-  return {
+/** An unpowered human looking for work, anywhere from street muscle to a secret agent, and the kit they bring. */
+export function generateHuman(rng: Rng): { hero: Hero; kit: Power[] } {
+  const kind = rng.weighted(HUMAN_KINDS.map((k) => [k, HIRE_ODDS[Math.max(...k.training.map((s) => s[1]))]] as const));
+  const hero: Hero = {
     id: newId(rng, 'm'),
     name: `${rng.pick(FIRST_NAMES)} ${rng.pick(SURNAMES)}`,
     mook: true,
     bio: `${kind.role}. ${kind.bio} No powers.`,
-    powers: kind.skills.map(([cls, rating, element, desc]) => ({ id: newId(rng, 'p'), cls, rating, element, desc, mundane: true })),
+    powers: kind.training.map(([cls, rating, element, desc]) => ({ id: newId(rng, 'p'), cls, rating, element, desc, mundane: true })),
   };
+  return { hero, kit: kind.kit.map((name) => makeGear(rng, name)) };
 }
 
 const GANG_A = ['Iron', 'Black', 'Red', 'Merchant', 'Hollow', 'Ninth', 'Night', 'Gold', 'Dragon', 'Ghost', 'Salt', 'Ash'];

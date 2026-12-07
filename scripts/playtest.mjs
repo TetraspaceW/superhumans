@@ -2,7 +2,8 @@
 //   node scripts/playtest.mjs <scenario> [outdir]
 // Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
 // underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
-// from street level out to the whole city, and along a river), hire (the hire board, and a hired badass in a fight).
+// from street level out to the whole city, and along a river), hire (the hire board, the armoury, and a hired badass
+// and a cape in body armour in a fight).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -181,16 +182,16 @@ if (scenario === 'ui') {
 
 if (scenario === 'hire') {
   await newGame();
-  // Put a badass on the board, with the renown to hire them and someone else.
+  // Put a badass on the board, with the renown to hire them and someone else, and to go shopping.
   const badass = await page.evaluate(() => {
     const sh = window.__sh;
     const c = sh.campaign();
-    let h = sh.human();
-    while (Math.max(...h.powers.map((p) => p.rating)) < 4) h = sh.human();
-    c.forHire.unshift({ hero: h, cost: 50, expires: c.day + 3 });
+    let x = sh.human();
+    while (Math.max(...x.hero.powers.map((p) => p.rating)) < 4) x = sh.human();
+    c.forHire.unshift({ ...x, cost: 50, expires: c.day + 3 });
     c.renown = 400;
     sh.screen().render();
-    return h.name;
+    return x.hero.name;
   });
   console.log('badass', badass);
   await clickText('button', 'Hire');
@@ -203,6 +204,26 @@ if (scenario === 'hire') {
   }
   await shot('after-hiring');
   await page.keyboard.press('Escape');
+  // Buy body armour and a shock-rifle, and hand them to the starter cape.
+  await clickText('button', 'Armoury');
+  await sleep(600);
+  for (const item of ['Body armour', 'Shock-rifle']) {
+    await page.evaluate((name) => [...document.querySelectorAll('.modal .subrow')].find((r) => !r.querySelector('select') && r.textContent.includes(name))?.querySelector('button')?.click(), item);
+    await sleep(300);
+  }
+  const cape = await page.evaluate(() => window.__sh.campaign().roster[0].name);
+  for (const item of ['Body armour', 'Shock-rifle']) {
+    await page.evaluate((name) => {
+      const id = window.__sh.campaign().roster[0].id;
+      const sel = [...document.querySelectorAll('.modal .subrow')].filter((r) => r.textContent.includes(name)).map((r) => r.querySelector('select')).find((s) => s && s.value === 'armoury');
+      if (!sel) return;
+      sel.value = id;
+      sel.dispatchEvent(new Event('change'));
+    }, item);
+    await sleep(300);
+  }
+  await shot('armoury');
+  await page.keyboard.press('Escape');
   await clickText('button', 'Roster');
   await sleep(600);
   await shot('roster');
@@ -214,9 +235,11 @@ if (scenario === 'hire') {
     sh.startBattle(s, c.roster);
   });
   await sleep(4500);
-  await page.evaluate((name) => [...document.querySelectorAll('.squad-row')].find((r) => r.textContent.includes(name))?.click(), badass);
-  await sleep(2500);
-  await shot('battle-badass');
+  for (const [name, label] of [[badass, 'badass'], [cape, 'armoured-cape']]) {
+    await page.evaluate((nm) => [...document.querySelectorAll('.squad-row')].find((r) => r.textContent.includes(nm))?.click(), name);
+    await sleep(2500);
+    await shot(`battle-${label}`);
+  }
 }
 
 if (scenario === 'buildings') {

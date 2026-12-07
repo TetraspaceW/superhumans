@@ -62,17 +62,25 @@ export function unitStats(u: Unit): Stats {
   const ps = effectivePowers(u);
   const best = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<PowerClass, number>;
   let maxRating = 0;
+  // Training and equipment count towards what a unit can do, but not towards being a parahuman.
+  let powered = 0;
+  let leap = 0;
   let aquatic = false;
   for (const p of ps) {
     if (p.rating > best[p.cls]) best[p.cls] = p.rating;
     if (p.rating > maxRating) maxRating = p.rating;
+    if (!p.mundane) {
+      powered = Math.max(powered, p.rating);
+      if (p.cls === 'Brute') leap = Math.max(leap, p.rating);
+    }
     if (ELEMENT_INFO[p.element].aquatic) aquatic = true;
   }
-  // Strong parahumans are tougher than civilians even without a Brute rating. An unpowered human's Brute rating
-  // is training that keeps them alive in a fight; it doesn't let them leap.
-  const dur =
-    u.kind === 'mook' ? Math.max(2, best.Brute) : u.kind === 'turret' ? Math.max(2, maxRating - 2) : Math.max(2, best.Brute, maxRating - 3);
-  const moveRating = u.kind === 'mook' ? best.Mover : Math.max(best.Mover, best.Brute - 2, maxRating - 4, 0);
+  // Strong parahumans are tougher and faster than civilians even without a Brute or Mover rating; an unpowered human
+  // carrying tinkertech still isn't one. A Brute rating from training or body armour keeps you standing, but only a
+  // real power lets you leap.
+  const para = u.kind === 'mook' ? 0 : powered;
+  const dur = u.kind === 'turret' ? Math.max(2, maxRating - 2) : Math.max(2, best.Brute, para - 3);
+  const moveRating = Math.max(best.Mover, leap - 2, para - 4, 0);
   return {
     best,
     maxRating,
@@ -94,9 +102,9 @@ const STRUCT_MULT = { breaker: 3, melee: 1, ranged: 0.5, aoe: 6 };
 
 /** Damage a unit does to a wall it barrels into (Brutes, or Breakers in breaker state); 0 if it can't. */
 export function wallBreakPower(u: Unit): number {
-  if (u.kind === 'mook') return 0; // however tough, an unpowered human uses the door
   let r = 0;
   for (const p of effectivePowers(u)) {
+    if (p.mundane) continue; // however tough the training or the armour, people use the door
     if (p.cls === 'Brute' || (p.cls === 'Breaker' && u.breaker)) r = Math.max(r, p.rating);
   }
   return r > 0 ? S.damageFor(r) * STRUCT_MULT.breaker : 0;
@@ -279,8 +287,10 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
   const ps = effectivePowers(u);
   const st = unitStats(u);
   const out: ActionDef[] = [];
+  // Weapons go by their name; armour just hits harder.
+  const label = (p: Power): string => `${p.gear && p.cls !== 'Brute' ? p.gear : ATTACK_VERBS[p.cls]} ${p.rating}`;
   const melee = (p: Power, mult: number, proc: number): ActionDef => ({
-    id: `melee:${p.id}`, kind: 'melee', label: `${ATTACK_VERBS[p.cls]} ${p.rating}`, power: p, rating: p.rating,
+    id: `melee:${p.id}`, kind: 'melee', label: label(p), power: p, rating: p.rating,
     element: p.element, range: 1, mult, proc, target: 'enemy',
     desc: `Melee hit for ~${S.formatNum(S.damageFor(p.rating) * mult)}. ${effectLine(p.element, proc)}`,
   });
@@ -294,7 +304,7 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         break;
       case 'Blaster':
         out.push({
-          id: `ranged:${p.id}`, kind: 'ranged', label: `Blast ${p.rating}`, power: p, rating: p.rating, element: p.element,
+          id: `ranged:${p.id}`, kind: 'ranged', label: label(p), power: p, rating: p.rating, element: p.element,
           range: S.blastRange(p.rating), mult: 0.8, proc: 0.35, target: 'enemy',
           desc: `Ranged hit for ~${S.formatNum(S.damageFor(p.rating) * 0.8)} up to ${S.formatMeters(S.blastRange(p.rating))}. ${effectLine(p.element, 0.35)}`,
         });
@@ -303,7 +313,7 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         const field = FIELD_INFO[FIELD_OF[p.element]];
         const lasts = field.turns ? `for ${field.turns(p.rating)} turns` : 'for good';
         out.push({
-          id: `aoe:${p.id}`, kind: 'aoe', label: `Shake ${p.rating}`, power: p, rating: p.rating, element: p.element,
+          id: `aoe:${p.id}`, kind: 'aoe', label: label(p), power: p, rating: p.rating, element: p.element,
           range: S.shakeRange(p.rating), radius: S.shakeRadius(p.rating), mult: SHAKE_MULT, proc: 0.25, target: 'point',
           desc: `Hits everyone (allies too) within ${S.formatMeters(S.shakeRadius(p.rating))} of a point up to ${S.formatMeters(S.shakeRange(p.rating))} away for ~${S.formatNum(S.damageFor(p.rating) * SHAKE_MULT)}, and changes the ground there ${lasts}. ${field.rules} ${effectLine(p.element, 0.25)}`,
         });
@@ -1018,8 +1028,8 @@ export function endTurn(b: Battle): BattleEvent[] {
 
 export interface Combatant {
   hero: Hero;
-  /** Gadget powers equipped on this hero, from any Tinker. */
-  gadgets?: Power[];
+  /** Gadgets and equipment this hero is carrying. */
+  kit?: Power[];
   /** Ids of this hero's powers the other side has seen in earlier fights. */
   known?: string[];
 }
@@ -1027,7 +1037,7 @@ export interface Combatant {
 export function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
   const u = newUnit(b, {
     name: c.hero.name, team, kind: c.hero.mook ? 'mook' : 'hero', heroId: c.hero.id, x: 0, y: 0,
-    powers: [...c.hero.powers, ...(c.gadgets ?? [])],
+    powers: [...c.hero.powers, ...(c.kit ?? [])],
   });
   // Wounds from earlier fights carry over.
   u.health = c.hero.health ?? 1;

@@ -26,8 +26,13 @@ export interface Power {
   sub?: Power[];
   /** Set on gadget powers: the name of the tinker who built it. */
   builtBy?: string;
-  /** Not a power at all: an unpowered human's training and kit, rated and used like a power of its class. */
+  /**
+   * Not a power at all: an unpowered human's training, or a piece of equipment. Rated and used like a power of its
+   * class, but it never lets anyone leap, smash through walls, or count as a parahuman.
+   */
   mundane?: boolean;
+  /** Set on equipment: the item's name. Bought rather than built, so anyone on the team can carry it. */
+  gear?: string;
 }
 
 export interface ClassInfo {
@@ -64,7 +69,8 @@ export const RATING_LABELS: Record<number, string> = {
   10: 'class of its own',
 };
 
-export function powerTitle(p: Pick<Power, 'cls' | 'element' | 'rating' | 'mundane'>): string {
+export function powerTitle(p: Pick<Power, 'cls' | 'element' | 'rating' | 'mundane' | 'gear'>): string {
+  if (p.gear) return `${p.gear} (${p.cls} ${p.rating})`;
   return p.mundane ? `${p.cls} ${p.rating}` : `${ELEMENT_INFO[p.element].adj} ${p.cls} ${p.rating}`;
 }
 

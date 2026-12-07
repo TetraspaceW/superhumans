@@ -1,14 +1,14 @@
 import { ELEMENT_INFO } from '../core/elements';
 import { CLASS_INFO, RATING_LABELS } from '../core/powers';
-import { heroTier, type Hero } from '../core/generate';
+import { GEAR, gearCost, gearPower, heroTier, type Hero } from '../core/generate';
 import { GRID_LEVELS, formatMeters } from '../core/scale';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { cityToday, liveCraters } from '../campaign/damage';
 import { placeName } from '../campaign/places';
 import {
-  MAX_ROSTER, MAX_SQUAD, advanceDay, allGadgets, fitToFight, gadgetsFor, rosterThinker, save, sightingSignature,
-  type Campaign, type CitySighting, type Hire, type ThreatSighting,
+  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, canCarry, fitToFight, hireHuman, kitFor, rosterThinker,
+  save, settleKit, sightingSignature, type Campaign, type CitySighting, type Hire, type KitRef, type ThreatSighting,
 } from '../campaign/state';
 import {
   factionById, factionMembers, inCustody, isLeader, laidUp, onJob, turfRadius, villainById, type NewsItem, type Villain,
@@ -263,6 +263,7 @@ export class HubScreen implements Scene {
         zoom,
         h('button', { onclick: () => this.openRoster() }, 'Roster'),
         h('button', { onclick: () => this.openHire(), title: 'Unpowered humans looking for work' }, 'Hire'),
+        h('button', { onclick: () => this.openArmoury(), title: "Your gadgets and equipment, who's carrying what, and equipment for sale" }, 'Armoury'),
         h('button', { onclick: () => this.openUnderworld(), title: 'Gangs and villains in the city' }, 'Underworld'),
         h('button', { onclick: () => this.nextDay(), title: 'Let a day pass: wounds heal, the city repairs, villains make their moves' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
@@ -443,10 +444,7 @@ export class HubScreen implements Scene {
   }
 
   private hire(x: Hire): void {
-    if (this.c.renown < x.cost || this.c.roster.length >= MAX_ROSTER) return;
-    this.c.renown -= x.cost;
-    this.c.roster.push(x.hero);
-    this.c.forHire = this.c.forHire.filter((y) => y !== x);
+    if (!hireHuman(this.c, x)) return;
     save(this.c);
     toast(`${x.hero.name} joins your team!`, 'good');
     this.render();
@@ -488,7 +486,7 @@ export class HubScreen implements Scene {
                 },
               },
               h('div', { class: 'pick-head' }, h('span', { class: 'tierchip' }, String(heroTier(hero))), h('b', null, hero.name), condition(this.c, hero)),
-              h('div', { class: 'chips' }, hero.powers.map((p) => powerChip(p)), gadgetsFor(this.c, hero.id).map((g) => powerChip(g))),
+              h('div', { class: 'chips' }, hero.powers.map((p) => powerChip(p)), kitFor(this.c, hero.id).map((g) => powerChip(g))),
             );
           }),
         ),
@@ -507,33 +505,106 @@ export class HubScreen implements Scene {
     const body = h('div');
     const dlg = modal(body, { wide: true });
     const draw = () => {
-      const gadgets = allGadgets(this.c);
+      const kit = allKit(this.c);
       clear(body).append(
         h('h2', null, `Roster (${this.c.roster.length}/${MAX_ROSTER})`),
-        h('div', { class: 'muted' }, gadgets.length ? 'Tinker gadgets can be handed to any teammate.' : 'Recruit capes from sightings around the city, or hire unpowered help.'),
+        h(
+          'div',
+          { class: 'muted' },
+          kit.length
+            ? 'Gadgets and equipment can be handed to any teammate. The Armoury lists everything, and sells more.'
+            : 'Recruit capes from sightings around the city, or hire unpowered help.',
+        ),
         h(
           'div',
           { class: 'roster-grid' },
           this.c.roster.map((hero) =>
             heroCard(hero, {
-              equipped: gadgets.filter((g) => g.holderId === hero.id && g.tinker.id !== hero.id).map((g) => g.gadget),
+              equipped: kit.filter((k) => k.holderId === hero.id && k.tinker !== hero).map((k) => k.item),
               gadgetExtra: (g) => {
-                const ref = gadgets.find((x) => x.gadget.id === g.id);
-                if (!ref) return null;
-                return h(
-                  'select',
-                  { class: 'equip', title: 'Who carries this gadget', onchange: (e: Event) => { this.c.equip[g.id] = (e.target as HTMLSelectElement).value; save(this.c); draw(); } },
-                  this.c.roster.map((r) => h('option', { value: r.id, selected: r.id === ref.holderId }, `→ ${r.name}`)),
-                );
+                const ref = kit.find((k) => k.item.id === g.id);
+                return ref ? this.holderSelect(ref, kit, draw) : null;
               },
               footer: [
                 condition(this.c, hero),
                 this.c.roster.length > 1
-                  ? h('button', { class: 'ghost small', onclick: () => { this.c.roster = this.c.roster.filter((x) => x !== hero); save(this.c); draw(); this.render(); } }, 'Dismiss')
+                  ? h('button', { class: 'ghost small', onclick: () => { this.c.roster = this.c.roster.filter((x) => x !== hero); settleKit(this.c); save(this.c); draw(); this.render(); } }, 'Dismiss')
                   : null,
               ],
             }),
           ),
+        ),
+        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+      );
+    };
+    draw();
+  }
+
+  /** Who carries a gadget or a piece of equipment: anyone whose hands aren't full, or nobody. */
+  private holderSelect(k: KitRef, kit: KitRef[], redraw: () => void): HTMLElement {
+    const choose = (e: Event) => {
+      const to = (e.target as HTMLSelectElement).value;
+      if (to === ARMOURY || canCarry(this.c, to, k.item, kit)) {
+        this.c.equip[k.item.id] = to;
+        save(this.c);
+      }
+      redraw();
+    };
+    return h(
+      'select',
+      { class: 'equip', title: 'Who carries this', onchange: choose },
+      h('option', { value: ARMOURY, selected: k.holderId === null }, 'In the armoury'),
+      this.c.roster.map((r) => {
+        const fits = canCarry(this.c, r.id, k.item, kit);
+        return h('option', { value: r.id, selected: r.id === k.holderId, disabled: !fits }, `→ ${r.name}${fits ? '' : ' (hands full)'}`);
+      }),
+    );
+  }
+
+  /** The team's gadgets and equipment, who's carrying what, and equipment for sale. */
+  openArmoury(): void {
+    const body = h('div');
+    const dlg = modal(body, { wide: true });
+    const draw = () => {
+      const kit = allKit(this.c);
+      clear(body).append(
+        h('h2', null, 'Armoury'),
+        h(
+          'div',
+          { class: 'muted' },
+          `Equipment is bought, not built, so anyone can carry it, capes included. Everyone can carry ${MAX_KIT} pieces of kit (equipment, or someone else's gadgets), or all of their own gadgets if they're a Tinker with more than that.`,
+        ),
+        h(
+          'div',
+          null,
+          h('div', { class: 'list-head' }, 'Your kit'),
+          kit.length
+            ? kit.map((k) =>
+                h('div', { class: 'subrow' }, powerChip(k.item), h('span', { class: 'muted small' }, k.tinker ? `gadget by ${k.tinker.name}` : k.item.desc), this.holderSelect(k, kit, draw)),
+              )
+            : h('div', { class: 'hint' }, 'Nothing yet. Buy equipment below, hire people who bring their own, or recruit a Tinker.'),
+        ),
+        h(
+          'div',
+          null,
+          h('div', { class: 'list-head' }, `For sale · you have ◆ ${this.c.renown}`),
+          GEAR.map((g) => {
+            const cost = gearCost(g);
+            const buy = () => {
+              if (!buyGear(this.c, g.name)) return;
+              save(this.c);
+              toast(`Bought: ${g.name}. It's in the armoury.`, 'good');
+              this.render();
+              draw();
+            };
+            return h(
+              'div',
+              { class: 'subrow' },
+              powerChip(gearPower(g, g.name)),
+              h('span', { class: 'muted small' }, g.desc),
+              h('button', { class: 'small', disabled: this.c.renown < cost, onclick: buy }, `Buy · ◆ ${cost}`),
+            );
+          }),
         ),
         h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
       );
@@ -552,7 +623,7 @@ export class HubScreen implements Scene {
         h(
           'div',
           { class: 'muted' },
-          "Ordinary humans looking for work. They come to you, so there's no searching the city for them. The best of them are trained well enough to count as a low-rated Brute, but nobody here can leap or smash through walls.",
+          "Ordinary humans looking for work. They come to you, so there's no searching the city for them. Their training is their own; the equipment they bring joins your armoury, so you can hand it to anyone. The best of them are trained well enough to count as a low-rated Brute, but nobody here can leap or smash through walls.",
         ),
         this.c.forHire.length
           ? h(
@@ -561,6 +632,7 @@ export class HubScreen implements Scene {
               this.c.forHire.map((x) => {
                 const poor = this.c.renown < x.cost;
                 return heroCard(x.hero, {
+                  equipped: x.kit,
                   footer: [
                     h('button', { class: 'primary', disabled: full || poor, onclick: () => { this.hire(x); draw(); } }, `Hire · ◆ ${x.cost}`),
                     h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Moves on in ${x.expires - this.c.day + 1} day(s).`),

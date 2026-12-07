@@ -47,10 +47,14 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   someone from this cast; jobs nobody stops make the crew more notorious. The Underworld button lists every gang and
   villain; the city news panel reports what they've been up to.
 - **Hiring** (`generateHuman` in `src/core/generate.ts`): ordinary humans come to HQ looking for work, from street
-  toughs and hired guns to secret agents, assassins and masked vigilantes. They have no powers, but their training and
-  kit is rated like one (`mundane` powers): a hired gun is a Blaster 3, and the badasses who fight their way through a
-  room of armed guards count as Brute 3–4. That gives them a Brute's HP and melee, but they run instead of leaping and
-  use the doors.
+  toughs and hired guns to secret agents, assassins and masked vigilantes. They have no powers, but their training is
+  rated like one (`mundane` powers), and the badasses who fight their way through a room of armed guards count as
+  Brute 3–4. That gives them a Brute's HP and melee, but they run instead of leaping and use the doors.
+- **Equipment** (`GEAR` in `src/core/generate.ts`, the kit section of `src/campaign/state.ts`): guns, grenades, body
+  armour and goggles are bought, not built, so unlike a Tinker's gadgets they aren't tied to anyone; people you hire
+  bring their own. Anyone can carry equipment, capes included. It is rated like a power (a shock-rifle is a Thunder
+  Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries up to
+  two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
   Capes keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
   you beat go into custody; lose or retreat and the ones who went down are carried off to recover while the rest stay

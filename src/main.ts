@@ -7,7 +7,7 @@ import { createBattle } from './battle/rules';
 import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
 import { liveCraters, liveFields, liveHits } from './campaign/damage';
 import {
-  advanceDay, clearSave, gadgetsFor, load, newCampaign, populateCity, save, starterChoices,
+  advanceDay, clearSave, kitFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type ThreatSighting,
 } from './campaign/state';
 import { villainById } from './campaign/underworld';
@@ -98,7 +98,7 @@ function startBattle(s: ThreatSighting, squad: Hero[]): void {
     worldSeed: c.worldSeed,
     seed: hashStr(`${s.id}:${c.day}:${c.nonce++}`),
     center: { x: s.x, y: s.y },
-    player: squad.map((hero) => ({ hero, gadgets: gadgetsFor(c, hero.id) })),
+    player: squad.map((hero) => ({ hero, kit: kitFor(c, hero.id) })),
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
     scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
   });
@@ -188,7 +188,8 @@ function showHelp(): void {
       'ul',
       null,
       h('li', null, h('b', null, 'City: '), 'zoom and pan to find sightings. Loud, strong capes show up from across the region; weak or stealthy ones only when you zoom in close. Recruit capes with renown; take on threats to earn it.'),
-      h('li', null, h('b', null, 'Hire: '), "ordinary humans also look for work, from street toughs and hired guns to secret agents and martial-arts masters. They have no powers, just training and kit that's rated like one. The best are tough enough to count as Brute 3–4, but they run instead of leaping and use the doors."),
+      h('li', null, h('b', null, 'Hire: '), "ordinary humans also look for work, from street toughs and hired guns to secret agents and martial-arts masters. They have no powers: their training is rated like one, and the best are tough enough to count as Brute 3–4, but they run instead of leaping and use the doors."),
+      h('li', null, h('b', null, 'Armoury: '), "equipment (guns, grenades, body armour, goggles) is bought, not built, so anyone can carry it, capes included. People you hire bring their own. Everyone carries up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more."),
       h('li', null, h('b', null, 'Battle: '), 'each unit gets one move (any distance up to its range) and one action per turn. Click ground to move — the destination snaps to whatever grid level you are viewing, so zoom out to cross a city, zoom in to step beside someone. Click an enemy to attack; if it is out of range your cape moves in first.'),
       h('li', null, h('b', null, 'Scale: '), 'ratings are logarithmic. Every two ratings is ~10× the damage and HP, and ranges grow from metres to a hundred kilometres. A 10 can only really be hurt by another 10 — or by a Trump who drags its ratings down.'),
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
