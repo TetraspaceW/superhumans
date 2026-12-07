@@ -11,7 +11,7 @@
 import type { Element } from '../core/elements';
 import { hash2 } from '../core/rng';
 import { cheb } from '../core/scale';
-import type { P } from './types';
+import type { P, Team } from './types';
 
 export type FieldKind = 'glare' | 'marsh' | 'fire' | 'storm' | 'gale' | 'flood' | 'crags' | 'rift';
 
@@ -30,6 +30,8 @@ export interface Field {
   ended?: boolean;
   /** How far the city has cleared it: 0 fresh, 1 gone. Crags thin out as they're broken up. */
   fade?: number;
+  /** The side whose Shaker raised it, so whoever it hurts later is on their account. */
+  by?: Team;
 }
 
 export interface FieldInfo {

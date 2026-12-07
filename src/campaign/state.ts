@@ -34,6 +34,10 @@ export interface ThreatSighting {
   factionId?: string;
   /** What they're up to, for the news if they get away with it. */
   crime?: string;
+  /** Which of the CRIMES it is, so the fight starts at the scene. Missing on jobs from older saves. */
+  act?: string;
+  /** How many civilians are caught up in it. */
+  civilians?: number;
 }
 
 export type CitySighting = RecruitSighting | ThreatSighting;

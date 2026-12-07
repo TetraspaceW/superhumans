@@ -1,6 +1,9 @@
 // Canvas drawing for unit tokens and map markers, in CSS-pixel space.
 
-export const TEAM_COLORS = ['#4da3ff', '#ff4d5e'] as const;
+/** Your side, the villains, and civilians caught in the middle. */
+export const TEAM_COLORS = ['#4da3ff', '#ff4d5e', '#f2d36b'] as const;
+/** What a civilian's token is filled with, since they have no powers to colour it. */
+export const CIVILIAN_FILL = '#8d96a6';
 
 export interface TokenStyle {
   r: number;
@@ -114,8 +117,8 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.restore();
 }
 
-export function drawStack(ctx: CanvasRenderingContext2D, x: number, y: number, counts: [number, number], selectedName?: string, now = 0): void {
-  const n = counts[0] + counts[1];
+export function drawStack(ctx: CanvasRenderingContext2D, x: number, y: number, counts: [number, number, number], selectedName?: string, now = 0): void {
+  const n = counts[0] + counts[1] + counts[2];
   const r = 17;
   ctx.save();
   if (selectedName) {
@@ -142,7 +145,7 @@ export function drawStack(ctx: CanvasRenderingContext2D, x: number, y: number, c
   ctx.fill();
   ctx.shadowBlur = 0;
   let a = -Math.PI / 2;
-  for (const team of [0, 1] as const) {
+  for (const team of [0, 1, 2] as const) {
     if (!counts[team]) continue;
     const span = (counts[team] / n) * Math.PI * 2;
     ctx.strokeStyle = TEAM_COLORS[team];

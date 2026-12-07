@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest';
+import { aiTurn } from '../src/battle/ai';
+import {
+  GUARD_RANGE, actionsFor, beginTurn, checkWinner, createBattle, dist, doAction, endTurn, findStandable, guarded, startSeparation,
+  targetError, updateSightings,
+} from '../src/battle/rules';
+import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
+import { CRIMES, generateMook, generatePower, type Hero } from '../src/core/generate';
+import type { Element } from '../src/core/elements';
+import type { PowerClass } from '../src/core/powers';
+import { makeRng } from '../src/core/rng';
+import { resolveBattle } from '../src/campaign/aftermath';
+import { landPoint } from '../src/campaign/places';
+import { battleScene, planCrime } from '../src/campaign/scenes';
+import { advanceDay, newCampaign, populateCity, starterChoices, type Campaign, type ThreatSighting } from '../src/campaign/state';
+import { buildingAt, buildingsInRect, isWater } from '../src/world/city';
+
+function campaign(seed: number): Campaign {
+  const c = newCampaign(seed);
+  c.roster.push(...starterChoices(c));
+  populateCity(c);
+  return c;
+}
+
+let ids = 0;
+/** Someone with exactly these powers: no Thinker unless asked for, so nobody sees through walls. */
+function person(name: string, powers: [PowerClass, number, Element][]): Hero {
+  const rng = makeRng(++ids);
+  return { id: `x${ids}`, name, bio: '', powers: powers.map(([cls, r, el]) => generatePower(rng, cls, r, el)) };
+}
+
+/** A crew caught robbing a bank: a Brute and two armed goons, holding `hostages` people. */
+function bankJob(c: Campaign, hostages = 4, crew?: Hero[]): ThreatSighting {
+  const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat')!;
+  const p = planCrime(c.worldSeed, makeRng(5), landPoint(c.worldSeed, makeRng(6), 5_000), 'bank');
+  const rng = makeRng(9);
+  s.threat.members = crew ?? [person('Bulwark', [['Brute', 4, '山']]), generateMook(rng), generateMook(rng)];
+  Object.assign(s, { x: p.at.x, y: p.at.y, act: 'bank', crime: p.crime.text, civilians: hostages });
+  return s;
+}
+
+function heist(c: Campaign, s: ThreatSighting, squad = [person('Spark', [['Blaster', 4, '火']]), person('Anvil', [['Brute', 4, '地']])]): Battle {
+  return createBattle({
+    worldSeed: c.worldSeed, seed: 3, center: s, player: squad.map((hero) => ({ hero })), enemy: s.threat.members.map((hero) => ({ hero })),
+    scene: battleScene(s),
+  });
+}
+
+const team = (b: Battle, t: number): Unit[] => b.units.filter((u) => u.team === t);
+
+describe('crime scenes', () => {
+  it('every job on the map happens somewhere that suits it', () => {
+    const c = campaign(21);
+    const venues = new Set<string>();
+    for (let d = 0; d < 25; d++) {
+      advanceDay(c);
+      for (const s of c.sightings) {
+        if (s.kind !== 'threat') continue;
+        const crime = CRIMES.find((k) => k.id === s.act)!;
+        expect(crime).toBeDefined();
+        venues.add(crime.venue);
+        const bd = buildingAt(s.x, s.y, c.worldSeed);
+        if (crime.venue === 'tower') expect(bd?.house).toBe(false);
+        else if (crime.venue === 'house') expect(bd?.house).toBe(true);
+        else if (crime.venue === 'building') expect(bd).not.toBeNull();
+        else expect(bd).toBeNull();
+        if (crime.venue === 'shore') {
+          const wet = [2, 4, 6, 8].some((r) => Array.from({ length: 16 }, (_, k) => k).some((k) => isWater(s.x + r * Math.cos(k / 2.5), s.y + r * Math.sin(k / 2.5), c.worldSeed)));
+          expect(wet).toBe(true);
+        }
+        expect(s.civilians).toBeGreaterThanOrEqual(crime.count[0]);
+        expect(s.civilians).toBeLessThanOrEqual(crime.count[1]);
+        if (crime.held && s.civilians) expect(s.threat.desc).toContain('hostage');
+      }
+    }
+    expect(venues.has('tower') || venues.has('house') || venues.has('building')).toBe(true);
+    expect(venues.has('open') || venues.has('shore')).toBe(true);
+  });
+
+  it('a bank job puts the crew inside the bank with the hostages, and the heroes outside', () => {
+    const c = campaign(7);
+    const s = bankJob(c);
+    const bd = buildingAt(s.x, s.y, c.worldSeed)!;
+    expect(bd.house).toBe(false);
+    const b = heist(c, s);
+    expect(b.scene?.building?.id).toBe(bd.id);
+    expect(b.scene?.alerted).toBe(false);
+    expect(b.log[0]).toContain('robbing a bank (4 hostages)');
+    for (const u of team(b, 1)) expect(b.city.inside(u.x, u.y)?.id).toBe(bd.id);
+    const civilians = team(b, NEUTRAL);
+    expect(civilians.map((u) => u.name)).toContain('Bank manager');
+    expect(civilians.length).toBe(4);
+    for (const u of civilians) {
+      expect(u.kind).toBe('civilian');
+      expect(b.city.inside(u.x, u.y)?.id).toBe(bd.id);
+      expect(guarded(b, u)).toBe(true);
+    }
+    // One goon watches the hostages; the other is on a door.
+    const goons = team(b, 1).filter((u) => u.kind === 'mook');
+    expect(goons.filter((u) => civilians.some((v) => dist(u, v) <= 1)).length).toBeGreaterThanOrEqual(1);
+    expect(goons.filter((u) => bd.doors.some((d) => dist(u, d) <= 2)).length).toBeGreaterThanOrEqual(1);
+    const sep = startSeparation(4, 4);
+    for (const u of team(b, 0)) {
+      expect(b.city.cell(u.x, u.y).kind).toBe('open');
+      expect(dist(u, b.scene!)).toBeGreaterThan(sep * 0.8);
+    }
+    // Nobody is standing on anyone else.
+    const cells = new Set(b.units.map((u) => `${u.x},${u.y}`));
+    expect(cells.size).toBe(b.units.length);
+  });
+
+  it('until they notice the heroes, the villains get on with the job', () => {
+    const c = campaign(7);
+    const b = heist(c, bankJob(c));
+    const where = () => team(b, 1).map((u) => `${u.x},${u.y}`).join(';');
+    const before = where();
+    endTurn(b);
+    expect([...aiTurn(b, 1)].flat()).toEqual([]);
+    expect(where()).toBe(before);
+    beginTurn(b, 0);
+    expect(b.scene!.alerted).toBe(false);
+
+    // A fight breaking out down the street is loud enough to give the game away.
+    const hero = team(b, 0)[0];
+    const sc = b.scene!.building!;
+    const other = buildingsInRect(hero.x - 200, hero.y - 200, hero.x + 200, hero.y + 200, c.worldSeed)
+      .find((bd) => bd.id !== sc.id && Math.hypot(bd.x0 - b.scene!.x, bd.y0 - b.scene!.y) > 150)!;
+    const y = Math.floor((other.y0 + other.y1) / 2);
+    const spot = findStandable(b, hero, other.x0 - 1, y, 3, (x) => x < other.x0)!;
+    Object.assign(hero, spot);
+    const smash = actionsFor(b, hero).find((a) => a.kind === 'melee')!;
+    doAction(b, hero, smash, { x: other.x0, y: Math.max(other.y0 + 1, Math.min(other.y1 - 2, spot.y)) });
+    expect(b.scene!.alerted).toBe(true);
+    expect(b.log).toContain("The villains know you're here.");
+    endTurn(b);
+    expect([...aiTurn(b, 1)].flat().length).toBeGreaterThan(0);
+    expect(where()).not.toBe(before);
+  });
+
+  it('seeing a hero raises the alarm too', () => {
+    const c = campaign(7);
+    const b = heist(c, bankJob(c));
+    const villain = team(b, 1)[0];
+    const hero = team(b, 0)[0];
+    Object.assign(hero, findStandable(b, hero, villain.x + 2, villain.y, 6)!);
+    updateSightings(b);
+    expect(b.scene!.alerted).toBe(true);
+  });
+
+  it("civilians are nobody's target, and don't decide who wins", () => {
+    const c = campaign(7);
+    const b = heist(c, bankJob(c));
+    const hero = team(b, 0)[0];
+    const civilian = team(b, NEUTRAL)[0];
+    for (const a of actionsFor(b, hero).filter((x) => x.target !== 'self' && x.target !== 'point')) {
+      expect(targetError(b, hero, a, { unit: civilian })).toBeTruthy();
+    }
+    for (const u of team(b, 1)) u.down = true;
+    expect(checkWinner(b)).toBe(0);
+    for (const u of team(b, NEUTRAL)) expect(u.down).toBe(false);
+  });
+
+  it('hostages stay put while guarded, then run for it and get clear', () => {
+    const c = campaign(7);
+    const b = heist(c, bankJob(c, 5));
+    const civilians = team(b, NEUTRAL);
+    const at = civilians.map((u) => `${u.x},${u.y}`).join(';');
+    beginTurn(b, 0);
+    expect(civilians.map((u) => `${u.x},${u.y}`).join(';')).toBe(at);
+
+    // Everyone but one villain goes down, and the last is well away from the hostages.
+    const [last, ...rest] = team(b, 1);
+    for (const u of rest) u.down = true;
+    const away = { x: 2 * b.scene!.x - b.scene!.safe.x, y: 2 * b.scene!.y - b.scene!.safe.y };
+    const dx = Math.sign(away.x - b.scene!.x) * 300;
+    const dy = Math.sign(away.y - b.scene!.y) * 300;
+    Object.assign(last, findStandable(b, last, b.scene!.x + dx, b.scene!.y + dy, 60)!);
+    for (const u of civilians) expect(dist(u, last)).toBeGreaterThan(GUARD_RANGE);
+    for (let i = 0; i < 15 && civilians.some((u) => !u.down); i++) beginTurn(b, 0);
+    for (const u of civilians) {
+      expect(u.safe).toBe(true);
+      expect(u.health).toBe(1);
+    }
+    expect(b.log.filter((l) => l.endsWith('gets clear.')).length).toBe(5);
+  });
+
+  it('bystanders in the street run for it straight away', () => {
+    const c = campaign(7);
+    const s = bankJob(c);
+    const p = planCrime(c.worldSeed, makeRng(2), s, 'rampage');
+    Object.assign(s, { x: p.at.x, y: p.at.y, act: 'rampage', civilians: 4 });
+    const b = heist(c, s);
+    expect(b.scene!.building).toBeNull();
+    expect(b.scene!.held).toBe(false);
+    const civilians = team(b, NEUTRAL);
+    for (let i = 0; i < 8 && civilians.some((u) => !u.down); i++) beginTurn(b, 0);
+    for (const u of civilians) expect(u.safe).toBe(true);
+  });
+
+  it('blasts hurt civilians, and the harm is laid at the door of whoever did it', () => {
+    const c = campaign(7);
+    const shaker = person('Quake', [['Shaker', 6, '天']]);
+    const b = heist(c, bankJob(c), [shaker]);
+    const hero = team(b, 0)[0];
+    const civilian = team(b, NEUTRAL)[0];
+    Object.assign(hero, findStandable(b, hero, b.scene!.x, b.scene!.y - 400, 40, (x, y) => b.city.cell(x, y).kind === 'open')!);
+    const shake = actionsFor(b, hero).find((a) => a.kind === 'aoe')!;
+    doAction(b, hero, shake, { x: civilian.x, y: civilian.y });
+    const hurt = team(b, NEUTRAL).filter((u) => u.down);
+    expect(hurt.length).toBeGreaterThan(0);
+    for (const u of hurt) expect(u.harmedBy).toBe(0);
+    expect(b.log.some((l) => l.endsWith('is badly hurt!'))).toBe(true);
+
+    // The same blast from a villain is on the villains' account.
+    const c2 = campaign(7);
+    const b2 = heist(c2, bankJob(c2, 4, [person('Tremor', [['Shaker', 6, '天']])]));
+    const villain = team(b2, 1)[0];
+    villain.acted = false;
+    const target = team(b2, NEUTRAL)[0];
+    doAction(b2, villain, actionsFor(b2, villain).find((a) => a.kind === 'aoe')!, { x: target.x, y: target.y });
+    const hurt2 = team(b2, NEUTRAL).filter((u) => u.down);
+    expect(hurt2.length).toBeGreaterThan(0);
+    for (const u of hurt2) expect(u.harmedBy).toBe(1);
+  });
+
+  it('freed hostages earn renown, the ones you hurt cost it, and the villains get the blame for theirs', () => {
+    const c = campaign(7);
+    const s = bankJob(c, 5);
+    const b = heist(c, s);
+    const [safe, yours, theirs] = team(b, NEUTRAL);
+    Object.assign(safe, { down: true, safe: true });
+    Object.assign(yours, { down: true, health: 0, harmedBy: 0 });
+    Object.assign(theirs, { down: true, health: 0, harmedBy: 1 });
+    for (const u of team(b, 1)) u.down = true;
+    b.winner = 0;
+    const renown = c.renown;
+    const a = resolveBattle(c, s, b, false, { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length });
+    expect(a.won).toBe(true);
+    expect(a.freed).toBe(3);
+    expect(a.harmed).toBe(1);
+    expect(a.harmedByOthers).toBe(1);
+    expect(a.civilianRenown).toBe(Math.round(s.threat.reward * (0.1 * 3 - 0.2)));
+    expect(c.renown).toBe(renown + s.threat.reward + a.civilianRenown);
+    const story = c.news[c.news.length - 1].text;
+    expect(story).toContain('3 civilians brought out safe.');
+    expect(story).toContain('1 civilian hurt by your team.');
+    expect(story).toContain(`1 civilian hurt by ${s.threat.name}.`);
+  });
+
+  it('pull out and the crew keeps whoever it was still holding', () => {
+    const c = campaign(7);
+    const s = bankJob(c, 5);
+    const b = heist(c, s);
+    const [safe, hurt] = team(b, NEUTRAL);
+    Object.assign(safe, { down: true, safe: true });
+    Object.assign(hurt, { down: true, health: 0, harmedBy: 1 });
+    const a = resolveBattle(c, s, b, true, { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length });
+    expect(a.won).toBe(false);
+    expect(a.freed).toBe(1);
+    expect(a.ongoing).toBe(true);
+    expect(s.civilians).toBe(3);
+    expect(battleScene(s)!.civilians.length).toBe(3);
+  });
+});
