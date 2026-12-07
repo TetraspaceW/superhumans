@@ -74,30 +74,30 @@ const weather = (rating: number): number => 2 + Math.ceil(rating / 3);
 export const FIELD_INFO: Record<FieldKind, FieldInfo> = {
   glare: {
     name: 'Glare', rises: 'Blinding light floods the area.', passes: 'The glare fades.', walk: 1, exposes: true, outdoors: true, turns: weather,
-    repair: 0, rules: 'Blinding light: nobody out in it can hide or dodge, and everyone can see them.',
+    repair: 0, rules: 'Blinding light: nobody inside can hide or dodge, and everyone can see them.',
   },
   marsh: {
     name: 'Marsh', rises: 'The ground sinks into fog-bound marsh.', walk: 2, wade: true, sight: 3, repair: 0.6,
-    rules: 'Fog-bound marsh: walking costs double (not for 水/澤 powers), and the mist blocks sight through more than 3 m of it.',
+    rules: 'Fog-bound marsh: walking costs double (except for superhumans with water and lake powers), and the mist blocks lines of sight longer than 3 m.',
   },
   fire: {
     name: 'Wildfire', rises: 'Fire races across the area.', passes: 'The fire burns itself out.', walk: 1, hazard: 0.25, burns: 1 / 6,
     turns: weather, repair: 0.5,
-    rules: 'Wildfire: anyone who starts their turn inside burns, and the buildings keep burning until it goes out.',
+    rules: 'Wildfire: anyone who starts their turn inside burns, and buildings keep burning until it goes out.',
   },
   storm: {
     name: 'Thunderstorm', rises: 'A thunderstorm breaks over the area.', passes: 'The storm passes.', walk: 1, hazard: 0.3, stun: 0.25,
     outdoors: true, turns: weather, repair: 0,
-    rules: 'Thunderstorm: lightning strikes anyone who starts their turn out in it, and may stun them. Buildings give shelter.',
+    rules: 'Thunderstorm: lightning strikes anyone who starts their turn in it, and may stun them. Buildings give shelter.',
   },
   gale: {
     name: 'Gale', rises: 'A gale tears through the area.', passes: 'The wind drops.', walk: 2, deflects: true, blows: true, outdoors: true,
     turns: weather, repair: 0,
-    rules: "Gale: walking costs double, shots can't be fired through it, and anyone who starts their turn out in it is flung outward.",
+    rules: "Gale: walking costs double, shots can't be fired through it, and anyone who starts their turn in it is flung outward.",
   },
   flood: {
     name: 'Flood', rises: 'Water floods the area.', walk: 3, wade: true, repair: 0.25,
-    rules: 'Flood: walkers wade at a third of their speed; Movers and 水/澤 powers move freely.',
+    rules: 'Flood: walking costs three times more; Movers and 水/澤 powers move freely.',
   },
   crags: {
     name: 'Crags', rises: 'Crags of stone burst from the ground.', walk: 1, repair: 1,

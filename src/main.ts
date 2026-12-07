@@ -18,6 +18,7 @@ import { MapView } from './render/mapview';
 import { buildingAt, buildingsInBlock } from './world/city';
 import { BattleScreen, type BattleOutcome } from './ui/battleScreen';
 import { heroCard } from './ui/cards';
+import { showEndgameVictory } from './ui/caseboard';
 import { h, modal, toast } from './ui/dom';
 import { HubScreen } from './ui/hubScreen';
 
@@ -123,6 +124,8 @@ function endBattle(s: ThreatSighting, o: BattleOutcome, base: ScarBase): void {
   if (a.won) {
     lines.push(h('p', { class: 'big' }, `+◆ ${a.reward} renown`));
     if (a.captured.length) lines.push(h('p', null, `Taken into custody: ${names(a.captured.map((v) => v.hero))}.`));
+    if (a.arcNote) lines.push(h('p', { class: 'arc-note' }, a.arcNote));
+    if (a.leadDropped) lines.push(h('p', { class: 'lead-drop' }, `◈ New lead added to Caseboard: "${a.leadDropped.title}" (goes cold in ${Math.max(1, a.leadDropped.expiresDay - c.day)}d).`));
   } else {
     lines.push(h('p', null, a.retreated ? 'You pulled out.' : 'Your squad was defeated.'));
     const carried = a.carriedOff.length ? `${names(a.carriedOff)} went down and ${a.carriedOff.length === 1 ? 'was' : 'were'} carried off to recover. ` : '';
@@ -154,6 +157,13 @@ function endBattle(s: ThreatSighting, o: BattleOutcome, base: ScarBase): void {
   const dlg = modal(body, { wide: !!a.offer, dismissable: false });
   const back = () => {
     dlg.close();
+    if (c.arc?.endgamePending) {
+      showEndgameVictory(c, () => {
+        save(c);
+        enterHub({ x: s.x, y: s.y });
+      });
+      return;
+    }
     enterHub({ x: s.x, y: s.y });
   };
   if (a.offer) {
@@ -204,7 +214,8 @@ function showHelp(): void {
       h('li', null, h('b', null, 'Scale: '), 'ratings are logarithmic. Every two ratings is ~10× the damage and HP, and ranges grow from metres to a hundred kilometres. A 10 can only really be hurt by another 10 — or by a Trump who drags its ratings down.'),
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
       h('li', null, h('b', null, 'Buildings: '), 'walls block walking and sight. Movers fly over them; everyone else goes around or in through the doors. Brutes, and Breakers in breaker state, can crash straight through any wall they can break in one blow (toggle Smash walls or press B to go around walls instead). Duck inside to hide: only Thinkers, or enemies close enough to hear you, will notice. Blasters need a clear line of fire. Hit a wall with any melee or ranged attack to breach it (walls have HP). Shakers do ×6 damage to structures and can bring whole blocks down on whoever is inside.'),
-      h('li', null, h('b', null, 'Underworld: '), "villains don't go away. Loners team up or found gangs, gangs recruit, split and fight over turf, and capes you put away come back when they're released or break out. Jobs nobody stops make the crew more notorious. You remember every power you've seen a villain use."),
+      h('li', null, h('b', null, 'Underworld & Caseboard: '), "villains don't go away. Alongside independent gangs and rogues, larger organisations can operate behind the scenes through autonomous crews whose street muscle often doesn't know who's really paying them. Fighting crimes can turn up expiring leads on your Caseboard. Assign a team member to analyse a lead (pulling them off combat duty; Thinkers, detectives and vigilantes work much faster) to uncover traced operations — including false positives, ambushes, strongholds, and leadership HQs. Toppling a major organisation shifts the balance of power in the city."),
+      h('li', null, h('b', null, 'Roster & Retention: '), 'your team can grow up to 16 members, but retaining everyone (capes and hired humans alike) drains renown every day, scaling with rating. If your reputation runs dry, people walk out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.'),
       h('li', null, h('b', null, 'Crime scenes: '), "go after a crew and you catch them in the act: robbing the bank they're inside, holding a family hostage in their house, tearing up the docks. They get on with the job until they spot you or hear a fight. Hostages stay put while a villain stands over them; take the guard down or draw the crew off and they run for it. Civilians can be targeted like any other NPC, and blasts, fire and falling buildings hurt them too. Every civilian who gets out safe earns renown; every one your team hurts costs it."),
       h('li', null, h('b', null, 'Aftermath: '), 'nothing resets after a fight. Wounds carry over and heal a quarter a day; anyone who went down is laid up for a few days. Lose and the crew stays on the job, still hurt. Rubble and craters stay on the map, in later fights too, until the city has repaired them: days for a wall, weeks for a flattened district.'),
       h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · B toggle wall-smashing · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),

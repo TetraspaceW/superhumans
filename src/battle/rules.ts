@@ -24,15 +24,28 @@ function ratingDelta(u: Unit): number {
   return d;
 }
 
+const isEquipmentOrMundane = (p: Power): boolean => !!(p.mundane || p.gear);
+const isMundaneUnit = (u: Unit): boolean => u.kind === 'mook' || u.kind === 'civilian';
+
+/** Whether Trump powers (suppress, empower, mimic) can affect this unit. Equipment and mundanes are unaffected. */
+export function trumpAffected(u: Unit): boolean {
+  if (isMundaneUnit(u)) return false;
+  return u.powers.some((p) => !isEquipmentOrMundane(p)) || (!!u.mimic && !isEquipmentOrMundane(u.mimic));
+}
+
 /**
  * The powers a unit can use right now: base powers, plus anything appended by
  * breaker state / changed form / mimicry, with Trump modifiers applied.
- * Powers pushed below rating 1 stop working entirely.
+ * Powers pushed below rating 1 stop working entirely. Equipment and mundanes are unaffected.
  */
 export function effectivePowers(u: Unit): Power[] {
-  const delta = ratingDelta(u);
+  const delta = isMundaneUnit(u) ? 0 : ratingDelta(u);
   const out: Power[] = [];
   const add = (p: Power): boolean => {
+    if (isEquipmentOrMundane(p)) {
+      out.push(p);
+      return true;
+    }
     const r = Math.min(10, p.rating + delta);
     if (r < 1) return false;
     out.push(r === p.rating ? p : { ...p, rating: r });
@@ -335,7 +348,7 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         out.push({
           id: `aoe:${p.id}`, kind: 'aoe', label: label(p), power: p, rating: p.rating, element: p.element,
           range: S.shakeRange(p.rating), radius: S.shakeRadius(p.rating), mult: SHAKE_MULT, proc: 0.25, target: 'point',
-          desc: `Hits everyone (allies too) within ${S.formatMeters(S.shakeRadius(p.rating))} of a point up to ${S.formatMeters(S.shakeRange(p.rating))} away for ~${S.formatNum(S.damageFor(p.rating) * SHAKE_MULT)}, and changes the ground there ${lasts}. ${field.rules} ${effectLine(p.element, 0.25)}`,
+          desc: `Hits everyone within ${S.formatMeters(S.shakeRadius(p.rating))} of a point up to ${S.formatMeters(S.shakeRange(p.rating))} away for ~${S.formatNum(S.damageFor(p.rating) * SHAKE_MULT)}, and changes the ground there ${lasts}. ${field.rules} ${effectLine(p.element, 0.25)}`,
         });
         break;
       }
@@ -439,6 +452,9 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   if (a.target === 'enemy' && v.team === u.team) return 'Pick an enemy';
   if (a.target === 'ally' && v.team !== u.team) return 'Pick an ally';
   if (a.target === 'other' && v === u) return 'Pick someone else';
+  if ((a.kind === 'suppress' || a.kind === 'empower' || a.kind === 'mimic') && !trumpAffected(v)) {
+    return 'Unaffected by Trump powers';
+  }
   if (v.team !== u.team && !visibleTo(b, u.team, v)) return 'Cannot see target';
   if (dist(u, v) > a.range) return 'Out of range';
   return a.kind === 'ranged' ? shotError(b, u, v) : null;
@@ -981,7 +997,9 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     }
     case 'mimic': {
       const v = t.unit!;
-      const src = effectivePowers(v).filter((p) => p.cls !== 'Trump').sort((x, y) => y.rating - x.rating)[0];
+      const src = isMundaneUnit(v)
+        ? undefined
+        : effectivePowers(v).filter((p) => p.cls !== 'Trump' && !isEquipmentOrMundane(p)).sort((x, y) => y.rating - x.rating)[0];
       if (src) {
         // Nested powers (breaker state, changed form, minions) are rated relative to their parent, so shift them along with it.
         const base = [...v.powers, v.mimic].find((p) => p?.id === src.id)?.rating ?? src.rating;

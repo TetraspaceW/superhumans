@@ -1,8 +1,8 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, hasStatus, hazardAt, hpOf, isFoe, moveProfile, moveUnit, onTheJob,
-  standError, unitStats, visibleTo,
+  actionsFor, alive, approachFor, approachAndAct, dist, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveProfile,
+  moveUnit, onTheJob, standError, trumpAffected, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
 
@@ -79,17 +79,19 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       case 'suppress':
         for (const t of enemies) {
-          if (!hasStatus(t, 'suppress') && reach(a, t)) consider({ action: a, target: { unit: t }, score: unitStats(t).maxRating * 0.9 });
+          if (trumpAffected(t) && !hasStatus(t, 'suppress') && reach(a, t)) consider({ action: a, target: { unit: t }, score: unitStats(t).maxRating * 0.9 });
         }
         break;
       case 'empower':
         for (const t of allies) {
-          if (!hasStatus(t, 'empower') && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2 + unitStats(t).maxRating * 0.3 });
+          if (trumpAffected(t) && !hasStatus(t, 'empower') && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2 + unitStats(t).maxRating * 0.3 });
         }
         break;
       case 'mimic':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: 3 + unitStats(t).maxRating * 0.4 });
+          if (trumpAffected(t) && effectivePowers(t).some((p) => p.cls !== 'Trump' && !p.mundane && !p.gear) && reach(a, t)) {
+            consider({ action: a, target: { unit: t }, score: 3 + unitStats(t).maxRating * 0.4 });
+          }
         }
         break;
       case 'vanish':

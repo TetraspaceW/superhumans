@@ -158,7 +158,7 @@ export function describePower(
 }
 
 export const TRUMP_VARIANT_DESC: Record<TrumpVariant, string> = {
-  suppress: 'Suppress: an enemy loses rating on all powers for 2 turns (powers at 0 stop working).',
-  empower: "Empower: an ally's powers gain rating for 2 turns.",
-  mimic: "Mimic: copy a target's strongest power for the rest of the fight (capped at this rating).",
+  suppress: 'Suppress: an enemy loses rating on all powers for 2 turns (powers at 0 stop working; equipment and mundanes are unaffected).',
+  empower: "Empower: an ally's powers gain rating for 2 turns (equipment and mundanes are unaffected).",
+  mimic: "Mimic: copy a target's strongest power for the rest of the fight (capped at this rating; equipment and mundanes cannot be copied).",
 };

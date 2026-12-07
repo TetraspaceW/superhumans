@@ -40,12 +40,19 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
   so the same city stays consistent from region view down to lane markings.
-- **Underworld** (`src/campaign/underworld.ts`): villains are a persistent cast. Each has a record that outlives any
-  fight: wounds, notoriety, which powers you've seen them use, time in custody. Every day loners with a reputation
-  found gangs, loners working the same part of town team up, gangs recruit, stronger members stage takeovers or split
-  off, rival gangs fight over turf, and prisoners are released or break out. Every threat on the map is a job pulled by
-  someone from this cast; jobs nobody stops make the crew more notorious. The Underworld button lists every gang and
-  villain; the city news panel reports what they've been up to.
+- **Underworld & Caseboard** (`src/campaign/underworld.ts`, `src/campaign/arcs.ts`, `src/ui/caseboard.ts`): villains are a persistent cast. Each has a record that outlives any
+  fight: wounds, notoriety, which powers you've seen them use, time in custody. Alongside genuine independent gangs and
+  rogues, hidden overarching organisations rolled from composable traits (Arms Patron, Cutouts, Prison Pipeline,
+  Contractors, Deep Pockets, Coercive, Low Profile, Hardliners) operate through autonomous wings whose street muscle
+  often doesn't know who's really paying them. Fighting crimes drops expiring leads onto the Caseboard (which starts
+  switched off until you pick up your first thread); assigning roster members to analyse leads (pulling them off combat
+  duty; Thinkers, detectives and vigilantes work much faster) uncovers traced operations — including false positives,
+  staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Toppling an organisation triggers a power
+  vacuum and shifts the balance of power, escalating across the city's scale while keeping lower-tier street jobs and
+  recruits alive.
+- **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone (capes and
+  hired humans alike) drains renown every day scaled by rating. If reputation runs dry, members walk out and return to
+  the city — you can always run a smaller outfit against lesser foes and rebuild.
 - **Crime scenes** (`src/campaign/scenes.ts`, `CRIMES` in `src/core/generate.ts`): every job happens somewhere that
   suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
   waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the

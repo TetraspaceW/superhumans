@@ -9,6 +9,9 @@ import type { Element } from '../core/elements';
 import { gangName, generateHero, generateMook, heroTier, renameHero, threatReward, type Hero, type Threat } from '../core/generate';
 import type { Rng } from '../core/rng';
 import { damageFor } from '../core/scale';
+import {
+  applyOrgJobEffects, isDistantVillain, orgBlocksTurfWar, orgBreakoutMultiplier,
+} from './arcs';
 import { scuffle } from './damage';
 import { landPoint, placeName, type Spot } from './places';
 import { civilianNote, planCrime } from './scenes';
@@ -58,9 +61,9 @@ export interface NewsItem {
 /** Days a cape who went down in a fight spends laid up. */
 export const DOWN_DAYS = 3;
 const MAX_GANG = 6;
-const MAX_FACTIONS = 6;
+const MAX_FACTIONS = 8;
 /** New loners stop turning up once this many villains are at large. */
-const MAX_AT_LARGE = 30;
+const MAX_AT_LARGE = 36;
 const NEWS_KEPT = 60;
 
 export function news(c: Campaign, text: string, tone: NewsTone = 'info', at?: Spot): void {
@@ -91,7 +94,8 @@ export function onJob(c: Campaign): Set<string> {
   return out;
 }
 
-const ready = (c: Campaign, v: Villain, busy: Set<string>): boolean => !inCustody(v) && !laidUp(v.hero, c.day) && !busy.has(v.hero.id);
+const ready = (c: Campaign, v: Villain, busy: Set<string>): boolean =>
+  !inCustody(v) && !laidUp(v.hero, c.day) && !busy.has(v.hero.id) && !isDistantVillain(c, v.hero.id);
 
 // ------------------------------------------------------------------ the cast
 
@@ -107,7 +111,7 @@ export function nameTaken(c: Campaign, name: string): boolean {
   );
 }
 
-function spawnVillain(c: Campaign, rng: Rng, tier: number, at: Spot, factionId?: string): Villain {
+export function spawnVillain(c: Campaign, rng: Rng, tier: number, at: Spot, factionId?: string): Villain {
   tier = Math.max(1, Math.min(10, tier));
   let hero = generateHero(rng, tier);
   for (let i = 0; i < 5 && nameTaken(c, hero.name); i++) hero = generateHero(rng, tier);
@@ -120,7 +124,7 @@ function spawnVillain(c: Campaign, rng: Rng, tier: number, at: Spot, factionId?:
 }
 
 /** A spot for a gang's turf, away from the other gangs where possible. */
-function turfSpot(c: Campaign, rng: Rng, near?: Spot): Spot {
+export function turfSpot(c: Campaign, rng: Rng, near?: Spot): Spot {
   let best: Spot | null = null;
   let bestGap = -1;
   for (let i = 0; i < 30; i++) {
@@ -135,7 +139,7 @@ function turfSpot(c: Campaign, rng: Rng, near?: Spot): Spot {
   return best!;
 }
 
-function foundFaction(c: Campaign, rng: Rng, boss: Villain, at: Spot): Faction {
+export function foundFaction(c: Campaign, rng: Rng, boss: Villain, at: Spot): Faction {
   const element = primaryElement(boss.hero);
   // Keep gangs easy to tell apart, and don't name one after a cape who isn't in it.
   const first = (name: string) => name.split(' ')[0];
@@ -209,7 +213,7 @@ function releasePrisoners(c: Campaign, rng: Rng): void {
   for (const v of c.villains) {
     if (v.jailedUntil === undefined) continue;
     // The strongest capes are the hardest to hold.
-    const breakout = rng.chance(0.004 * tierOf(v));
+    const breakout = rng.chance(0.004 * tierOf(v) * orgBreakoutMultiplier(c, v));
     if (!breakout && v.jailedUntil > c.day) continue;
     v.jailedUntil = undefined;
     const f = factionById(c, v.factionId);
@@ -290,11 +294,13 @@ function strength(c: Campaign, f: Faction): number {
 }
 
 function turfWars(c: Campaign, rng: Rng, busy: Set<string>): void {
+  const warChance = c.arc?.phase === 'vacuum' ? 0.16 : 0.03;
   for (let i = 0; i < c.factions.length; i++) {
     for (let j = i + 1; j < c.factions.length; j++) {
       const f = c.factions[i];
       const g = c.factions[j];
-      if (far(f, g) > turfRadius(c, f) + turfRadius(c, g) + 2_000 || !rng.chance(0.03)) continue;
+      if (orgBlocksTurfWar(c, f, g)) continue;
+      if (far(f, g) > turfRadius(c, f) + turfRadius(c, g) + 2_000 || !rng.chance(warChance)) continue;
       clash(c, rng, f, g, busy);
       return; // one gang war a day is plenty
     }
@@ -386,10 +392,12 @@ function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
     reward: threatReward(rng, tier, j.faction?.notoriety ?? j.lead?.notoriety ?? 0),
     desc: `Reported ${crime.text} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.`,
   };
-  return {
+  const sighting: ThreatSighting = {
     id: `s${c.nonce++}`, kind: 'threat', x: at.x, y: at.y, threat, expires: c.day + rng.int(3, 5), found: false, factionId: j.faction?.id,
     crime: crime.text, act: crime.id, civilians,
   };
+  applyOrgJobEffects(c, rng, sighting);
+  return sighting;
 }
 
 function gangJob(c: Campaign, rng: Rng, f: Faction, lead: Villain | null, crew: Villain[]): ThreatSighting {

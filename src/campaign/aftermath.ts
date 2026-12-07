@@ -3,6 +3,7 @@
 
 import type { Battle } from '../battle/types';
 import { heroTier, type Hero } from '../core/generate';
+import { onBattleResolved, orgDefectionMultiplier, type Lead } from './arcs';
 import { recordDamage, repairEstimate } from './damage';
 import { placeName } from './places';
 import { MAX_ROSTER, campaignRng, type Campaign, type ThreatSighting } from './state';
@@ -34,6 +35,12 @@ export interface Aftermath {
   harmedByOthers: number;
   /** Renown for the civilians you got out, less what the papers took off for the ones you hurt. */
   civilianRenown: number;
+  /** Investigation lead uncovered from this fight, if any. */
+  leadDropped?: Lead | null;
+  /** Arc milestone message (wing broken, mastermind unmasked, false positive cleared, etc.). */
+  arcNote?: string;
+  wingBroken?: string;
+  orgDefeated?: { name: string; mastermind: string; endgame: boolean };
 }
 
 /** Renown per civilian brought out safe, and lost per civilian your side hurt, as a share of the job's reward. */
@@ -126,7 +133,8 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       if (c.roster.length >= MAX_ROSTER) break;
       const v = villainById(c, hero.id);
       // Loners are the easiest to turn; a gang boss almost never switches sides.
-      const chance = !v ? 0.4 : isLeader(c, v) ? 0.15 : v.factionId ? 0.3 : 0.45;
+      const baseChance = !v ? 0.4 : isLeader(c, v) ? 0.15 : v.factionId ? 0.3 : 0.45;
+      const chance = baseChance * (v ? orgDefectionMultiplier(c, v) : 1);
       if (rng.chance(chance)) {
         out.offer = hero;
         break;
@@ -140,6 +148,11 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       out.captured.push(v);
     }
     news(c, `Your team stopped ${who} in ${where}.${out.captured.length ? ` ${out.captured.map((v) => v.hero.name).join(', ')} taken into custody.` : ''}${civilianNews}`, 'good', s);
+    const arcRes = onBattleResolved(c, rng, s, true, out.captured);
+    out.leadDropped = arcRes.leadDropped;
+    out.arcNote = arcRes.note;
+    out.wingBroken = arcRes.wingBroken;
+    out.orgDefeated = arcRes.orgDefeated;
     return out;
   }
 
@@ -162,6 +175,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     c.sightings = c.sightings.filter((x) => x !== s);
   }
   news(c, `${who} ${retreated ? 'saw off' : 'beat'} your team in ${where}.${civilianNews}`, 'bad', s);
+  onBattleResolved(c, rng, s, false, []);
   return out;
 }
 

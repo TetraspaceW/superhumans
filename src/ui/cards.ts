@@ -26,7 +26,7 @@ const SUB_LABEL: Partial<Record<Power['cls'], string>> = {
 /** What a power's class does. Training and equipment work like powers, but a mundane Brute rating doesn't make anyone leap. */
 function classSummary(p: Power): string {
   if (!p.mundane) return CLASS_INFO[p.cls].summary;
-  const does = p.cls === 'Brute' ? 'Durability (HP) and a heavy melee hit, but no leaping and no smashing through walls.' : CLASS_INFO[p.cls].summary;
+  const does = p.cls === 'Brute' ? 'Durability (HP) and a heavy melee hit.' : CLASS_INFO[p.cls].summary;
   return `${does} ${p.gear ? 'Equipment: whoever carries it can use it.' : 'Training, not a power.'}`;
 }
 

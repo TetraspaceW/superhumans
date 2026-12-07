@@ -5,7 +5,7 @@ import type { Power, PowerClass } from '../src/core/powers';
 import { hpFor, moveRange } from '../src/core/scale';
 import {
   actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
-  minionCap, unitStats,
+  minionCap, targetError, trumpAffected, unitStats,
 } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
 
@@ -68,6 +68,70 @@ describe('actions', () => {
     doAction(b, u, act(b, u, 'suppress'), { unit: v });
     expect(effectivePowers(v)[0].rating).toBe(5);
     expect(unitStats(v).maxHp).toBeLessThan(before / 10);
+  });
+
+  it('equipment and mundanes are unaffected by suppress, empower, and mimic', () => {
+    const gear = (name: string) => gearPower(GEAR.find((g) => g.name === name)!, `${name}-${n++}`);
+    const agent: Hero = { ...H('Agent', P('Brute', 4, '風', { mundane: true }), P('Blaster', 3, '天', { mundane: true })), mook: true };
+    const sup = H('Null', P('Trump', 9, '天', { variant: 'suppress' }));
+    const emp = H('Boost', P('Trump', 8, '天', { variant: 'empower' }));
+    const mim = H('Echo', P('Trump', 6, '水', { variant: 'mimic' }));
+
+    // Unpowered humans cannot be targeted by suppress, empower, or mimic.
+    const d1 = duel(sup, agent);
+    expect(trumpAffected(d1.v)).toBe(false);
+    expect(targetError(d1.b, d1.u, act(d1.b, d1.u, 'suppress'), { unit: d1.v })).toBe('Unaffected by Trump powers');
+
+    const d2 = duel(mim, agent);
+    expect(targetError(d2.b, d2.u, act(d2.b, d2.u, 'mimic'), { unit: d2.v })).toBe('Unaffected by Trump powers');
+
+    const bAlly = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: emp }, { hero: agent }],
+      enemy: [{ hero: H('Foe', P('Brute', 4)) }],
+    });
+    const [empU, allyAgent] = bAlly.units;
+    allyAgent.x = empU.x + 1;
+    allyAgent.y = empU.y;
+    expect(targetError(bAlly, empU, act(bAlly, empU, 'empower'), { unit: allyAgent })).toBe('Unaffected by Trump powers');
+
+    // Equipment on a cape is unaffected by suppress, empower, and mimic.
+    const bEq = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: sup }, { hero: mim }, { hero: emp }],
+      enemy: [{ hero: H('Armed', P('Blaster', 2, '火')), kit: [gear('Body armour'), gear('Shock-rifle')] }],
+    });
+    const [supU, mimU, , armed] = bEq.units;
+    armed.x = supU.x + 1;
+    armed.y = supU.y;
+    mimU.x = supU.x;
+    mimU.y = supU.y + 1;
+
+    // Mimic skips stronger gear (rating 3) and copies the cape's actual power (Blaster 2).
+    doAction(bEq, mimU, act(bEq, mimU, 'mimic'), { unit: armed });
+    expect(mimU.mimic?.cls).toBe('Blaster');
+    expect(mimU.mimic?.rating).toBe(2);
+    expect(mimU.mimic?.gear).toBeUndefined();
+
+    // Suppress knocks out the cape's Blaster 2 (drops to 0), but Body armour (3) and Shock-rifle (3) stay intact!
+    doAction(bEq, supU, act(bEq, supU, 'suppress'), { unit: armed });
+    const afterSup = effectivePowers(armed);
+    expect(afterSup.map((p) => [p.gear, p.rating])).toEqual([['Body armour', 3], ['Shock-rifle', 3]]);
+    expect(unitStats(armed).maxHp).toBe(hpFor(3));
+
+    // Empower boosts a cape's real power without boosting their carried equipment.
+    const bEmp = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: emp }, { hero: H('Equipped', P('Blaster', 4, '火')), kit: [gear('Body armour'), gear('Shock-rifle')] }],
+      enemy: [{ hero: H('Foe', P('Brute', 4)) }],
+    });
+    const [eU, eqU] = bEmp.units;
+    eqU.x = eU.x + 1;
+    eqU.y = eU.y;
+    doAction(bEmp, eU, act(bEmp, eU, 'empower'), { unit: eqU });
+    const afterEmp = effectivePowers(eqU);
+    expect(afterEmp.find((p) => !p.gear)?.rating).toBe(6);
+    expect(afterEmp.filter((p) => p.gear).map((p) => [p.gear, p.rating])).toEqual([['Body armour', 3], ['Shock-rifle', 3]]);
   });
 
   it('vanish hides and shrinks detection', () => {

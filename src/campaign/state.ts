@@ -5,10 +5,14 @@ import {
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
 import type { Power } from '../core/powers';
+import {
+  arcRecruitTier, arcThreatTier, initArc, isInvestigating, orgSignatureMultiplier, tickArc,
+  type ArcState,
+} from './arcs';
 import { emptyDamage, repairCity, type CityDamage } from './damage';
 import { landPoint } from './places';
 import {
-  adoptCrew, jobSucceeded, nameTaken, planJob, seedUnderworld, tickUnderworld, type Faction, type NewsItem, type Villain,
+  adoptCrew, jobSucceeded, nameTaken, news, planJob, seedUnderworld, tickUnderworld, type Faction, type NewsItem, type Villain,
 } from './underworld';
 
 export interface RecruitSighting {
@@ -38,6 +42,11 @@ export interface ThreatSighting {
   act?: string;
   /** How many civilians are caught up in it. */
   civilians?: number;
+  /** Distinguished investigation mission uncovered by analysing a lead. */
+  missionKind?: 'lead' | 'stronghold' | 'hq' | 'false-positive' | 'ambush';
+  missionLabel?: string;
+  intelNote?: string;
+  leadId?: string;
 }
 
 export type CitySighting = RecruitSighting | ThreatSighting;
@@ -75,10 +84,14 @@ export interface Campaign {
   news: NewsItem[];
   /** Damage from past fights that the city hasn't finished repairing. */
   damage: CityDamage;
+  /** Overarching organisation arc, investigation leads, and power-shift history. */
+  arc?: ArcState;
+  /** Consecutive days upkeep could not be covered by renown. */
+  upkeepMissed?: number;
 }
 
 export const MAX_SQUAD = 4;
-export const MAX_ROSTER = 8;
+export const MAX_ROSTER = 16;
 /** How many people are looking for work at once. */
 const HIRE_BOARD = 4;
 /** Pieces of kit anyone can carry. A Tinker can carry all of their own gadgets if that's more. */
@@ -118,11 +131,21 @@ export function rosterThinker(c: Campaign): number {
   return best;
 }
 
-/** Can this cape fight today? */
-export const fitToFight = (c: Campaign, h: Hero): boolean => (h.outUntil ?? 0) <= c.day;
+/** Daily renown required to retain a roster member (capes and unpowered humans alike). */
+export function dailyUpkeep(hero: Hero): number {
+  return Math.max(1, Math.round(recruitCost(hero) * 0.06));
+}
+
+/** Total daily renown drain for the whole roster. */
+export function totalUpkeep(c: Campaign): number {
+  return c.roster.reduce((sum, h) => sum + dailyUpkeep(h), 0);
+}
+
+/** Can this cape fight today? Not laid up and not tied up analysing a lead at HQ. */
+export const fitToFight = (c: Campaign, h: Hero): boolean => (h.outUntil ?? 0) <= c.day && !isInvestigating(c, h.id);
 
 /** How far away a sighting can be noticed, before a Thinker's help. */
-export function sightingSignature(s: CitySighting): number {
+export function sightingSignature(s: CitySighting, c?: Campaign): number {
   const heroes = s.kind === 'recruit' ? [s.hero] : s.threat.members;
   let best = 0;
   for (const h of heroes) {
@@ -131,6 +154,7 @@ export function sightingSignature(s: CitySighting): number {
     sig /= Math.pow(10, stranger / 4);
     best = Math.max(best, sig);
   }
+  if (c && s.kind === 'threat') best *= orgSignatureMultiplier(c, s);
   return best;
 }
 
@@ -143,14 +167,15 @@ export const spotBoost = (c: Campaign): number => 1 + rosterThinker(c) / 3;
  */
 function spot(c: Campaign, rng: Rng): CitySighting[] {
   const reach = spotBoost(c) / SPOT_RANGE;
-  const spotted = c.sightings.filter((s) => !s.found && rng.chance(sightingSignature(s) * reach));
+  const spotted = c.sightings.filter((s) => !s.found && rng.chance(sightingSignature(s, c) * reach));
   for (const s of spotted) s.found = true;
   return spotted;
 }
 
 function addRecruit(c: Campaign, rng: Rng): void {
-  const t = rosterTier(c);
-  const tier = Math.max(1, Math.min(10, rng.weighted([[t - 3, 1], [t - 2, 2], [t - 1, 3], [t, 3], [t + 1, 2], [t + 2, 1]])));
+  const tier = c.arc
+    ? arcRecruitTier(c, rng)
+    : Math.max(1, Math.min(10, rng.weighted([[rosterTier(c) - 3, 1], [rosterTier(c) - 2, 2], [rosterTier(c) - 1, 3], [rosterTier(c), 3], [rosterTier(c) + 1, 2], [rosterTier(c) + 2, 1]])));
   let hero = generateHero(rng, tier);
   for (let i = 0; i < 5 && nameTaken(c, hero.name); i++) hero = generateHero(rng, tier);
   c.sightings.push({
@@ -180,18 +205,82 @@ export function hireHuman(c: Campaign, x: Hire): boolean {
 }
 
 function addThreat(c: Campaign, rng: Rng): void {
-  const t = rosterTier(c);
-  const tier = rng.chance(0.06) ? Math.min(10, t + 4) : Math.max(1, Math.min(10, rng.weighted([[t - 1, 2], [t, 3], [t + 1, 2], [t + 2, 1]])));
+  const tier = c.arc
+    ? arcThreatTier(c, rng)
+    : rng.chance(0.06)
+      ? Math.min(10, rosterTier(c) + 4)
+      : Math.max(1, Math.min(10, rng.weighted([[rosterTier(c) - 1, 2], [rosterTier(c), 3], [rosterTier(c) + 1, 2], [rosterTier(c) + 2, 1]])));
   c.sightings.push(planJob(c, rng, tier));
 }
 
 export function populateCity(c: Campaign): void {
   const rng = campaignRng(c);
   seedUnderworld(c, rng, rosterTier(c));
+  initArc(c, rng);
   for (let i = 0; i < 7; i++) addRecruit(c, rng);
   for (let i = 0; i < 4; i++) addThreat(c, rng);
   for (let i = 0; i < HIRE_BOARD; i++) addHire(c, rng);
   spot(c, rng);
+}
+
+/** Return a former roster member to the city pool (as a cape sighting or someone looking for work). */
+function returnToCity(c: Campaign, rng: Rng, hero: Hero): void {
+  if (c.arc) {
+    for (const l of c.arc.leads) if (l.assignedHeroId === hero.id) l.assignedHeroId = undefined;
+  }
+  c.roster = c.roster.filter((x) => x !== hero);
+  settleKit(c);
+  if (hero.mook) {
+    if (c.forHire.length >= HIRE_BOARD) c.forHire.shift();
+    c.forHire.push({ hero, kit: [], cost: recruitCost(hero), expires: c.day + 5 });
+  } else {
+    c.sightings.push({
+      id: `s${c.nonce++}`,
+      kind: 'recruit',
+      ...landPoint(c.worldSeed, rng, 28_000),
+      hero,
+      cost: recruitCost(hero),
+      expires: c.day + 6,
+      found: true,
+    });
+  }
+}
+
+/** Voluntarily release someone from the roster; they return to the city. */
+export function dismissMember(c: Campaign, hero: Hero): void {
+  if (!c.roster.includes(hero)) return;
+  returnToCity(c, campaignRng(c), hero);
+}
+
+/** Daily reputation drain to retain the team. If renown runs dry, people walk out and return to the city. */
+function drainUpkeep(c: Campaign, rng: Rng): void {
+  if (c.roster.length === 0) {
+    c.upkeepMissed = 0;
+    // Anti-softlock: if your outfit collapsed and you're broke, local backers scrape together enough to hire a street rookie.
+    if (c.renown < 25) {
+      const grant = Math.min(15, 25 - c.renown);
+      c.renown += grant;
+      news(c, `Local backers scraped together ◆ ${grant} renown to help you put a small outfit back on the streets.`, 'info');
+    }
+    return;
+  }
+  const cost = totalUpkeep(c);
+  if (c.renown >= cost) {
+    c.renown -= cost;
+    c.upkeepMissed = 0;
+    return;
+  }
+  c.renown = 0;
+  c.upkeepMissed = (c.upkeepMissed ?? 0) + 1;
+  if (c.upkeepMissed === 1) {
+    news(c, 'Reputation is running dry — without new wins soon, team members will start walking out.', 'bad');
+    return;
+  }
+  // Highest-upkeep member walks out first and returns to the city.
+  const leaver = c.roster.reduce((a, b) => (dailyUpkeep(b) > dailyUpkeep(a) ? b : a));
+  returnToCity(c, rng, leaver);
+  c.upkeepMissed = 1;
+  news(c, `${leaver.name} walked out over slipping reputation and returned to the city.`, 'bad');
 }
 
 /** Everyone heals a little each day; capes who went down are back on their feet once their time is up. */
@@ -207,21 +296,34 @@ function mend(c: Campaign): void {
 
 /** Let a day pass. Returns the sightings spotted that day. */
 export function advanceDay(c: Campaign): CitySighting[] {
+  const alreadyFound = new Set(c.sightings.filter((s) => s.found).map((s) => s.id));
   c.day++;
   const rng = campaignRng(c);
-  for (const s of c.sightings) if (s.kind === 'threat' && s.expires < c.day) jobSucceeded(c, rng, s);
+  for (const s of c.sightings) {
+    if (s.kind === 'threat' && s.expires < c.day) {
+      if (s.missionKind) {
+        news(c, `Your trail on ${s.threat.name} went cold — they relocated before you hit them.`, 'info', s);
+      } else {
+        jobSucceeded(c, rng, s);
+      }
+    }
+  }
   c.sightings = c.sightings.filter((s) => s.expires >= c.day);
   mend(c);
   repairCity(c.damage, c.day);
-  tickUnderworld(c, rng, rosterTier(c));
+  drainUpkeep(c, rng);
+  const bandTier = c.arc ? Math.round((c.arc.band.minTier + c.arc.band.maxTier) / 2) : rosterTier(c);
+  tickUnderworld(c, rng, bandTier);
+  tickArc(c, rng);
   const recruits = c.sightings.filter((s) => s.kind === 'recruit').length;
-  const threats = c.sightings.length - recruits;
+  const normalThreats = c.sightings.filter((s) => s.kind === 'threat' && !s.missionKind).length;
   for (let i = recruits; i < 7; i++) if (rng.chance(0.6)) addRecruit(c, rng);
-  for (let i = threats; i < 4; i++) if (rng.chance(0.7)) addThreat(c, rng);
+  for (let i = normalThreats; i < 4; i++) if (rng.chance(0.7)) addThreat(c, rng);
   if (!c.sightings.some((s) => s.kind === 'threat')) addThreat(c, rng);
   c.forHire = c.forHire.filter((x) => x.expires >= c.day);
   for (let i = c.forHire.length; i < HIRE_BOARD; i++) if (rng.chance(0.5)) addHire(c, rng);
-  return spot(c, rng);
+  spot(c, rng);
+  return c.sightings.filter((s) => s.found && !alreadyFound.has(s.id));
 }
 
 // ------------------------------------------------------------------ kit
@@ -377,6 +479,11 @@ export function parseSave(raw: string): Campaign | null {
   const heroes = new Map(campaign.villains.map((v) => [v.hero.id, v.hero]));
   for (const s of campaign.sightings) {
     if (s.kind === 'threat') s.threat.members = s.threat.members.map((m) => heroes.get(m.id) ?? m);
+  }
+  // Saves from before campaign arcs: seed Arc 1 cleanly.
+  if (!campaign.arc) {
+    const rng = campaignRng(campaign);
+    initArc(campaign, rng);
   }
   return campaign;
 }

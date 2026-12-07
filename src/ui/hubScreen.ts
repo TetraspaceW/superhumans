@@ -4,15 +4,16 @@ import { GEAR, GEAR_TYPES, gearCost, gearKind, gearPower, heroTier, type Hero } 
 import { GRID_LEVELS, formatMeters } from '../core/scale';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
+import { assignedLead } from '../campaign/arcs';
 import { cityToday, liveCraters } from '../campaign/damage';
-import { placeName } from '../campaign/places';
 import {
-  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, canCarry, fitToFight, gearCountsByName,
-  gearCountsByType, hireHuman, kitFor, rosterThinker, save, settleKit, sightingSignature, spotBoost, unequippedKit,
+  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, canCarry, dailyUpkeep, dismissMember,
+  fitToFight, gearCountsByName, gearCountsByType, hireHuman, kitFor, rosterThinker, save,
+  sightingSignature, spotBoost, totalUpkeep, unequippedKit,
   type Campaign, type CitySighting, type GearCount, type Hire, type KitRef, type RecruitSighting, type ThreatSighting,
 } from '../campaign/state';
 import {
-  factionById, factionMembers, inCustody, isLeader, laidUp, onJob, turfRadius, villainById, type NewsItem, type Villain,
+  factionById, isLeader, turfRadius, villainById, type NewsItem,
 } from '../campaign/underworld';
 import type { Camera } from '../render/camera';
 import { DamageLayer } from '../render/damage';
@@ -21,6 +22,7 @@ import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken } from '../render/tokens';
 import { heroCard, powerChip } from './cards';
+import { openCaseboard } from './caseboard';
 import { clear, h, modal, toast } from './dom';
 
 /** A sighting's presence circle is drawn once it spans this many pixels. */
@@ -34,7 +36,9 @@ export interface HubHooks {
 
 /** A cape's condition, or null if they're fighting fit and unhurt. */
 function condition(c: Campaign, hero: Hero): HTMLElement | null {
-  if (!fitToFight(c, hero)) return h('span', { class: 'cond out' }, `laid up until day ${hero.outUntil}`);
+  if ((hero.outUntil ?? 0) > c.day) return h('span', { class: 'cond out' }, `laid up until day ${hero.outUntil}`);
+  const lead = assignedLead(c, hero.id);
+  if (lead) return h('span', { class: 'cond work', title: `Analysing "${lead.title}" — off combat duty` }, 'analysing lead');
   if (hero.health !== undefined) return h('span', { class: 'cond hurt' }, `wounded · ${Math.round(hero.health * 100)}% HP`);
   return null;
 }
@@ -62,7 +66,7 @@ export class HubScreen implements Scene {
   private c: Campaign;
   private hooks: HubHooks;
   private hud: HTMLElement;
-  private els!: { top: HTMLElement; list: HTMLElement; news: HTMLElement; card: HTMLElement; zoom: HTMLElement };
+  private els!: { top: HTMLElement; list: HTMLElement; news: HTMLElement; card: HTMLElement; zoom: HTMLElement; caseBtn: HTMLButtonElement };
   private selected: CitySighting | null = null;
   private placed: { s: CitySighting; sx: number; sy: number }[] = [];
   private damage = new DamageLayer();
@@ -88,7 +92,8 @@ export class HubScreen implements Scene {
 
   /** Is this sighting's presence big enough to show at this zoom? Only for looks: it doesn't find anything. */
   private presenceShows(s: CitySighting): boolean {
-    return (sightingSignature(s) / this.view.cam.mpp) * spotBoost(this.c) >= PRESENCE_PX;
+    if (s.kind === 'threat' && s.missionKind) return true;
+    return (sightingSignature(s, this.c) / this.view.cam.mpp) * spotBoost(this.c) >= PRESENCE_PX;
   }
 
   /** The city's unrepaired damage as it stands today. */
@@ -136,27 +141,29 @@ export class HubScreen implements Scene {
       const y = cam.sy(s.y);
       if (x < -500 || y < -500 || x > cam.w + 500 || y > cam.h + 500) continue;
       const threat = s.kind === 'threat';
-      const color = threat ? '#ff4d5e' : ELEMENT_INFO[s.hero.powers[0].element].color;
+      const traced = threat && !!s.missionKind;
+      const isHq = threat && s.missionKind === 'hq';
+      const color = isHq ? '#ffd76a' : traced ? '#4de3ff' : threat ? '#ff4d5e' : ELEMENT_INFO[s.hero.powers[0].element].color;
       if (loud) {
-        const sig = Math.min(600, sightingSignature(s) / cam.mpp);
+        const sig = Math.min(600, Math.max(traced ? 26 : 0, sightingSignature(s, this.c) / cam.mpp));
         const pulse = 0.5 + 0.5 * Math.sin(now / 500 + s.x);
         ctx.beginPath();
         ctx.arc(x, y, sig * (0.85 + 0.15 * pulse), 0, Math.PI * 2);
-        ctx.fillStyle = threat ? 'rgba(255,77,94,0.06)' : 'rgba(120,200,255,0.05)';
+        ctx.fillStyle = isHq ? 'rgba(255,215,106,0.09)' : traced ? 'rgba(77,227,255,0.08)' : threat ? 'rgba(255,77,94,0.06)' : 'rgba(120,200,255,0.05)';
         ctx.fill();
-        ctx.strokeStyle = threat ? 'rgba(255,77,94,0.35)' : 'rgba(150,210,255,0.3)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = isHq ? 'rgba(255,215,106,0.55)' : traced ? 'rgba(77,227,255,0.55)' : threat ? 'rgba(255,77,94,0.35)' : 'rgba(150,210,255,0.3)';
+        ctx.lineWidth = traced ? 1.5 : 1;
         ctx.stroke();
       }
       const zoomedIn = cam.mpp < 15;
       drawToken(ctx, x, y, {
-        r: threat ? 15 : 13,
+        r: isHq ? 18 : traced ? 16 : threat ? 15 : 13,
         fill: color,
-        ring: threat ? '#ff4d5e' : '#7fd1ff',
-        symbol: threat ? '⚠' : CLASS_INFO[s.hero.powers[0].cls].symbol,
+        ring: isHq ? '#ffd76a' : traced ? '#4de3ff' : threat ? '#ff4d5e' : '#7fd1ff',
+        symbol: isHq ? '★' : traced ? '◈' : threat ? '⚠' : CLASS_INFO[s.hero.powers[0].cls].symbol,
         badge: threat ? `T${s.threat.tier}` : `${heroTier(s.hero)}`,
         selected: s === this.selected,
-        label: zoomedIn || s === this.selected ? (threat ? s.threat.name : s.hero.name) : undefined,
+        label: zoomedIn || s === this.selected || traced ? (threat ? s.threat.name : s.hero.name) : undefined,
         alpha: loud ? 1 : 0.7,
         now,
       });
@@ -243,12 +250,14 @@ export class HubScreen implements Scene {
       GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
       h('button', { title: 'Whole region', onclick: () => void this.view.flyTo(this.view.regionView()) }, 'Region'),
     );
+    const caseBtn = h('button', { class: 'case-btn', onclick: () => this.openCaseboard(), title: 'Caseboard, leads, gangs, and villains' }, 'Caseboard');
     this.els = {
       top: h('div', { class: 'stats-line' }),
       list: h('div', { class: 'panel sightings' }),
       news: h('div', { class: 'panel news' }),
       card: h('div', { class: 'panel card-panel' }),
       zoom,
+      caseBtn,
     };
     return h(
       'div',
@@ -259,11 +268,11 @@ export class HubScreen implements Scene {
         h('div', { class: 'logo' }, 'SUPERHUMANS'),
         this.els.top,
         zoom,
+        caseBtn,
         h('button', { onclick: () => this.openRoster() }, 'Roster'),
-        h('button', { onclick: () => this.openHire(), title: 'Unpowered humans looking for work' }, 'Hire'),
-        h('button', { onclick: () => this.openArmoury(), title: "Your gadgets and equipment, who's carrying what, and equipment for sale" }, 'Armoury'),
-        h('button', { onclick: () => this.openUnderworld(), title: 'Gangs and villains in the city' }, 'Underworld'),
-        h('button', { onclick: () => this.nextDay(), title: 'Let a day pass: wounds heal, the city repairs, villains make their moves' }, 'Next day ▸'),
+        h('button', { onclick: () => this.openHire(), title: 'People looking for work' }, 'Hire'),
+        h('button', { onclick: () => this.openArmoury(), title: "Buy and manage equipment" }, 'Armoury'),
+        h('button', { onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
         h('button', { class: 'ghost', onclick: () => this.hooks.newGame() }, 'New game'),
       ),
@@ -278,11 +287,20 @@ export class HubScreen implements Scene {
 
   render(): void {
     const c = this.c;
-    const out = c.roster.filter((x) => !fitToFight(c, x)).length;
+    const out = c.roster.filter((x) => (x.outUntil ?? 0) > c.day).length;
+    const busy = c.roster.filter((x) => !!assignedLead(c, x.id)).length;
+    const upkeep = totalUpkeep(c);
+    const low = c.renown < upkeep || (c.upkeepMissed ?? 0) > 0;
+    const notes = [out ? `${out} laid up` : '', busy ? `${busy} on leads` : ''].filter(Boolean).join(', ');
+    const openLeads = c.arc?.leads.filter((l) => !l.resolved).length ?? 0;
+    const unworked = c.arc?.leads.filter((l) => !l.resolved && !l.assignedHeroId).length ?? 0;
+    this.els.caseBtn.textContent = openLeads ? `Caseboard (${openLeads})` : 'Caseboard';
+    this.els.caseBtn.classList.toggle('has-leads', unworked > 0);
+
     clear(this.els.top).append(
       h('span', null, `Day ${c.day}`),
-      h('span', { class: 'renown' }, `◆ ${c.renown} renown`),
-      h('span', null, `${c.roster.length} on the team${out ? ` (${out} laid up)` : ''}`),
+      h('span', { class: `renown${low ? ' low' : ''}`, title: `Daily retention cost: ◆ ${upkeep}/day` }, `◆ ${c.renown}${upkeep ? ` (−${upkeep}/d)` : ''}`),
+      h('span', null, `${c.roster.length}/${MAX_ROSTER} on team${notes ? ` (${notes})` : ''}`),
       h('span', { class: 'muted' }, `${c.victories} victories`),
     );
     this.renderList();
@@ -294,13 +312,26 @@ export class HubScreen implements Scene {
   private renderList(): void {
     const el = clear(this.els.list);
     const found = this.c.sightings.filter((s) => s.found);
-    const threats = found.filter((s): s is ThreatSighting => s.kind === 'threat').sort((a, b) => b.threat.tier - a.threat.tier);
+    const traced = found.filter((s): s is ThreatSighting => s.kind === 'threat' && !!s.missionKind).sort((a, b) => b.threat.tier - a.threat.tier);
+    const threats = found.filter((s): s is ThreatSighting => s.kind === 'threat' && !s.missionKind).sort((a, b) => b.threat.tier - a.threat.tier);
     const recruits = found.filter((s) => s.kind === 'recruit').sort((a, b) => (a.kind === 'recruit' && b.kind === 'recruit' ? heroTier(b.hero) - heroTier(a.hero) : 0));
     el.append(
       h('div', { class: 'panel-title' }, 'Sightings'),
-      h('div', { class: 'muted small' }, `Loud powers are spotted the day they turn up; weak or stealthy capes can take days to find, or slip by unnoticed.${rosterThinker(this.c) ? ` Your Thinker (${rosterThinker(this.c)}) widens the search.` : ''}`),
+      h('div', { class: 'muted small' }, `Supercriminal activity in the city.${rosterThinker(this.c) ? ` Your Thinker (${rosterThinker(this.c)}) is using their powers to search.` : ''}`),
     );
     if (!found.length) el.append(h('div', { class: 'hint' }, 'Nothing spotted yet. Let a day pass and look again.'));
+    if (traced.length) el.append(h('div', { class: 'list-head traced-head' }, 'Traced Operations'));
+    for (const s of traced) {
+      el.append(
+        h(
+          'div',
+          { class: `srow threat traced${s.missionKind === 'hq' ? ' hq' : ''}${s === this.selected ? ' sel' : ''}`, onclick: () => this.select(s, true) },
+          h('span', { class: `tierchip ${s.missionKind === 'hq' ? 'hq' : 'traced'}` }, `T${s.threat.tier}`),
+          h('span', { class: 'nm' }, s.threat.name),
+          h('span', { class: 'muted small' }, `${s.expires - this.c.day + 1}d`),
+        ),
+      );
+    }
     if (threats.length) el.append(h('div', { class: 'list-head' }, 'Threats'));
     for (const s of threats) {
       const f = factionById(this.c, s.factionId);
@@ -357,7 +388,7 @@ export class HubScreen implements Scene {
     this.renderList();
     this.renderCard();
     if (fly) {
-      const sig = sightingSignature(s);
+      const sig = sightingSignature(s, this.c);
       const mpp = Math.min(this.view.cam.mpp, Math.max(1, (sig * spotBoost(this.c)) / (PRESENCE_PX * 2.5)));
       void this.view.flyTo({ x: s.x, y: s.y, mpp });
     }
@@ -372,12 +403,14 @@ export class HubScreen implements Scene {
     if (s.kind === 'recruit') {
       const full = this.c.roster.length >= MAX_ROSTER;
       const poor = this.c.renown < s.cost;
+      const keep = dailyUpkeep(s.hero);
       el.append(
         close,
         heroCard(s.hero, {
           footer: [
             h('button', { class: 'primary', disabled: full || poor, onclick: () => this.recruit(s) }, `Recruit · ◆ ${s.cost}`),
-            h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Leaves the city in ${s.expires - this.c.day + 1} day(s).`),
+            h('span', { class: 'muted small' }, `Upkeep ◆ ${keep}/d`),
+            h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Leaves in ${s.expires - this.c.day + 1}d.`),
           ],
         }),
       );
@@ -389,12 +422,16 @@ export class HubScreen implements Scene {
     const intel = rosterThinker(this.c) >= t.tier - 2;
     const f = factionById(this.c, s.factionId);
     const boss = f && villainById(this.c, f.leaderId);
+    const isTraced = !!s.missionKind;
+    const isHq = s.missionKind === 'hq';
     el.append(
       close,
       h(
         'div',
-        { class: 'threat-card' },
-        h('div', { class: 'hero-head' }, h('div', { class: 'emblem bad' }, '⚠'), h('div', null, h('div', { class: 'hero-name' }, t.name), h('div', { class: 'muted small' }, t.desc)), h('div', { class: 'tier bad', title: RATING_LABELS[t.tier] }, h('small', null, 'threat'), String(t.tier))),
+        { class: `threat-card${isTraced ? ' traced-card' : ''}${isHq ? ' hq-card' : ''}` },
+        s.missionLabel ? h('div', { class: `mission-badge${isHq ? ' hq' : ''}` }, `◈ ${s.missionLabel}`) : null,
+        h('div', { class: 'hero-head' }, h('div', { class: `emblem ${isHq ? 'hq' : isTraced ? 'traced' : 'bad'}` }, isHq ? '★' : isTraced ? '◈' : '⚠'), h('div', null, h('div', { class: 'hero-name' }, t.name), h('div', { class: 'muted small' }, t.desc)), h('div', { class: 'tier bad', title: RATING_LABELS[t.tier] }, h('small', null, 'threat'), String(t.tier))),
+        s.intelNote ? h('div', { class: 'intel-note small' }, s.intelNote) : null,
         f
           ? h('div', { class: 'gang-line small', style: { '--c': ELEMENT_INFO[f.element].color } }, h('span', { class: 'swatch' }), h('b', null, f.name), ` · run by ${boss ? boss.hero.name : 'nobody'} · notoriety ${f.notoriety} · ~${f.goons} goons on the payroll`)
           : null,
@@ -404,7 +441,7 @@ export class HubScreen implements Scene {
           'div',
           { class: 'muted small' },
           !intel
-            ? "You know the powers you've seen them use. A Thinker on your roster rated within 2 of the threat would brief you on the rest."
+            ? "A Thinker with a higher rating could reveal more powers."
             : rosterThinker(this.c)
               ? 'Your Thinker has briefed you on all their powers.'
               : 'Small-time: their powers are common knowledge.',
@@ -479,8 +516,8 @@ export class HubScreen implements Scene {
           'div',
           { class: 'muted' },
           fit.length
-            ? `Threat ${s.threat.tier} — ${RATING_LABELS[s.threat.tier]}. Pick up to ${MAX_SQUAD}. Wounded capes start the fight hurt. Drag gadgets and equipment between people and the armoury to rearm them.`
-            : 'Everyone is laid up. Let a day or two pass.',
+            ? `Threat ${s.threat.tier} — ${RATING_LABELS[s.threat.tier]}. Pick up to ${MAX_SQUAD} heroes. Equip gadgets and equipment by dragging and dropping.`
+            : 'Nobody is available to deploy (everyone is laid up or analysing leads).',
         ),
         h(
           'div',
@@ -516,20 +553,33 @@ export class HubScreen implements Scene {
     draw();
   }
 
+  openCaseboard(initialTab: 'board' | 'underworld' | 'archive' = 'board'): void {
+    openCaseboard(
+      this.c,
+      {
+        flyTo: (x, y, mpp = 16) => void this.view.flyTo({ x, y, mpp }),
+        fitBounds: (x0, y0, x1, y1) => void this.view.flyTo(this.view.cam.fit(x0, y0, x1, y1, 60)),
+        selectSighting: (s) => this.select(s, true),
+        onChanged: () => this.render(),
+      },
+      initialTab,
+    );
+  }
+
   openRoster(): void {
     const body = h('div');
     const dlg = modal(body, { wide: true });
     const draw = () => {
       const kit = allKit(this.c);
+      const upkeep = totalUpkeep(this.c);
       clear(body).append(
-        h('h2', null, `Roster (${this.c.roster.length}/${MAX_ROSTER})`),
         h(
           'div',
-          { class: 'muted' },
-          kit.length
-            ? 'Gadgets and equipment can be handed to any teammate: drag them onto someone, or drop them into unequipped equipment below. Buy more in the Armoury.'
-            : 'Recruit capes from sightings around the city, or hire unpowered help.',
+          { class: 'armoury-top' },
+          h('h2', null, `Roster (${this.c.roster.length}/${MAX_ROSTER})`),
+          h('span', { class: 'renown' }, `Total Upkeep: ◆ ${upkeep}/day`),
         ),
+        h('div', { class: 'muted small' }),
         this.unequippedTray(kit, draw),
         h(
           'div',
@@ -540,12 +590,15 @@ export class HubScreen implements Scene {
               kitChip: (g) => this.carryable(powerChip(g), g),
               gadgetExtra: (g) => {
                 const ref = kit.find((k) => k.item.id === g.id);
-                return ref ? this.holderSelect(ref, kit, draw) : null;
+                if (!ref || ref.holderId === hero.id) return null;
+                const holder = ref.holderId ? this.c.roster.find((r) => r.id === ref.holderId)?.name : null;
+                return h('span', { class: 'muted small' }, holder ? `carried by ${holder}` : 'in the armoury');
               },
               footer: [
+                h('span', { class: 'muted small' }, `Upkeep: ◆ ${dailyUpkeep(hero)}/day`),
                 condition(this.c, hero),
                 this.c.roster.length > 1
-                  ? h('button', { class: 'ghost small', onclick: () => { this.c.roster = this.c.roster.filter((x) => x !== hero); settleKit(this.c); save(this.c); draw(); this.render(); } }, 'Dismiss')
+                  ? h('button', { class: 'ghost small', onclick: () => { dismissMember(this.c, hero); save(this.c); draw(); this.render(); } }, 'Dismiss')
                   : null,
               ],
             });
@@ -569,7 +622,7 @@ export class HubScreen implements Scene {
         'div',
         { class: 'unequipped-head' },
         h('span', { class: 'unequipped-title' }, idle.length ? `Unequipped equipment (${idle.length})` : 'Unequipped equipment'),
-        h('span', { class: 'muted small' }, kit.length ? 'Drag onto a hero to equip, or drag here to unequip.' : 'Buy equipment in the Armoury.'),
+        h('span', { class: 'muted small' }, kit.length ? 'Drag and drop to equip.' : 'Buy equipment in the Armoury.'),
       ),
       groups.length
         ? groups.map(([label, items]) =>
@@ -700,7 +753,7 @@ export class HubScreen implements Scene {
                 const buy = () => {
                   if (!buyGear(this.c, g.name)) return;
                   save(this.c);
-                  toast(`Bought: ${g.name}. It's in the armoury.`, 'good');
+                  toast(`Bought: ${g.name}`, 'good');
                   this.render();
                   draw();
                 };
@@ -750,7 +803,7 @@ export class HubScreen implements Scene {
         h(
           'div',
           { class: 'muted' },
-          "Ordinary humans looking for work. They come to you, so there's no searching the city for them. Their training is their own; the equipment they bring joins your armoury, so you can hand it to anyone. The best of them are trained well enough to count as a low-rated Brute, but nobody here can leap or smash through walls.",
+          "Unpowered humans looking for work.",
         ),
         this.c.forHire.length
           ? h(
@@ -762,7 +815,8 @@ export class HubScreen implements Scene {
                   equipped: x.kit,
                   footer: [
                     h('button', { class: 'primary', disabled: full || poor, onclick: () => { this.hire(x); draw(); } }, `Hire · ◆ ${x.cost}`),
-                    h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Moves on in ${x.expires - this.c.day + 1} day(s).`),
+                    h('span', { class: 'muted small' }, `Upkeep ◆ ${dailyUpkeep(x.hero)}/d`),
+                    h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Moves on in ${x.expires - this.c.day + 1}d.`),
                   ],
                 });
               }),
@@ -774,63 +828,8 @@ export class HubScreen implements Scene {
     draw();
   }
 
-  /** Every gang and villain in the city, and what you know about them. */
+  /** Open the merged Caseboard directly to the Underworld directory. */
   openUnderworld(): void {
-    const c = this.c;
-    const busy = onJob(c);
-    const body = h('div', { class: 'underworld' });
-    const dlg = modal(body, { wide: true });
-    const rank = (v: Villain) => (inCustody(v) ? 0 : 100) + (isLeader(c, v) ? 50 : 0) + heroTier(v.hero);
-    const status = (v: Villain): HTMLElement | null => {
-      if (inCustody(v)) return h('span', { class: 'cond jail' }, `in custody until day ${v.jailedUntil}`);
-      if (laidUp(v.hero, c.day)) return h('span', { class: 'cond out' }, `laid up until day ${v.hero.outUntil}`);
-      if (busy.has(v.hero.id)) return h('span', { class: 'cond job' }, 'on a job');
-      if (v.hero.health !== undefined) return h('span', { class: 'cond hurt' }, `hurt · ${Math.round(v.hero.health * 100)}%`);
-      return null;
-    };
-    const row = (v: Villain) => {
-      const known = v.hero.powers.filter((p) => v.known.includes(p.id));
-      return h(
-        'div',
-        { class: `vrow${inCustody(v) ? ' jailed' : ''}` },
-        h('span', { class: 'tierchip bad' }, String(heroTier(v.hero))),
-        h('b', null, isLeader(c, v) ? `♛ ${v.hero.name}` : v.hero.name),
-        h(
-          'span',
-          { class: 'chips' },
-          known.map((p) => powerChip(p)),
-          known.length < v.hero.powers.length ? h('span', { class: 'muted small' }, known.length ? '+ powers not yet seen' : 'powers not yet seen') : null,
-        ),
-        h('span', { class: 'vnotes' }, status(v), v.beaten ? h('span', { class: 'muted small' }, `put away ${v.beaten}×`) : null, v.notoriety ? h('span', { class: 'muted small' }, `notoriety ${v.notoriety}`) : null),
-      );
-    };
-    const gangs = [...c.factions].sort((a, b) => b.notoriety - a.notoriety);
-    const loners = c.villains.filter((v) => !v.factionId).sort((a, b) => rank(b) - rank(a));
-    body.append(
-      h('h2', null, 'The underworld'),
-      h('div', { class: 'muted' }, "Villains don't go away. Loners team up, or found gangs once they've made a name; gangs recruit, split and fight over turf. Capes you put away come back when they're released, or sooner if they break out. You remember every power you've seen them use."),
-      ...(gangs.length ? [] : [h('div', { class: 'hint' }, 'No gangs at the moment.')]),
-      ...gangs.map((f) =>
-        h(
-          'div',
-          { class: 'gang', style: { '--c': ELEMENT_INFO[f.element].color } },
-          h(
-            'div',
-            { class: 'gang-head' },
-            h('span', { class: 'swatch' }),
-            h('b', { class: 'gang-name' }, f.name),
-            h('span', { class: 'muted small' }, `${placeName(f.x, f.y, c.worldSeed)} · since day ${f.founded} · notoriety ${f.notoriety} · ~${f.goons} goons`),
-            h(
-              'button',
-              { class: 'ghost small', onclick: () => { dlg.close(); void this.view.flyTo(this.view.cam.fit(f.x - turfRadius(c, f), f.y - turfRadius(c, f), f.x + turfRadius(c, f), f.y + turfRadius(c, f), 60)); } },
-              'Turf ▸',
-            ),
-          ),
-          factionMembers(c, f).sort((a, b) => rank(b) - rank(a)).map(row),
-        ),
-      ),
-      ...(loners.length ? [h('div', { class: 'gang loners' }, h('div', { class: 'gang-head' }, h('b', { class: 'gang-name' }, 'Working alone')), loners.map(row))] : []),
-      h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
-    );
+    this.openCaseboard('underworld');
   }
 }

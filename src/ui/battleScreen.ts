@@ -1048,7 +1048,7 @@ export class BattleScreen implements Scene {
         { class: 'topbar' },
         this.els.turn,
         zoom,
-        h('label', { class: 'toggle', title: 'Camera follows the action across scales' }, cine, 'Cinematic'),
+        h('label', { class: 'toggle', title: 'Camera follows the action' }, cine, 'Cinematic'),
         h('label', { class: 'toggle' }, 'Speed ', speed),
         h('button', { class: 'ghost', onclick: () => this.retreat(), title: 'Abandon this fight' }, 'Retreat'),
       ),
@@ -1186,7 +1186,7 @@ export class BattleScreen implements Scene {
         ),
       );
     }
-    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && u.moveLeft < 1), title: 'Let the AI play this unit for the turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
+    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && u.moveLeft < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
     p.append(actions);
     if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
     else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
@@ -1249,7 +1249,7 @@ export class BattleScreen implements Scene {
           ...[
           h('div', { class: 'tip-name' }, scene ? `${scene}${tall}` : bd.house ? 'House' : `Building${tall}`),
           h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
-          cell.kind !== 'rubble' ? h('div', { class: 'muted small' }, 'Walls block movement and sight. Capes inside are hidden, except from Thinkers and anyone close enough to hear.') : null,
+          cell.kind !== 'rubble' ? h('div', { class: 'muted small' }, 'Block movement and line-of-sight') : null,
           a && (a.kind === 'melee' || a.kind === 'ranged') && (cell.kind === 'wall' || cell.kind === 'door') ? h('div', { class: 'hint' }, `Click to hit this wall with ${a.label}`) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );
@@ -1287,8 +1287,8 @@ export class BattleScreen implements Scene {
   }
 
   private civilianNote(u: Unit): string {
-    if (guarded(this.b, u)) return "Held hostage: there's a villain standing over them. Take the guard down or draw them off and they'll run for it.";
-    return 'Running for safety. Keep the fighting away from them: blasts, fire and falling buildings hurt civilians too.';
+    if (guarded(this.b, u)) return "Hostage";
+    return 'Fleeing';
   }
 }
 
