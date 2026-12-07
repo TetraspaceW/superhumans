@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
 import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
-import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, buildingsInBlock, elevation, isDoor, onRing, riverValue, type Building } from '../src/world/city';
-import { findPath, lineOfSight } from '../src/battle/nav';
+import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, SUBURB_IN, Zone, blockZone, buildingsInBlock, elevation, isDoor, isPaved, onRing, riverValue, type Building } from '../src/world/city';
+import { GRASS_COST, findPath, flood, lineOfSight } from '../src/battle/nav';
 import {
   actionsFor, approachFor, canBreakWalls, canSee, createBattle, doAction, moveProfile, moveUnit, routeTo,
   setAvoidWalls, standError, targetError,
@@ -212,6 +212,48 @@ describe('buildings in battle', () => {
     expect(ev.some((e) => e.t === 'collapse')).toBe(true);
     expect(b.log.some((l) => l.includes('caught in the collapse'))).toBe(true);
     expect(v.health).toBeLessThan(hpBefore);
+  });
+
+  it('walking on the sidewalk is faster than walking on the grass', () => {
+    const b = createBattle({ worldSeed: SEED, seed: 7, center: { x: 10_000, y: 10_000 }, player: [{ hero: H('Walker', P('Blaster', 3)) }], enemy: [{ hero: H('B', P('Blaster', 3)) }] });
+    const prof = moveProfile(b.units[0]);
+    // Find a dry suburban block whose west sidewalk and adjacent grass strip are clear of houses.
+    let ox = 0;
+    let oy = 0;
+    let found = false;
+    for (let bx = 50; bx < 180 && !found; bx++) {
+      for (let by = 50; by < 180 && !found; by++) {
+        if (blockZone(bx, by, SEED) !== Zone.Suburb) continue;
+        const x0 = bx * BLOCK;
+        const y0 = by * BLOCK;
+        let ok = true;
+        for (let dy = 10; dy <= 35 && ok; dy++) {
+          for (let dx = 4; dx <= 10 && ok; dx++) {
+            if (b.city.cell(x0 + dx, y0 + dy).kind !== 'open' || b.city.isWater(x0 + dx, y0 + dy)) ok = false;
+          }
+        }
+        if (ok && isPaved(x0 + SUBURB_IN - 1, y0 + 20, SEED) && !isPaved(x0 + SUBURB_IN + 2, y0 + 20, SEED)) {
+          ox = x0;
+          oy = y0;
+          found = true;
+        }
+      }
+    }
+    expect(found).toBe(true);
+    const sx = ox + SUBURB_IN - 1; // sidewalk
+    const gx = ox + SUBURB_IN + 2; // grass yard just inside the block
+    const sidewalk = findPath(b.city, prof, { x: sx, y: oy + 12 }, { x: sx, y: oy + 32 }, 100)!;
+    expect(sidewalk.cost).toBe(20);
+    // Walking straight through grass for 8 m (far from sidewalk or short hop across grass) costs GRASS_COST per metre.
+    const shortGrass = findPath(b.city, prof, { x: ox + SUBURB_IN + 1, y: oy + 20 }, { x: ox + SUBURB_IN + 5, y: oy + 20 }, 100)!;
+    expect(shortGrass.cost).toBe(4 * GRASS_COST);
+    // Going 20 m along the grass edge is cheaper by stepping onto the sidewalk than slogging straight through grass.
+    const yard = findPath(b.city, prof, { x: gx, y: oy + 12 }, { x: gx, y: oy + 32 }, 100)!;
+    expect(yard.cost).toBeLessThan(20 * GRASS_COST);
+    expect(yard.cost).toBeGreaterThan(sidewalk.cost);
+    // Flood reach matches findPath exactly on mixed sidewalk/grass terrain.
+    const f = flood(b.city, prof, { x: gx, y: oy + 12 }, 30);
+    expect(f.cost[(oy + 32 - f.y0) * f.size + (gx - f.x0)]).toBe(yard.cost);
   });
 });
 

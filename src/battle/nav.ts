@@ -9,7 +9,7 @@
 //    through marsh) or stops them (crags, fissures), and can block sight.
 
 import { cheb } from '../core/scale';
-import { BLOCK, buildingsInBlock, onRing } from '../world/city';
+import { BLOCK, buildingsInBlock, isPaved, onRing } from '../world/city';
 import { groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
 import { WALL, type CityState } from './structures';
 import type { P } from './types';
@@ -30,6 +30,10 @@ export interface PathResult {
 }
 
 const WALL_BREAK_COST = 3;
+/** Movement cost per metre on unpaved ground (grass, yards, parks, countryside); sidewalks and roads cost 1. */
+export const GRASS_COST = 1.25;
+/** Fixed-point resolution for bucketed flood fill (1/4 m, exact for 1 and 1.25). */
+const COST_Q = 4;
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const DX = Int32Array.from(DIRS, (d) => d[0]);
 const DY = Int32Array.from(DIRS, (d) => d[1]);
@@ -42,7 +46,11 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
   let cost = 1;
   if (!code) {
     // Inside a building's footprint it's floor, whatever the ground underneath.
-    if (!prof.aquatic && city.isWater(x, y)) return 0;
+    if (city.isWater(x, y)) {
+      if (!prof.aquatic) return 0;
+    } else if (!isPaved(x, y, city.seed)) {
+      cost = GRASS_COST;
+    }
   } else if ((code & 3) === WALL) {
     // Floors and doorways stay passable whatever happens to the building.
     if (!city.hits.length) {
@@ -71,9 +79,13 @@ function stepCostAt(city: CityState, prof: MoveProfile, x: number, y: number): n
   if (c.kind === 'wall') {
     if (!(prof.breakPower > 0 && prof.breakPower >= city.wallLeft(c.building!, x, y))) return 0;
     cost = WALL_BREAK_COST;
-  } else if (c.kind === 'open' && !prof.aquatic && city.isWater(x, y)) {
+  } else if (c.kind === 'open') {
     // Inside a building's footprint it's floor, whatever the ground underneath.
-    return 0;
+    if (city.isWater(x, y)) {
+      if (!prof.aquatic) return 0;
+    } else if (!isPaved(Math.floor(x), Math.floor(y), city.seed)) {
+      cost = GRASS_COST;
+    }
   }
   if (!city.ground.length) return cost;
   const extra = groundCost(city.ground, x, y, prof.aquatic);
@@ -236,7 +248,7 @@ export function findPath(
   heap.push(0, h ? h(a.x, a.y) : d);
   let best = 0;
   let bestD = d;
-  const costs = new Int32Array(8);
+  const costs = new Float64Array(8);
   while (heap.size) {
     const i = heap.pop();
     if (closed[i]) continue;
@@ -342,30 +354,31 @@ export interface Flood {
   y0: number;
   size: number;
   /** Cheapest cost to each cell in the window, or -1 if unreachable. */
-  cost: Int32Array;
+  cost: Float64Array;
 }
 
 /** Every cell reachable within maxCost (for drawing where a walker can go). */
 export function flood(city: CityState, prof: MoveProfile, a: P, maxCost: number): Flood {
   const R = Math.floor(maxCost);
+  const maxQ = Math.floor(maxCost * COST_Q + 1e-9);
   const size = 2 * R + 1;
   const x0 = a.x - R;
   const y0 = a.y - R;
-  const cost = new Int32Array(size * size).fill(-1);
-  const buckets: number[][] = Array.from({ length: R + WALL_BREAK_COST + 1 }, () => []);
-  cost[R * size + R] = 0;
+  const qcost = new Int32Array(size * size).fill(-1);
+  const buckets: number[][] = Array.from({ length: maxQ + 1 }, () => []);
+  qcost[R * size + R] = 0;
   buckets[0].push(R * size + R);
-  const passable = new Int8Array(size * size).fill(-1);
+  const passable = new Int16Array(size * size).fill(-1);
   const pass = (cx: number, cy: number): number => {
     const idx = cy * size + cx;
-    if (passable[idx] < 0) passable[idx] = stepCost(city, prof, x0 + cx, y0 + cy);
+    if (passable[idx] < 0) passable[idx] = Math.round(stepCost(city, prof, x0 + cx, y0 + cy) * COST_Q);
     return passable[idx];
   };
-  for (let c = 0; c <= R; c++) {
+  for (let c = 0; c <= maxQ; c++) {
     const bucket = buckets[c];
     for (let n = 0; n < bucket.length; n++) {
       const idx = bucket[n];
-      if (cost[idx] !== c) continue;
+      if (qcost[idx] !== c) continue;
       const cx = idx % size;
       const cy = (idx - cx) / size;
       for (let k = 0; k < 8; k++) {
@@ -377,14 +390,16 @@ export function flood(city: CityState, prof: MoveProfile, a: P, maxCost: number)
         if (!step) continue;
         if (k >= 4 && !pass(cx + dx, cy) && !pass(cx, cy + dy)) continue;
         const nc = c + step;
-        if (nc > R) continue;
+        if (nc > maxQ) continue;
         const nidx = ny * size + nx;
-        if (cost[nidx] !== -1 && cost[nidx] <= nc) continue;
-        cost[nidx] = nc;
+        if (qcost[nidx] !== -1 && qcost[nidx] <= nc) continue;
+        qcost[nidx] = nc;
         buckets[nc].push(nidx);
       }
     }
   }
+  const cost = new Float64Array(size * size);
+  for (let i = 0; i < qcost.length; i++) cost[i] = qcost[i] < 0 ? -1 : qcost[i] / COST_Q;
   return { x0, y0, size, cost };
 }
 

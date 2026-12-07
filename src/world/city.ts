@@ -126,6 +126,29 @@ export function isWater(x: number, y: number, seed: number): boolean {
   return !(road === Road.Highway || (road === Road.Arterial && !sea));
 }
 
+/**
+ * Is the ground at cell (x, y) paved (a road, street, sidewalk or paved core
+ * block) rather than grass, woods or fields? Walkers move slightly faster on
+ * paved ground than across lawns, parks and countryside.
+ */
+export function isPaved(x: number, y: number, seed: number): boolean {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const bx = Math.floor(px / BLOCK);
+  const by = Math.floor(py / BLOCK);
+  const zone = blockZone(bx, by, seed);
+  if (majorRoadAt(px, py, zone, 1) !== Road.None) return true;
+  if (zone === Zone.Rural) return false;
+  if (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed)) return false;
+  const lx = px - bx * BLOCK;
+  const ly = py - by * BLOCK;
+  if (zone === Zone.Suburb) {
+    return lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN;
+  }
+  if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return true;
+  return hash2(bx, by, seed + 11) >= 0.06;
+}
+
 // ------------------------------------------------------------------ buildings
 
 export interface Building {

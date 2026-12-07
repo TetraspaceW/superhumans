@@ -91,10 +91,23 @@ button.small {
 .hud {
   position: fixed;
   inset: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   pointer-events: none;
   z-index: 10;
 }
 .hud > * {
+  pointer-events: auto;
+}
+.hud > .hud-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  pointer-events: none;
+}
+.hud-body > * {
   pointer-events: auto;
 }
 
@@ -116,10 +129,7 @@ button.small {
 }
 
 .topbar {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -177,8 +187,8 @@ button.small {
 
 .squad {
   position: absolute;
-  left: 10px;
-  top: 62px;
+  left: 0;
+  top: 0;
   width: 240px;
   max-height: 42vh;
   overflow: auto;
@@ -242,8 +252,8 @@ button.small {
 
 .log {
   position: absolute;
-  right: 10px;
-  top: 62px;
+  right: 0;
+  top: 0;
   width: 310px;
   max-height: 30vh;
   overflow: auto;
@@ -432,11 +442,11 @@ button.act.stance-on {
 /* ---------------------------------------------------------------- hub */
 
 /* Right-hand column: sightings on top, city news pinned to the bottom. */
-.hud > .hub-side {
+.hud-body > .hub-side {
   position: absolute;
-  right: 10px;
-  top: 62px;
-  bottom: 10px;
+  right: 0;
+  top: 0;
+  bottom: 0;
   width: 290px;
   display: flex;
   flex-direction: column;
@@ -530,10 +540,10 @@ button.act.stance-on {
 
 .card-panel {
   position: absolute;
-  left: 10px;
-  top: 62px;
-  width: 400px;
-  max-height: calc(100vh - 140px);
+  left: 0;
+  top: 0;
+  width: min(400px, 100%);
+  max-height: calc(100% - 70px);
   overflow: auto;
 }
 .card-panel.empty {

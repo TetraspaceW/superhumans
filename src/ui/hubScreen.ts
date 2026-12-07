@@ -267,8 +267,12 @@ export class HubScreen implements Scene {
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
         h('button', { class: 'ghost', onclick: () => this.hooks.newGame() }, 'New game'),
       ),
-      h('div', { class: 'hub-side' }, this.els.list, this.els.news),
-      this.els.card,
+      h(
+        'div',
+        { class: 'hud-body' },
+        h('div', { class: 'hub-side' }, this.els.list, this.els.news),
+        this.els.card,
+      ),
     );
   }
 
