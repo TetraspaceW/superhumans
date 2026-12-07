@@ -2,8 +2,8 @@
 //   node scripts/playtest.mjs <scenario> [outdir]
 // Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
 // underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
-// from street level out to the whole city, and along a river), hire (the hire board, the armoury, and a hired badass
-// and a cape in body armour in a fight).
+// from street level out to the whole city, and along a river), hire (the hire board, the armoury, dragging kit between
+// people, and a hired badass and a cape in body armour in a fight).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -224,9 +224,55 @@ if (scenario === 'hire') {
   }
   await shot('armoury');
   await page.keyboard.press('Escape');
+  // What everyone is carrying, from the campaign itself.
+  const holdings = () => page.evaluate(() => {
+    const c = window.__sh.campaign();
+    const name = (id) => c.roster.find((r) => r.id === id)?.name ?? 'armoury';
+    return c.gear.map((g) => `${g.gear} → ${name(c.equip[g.id])}`).join('; ');
+  });
+  // Drag a pill (by name) from `from` onto the card or squad row whose name is `onto`, with the events a mouse drag
+  // fires. With `drop` false it stops while hovering, to show the highlight.
+  const drag = (item, from, onto, drop = true) => page.evaluate((item, from, onto, drop) => {
+    const zones = [...document.querySelectorAll('.modal .hero-card, .modal .pick')];
+    const named = (nm) => zones.find((z) => z.querySelector('.hero-name, .pick-head b')?.textContent === nm);
+    const chip = [...(named(from)?.querySelectorAll('.draggable') ?? [])].find((c) => c.textContent.includes(item));
+    const zone = named(onto);
+    if (!chip || !zone) return `no ${chip ? 'target' : 'pill'}`;
+    const dataTransfer = new DataTransfer();
+    chip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+    zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
+    if (!drop) return zone.className;
+    zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    chip.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer }));
+    return 'dropped';
+  }, item, from, onto, drop);
+  const last = await page.evaluate(() => window.__sh.campaign().roster.at(-1).name);
+  console.log('holdings', await holdings());
   await clickText('button', 'Roster');
   await sleep(600);
-  await shot('roster');
+  // The shock-rifle goes from the cape to the last person hired. Then hover the cape's armour over the badass: the
+  // card lights up green if they have room, red if their hands are full.
+  console.log('roster: drag rifle to', last, await drag('Shock-rifle', cape, last));
+  await sleep(300);
+  console.log('holdings', await holdings());
+  console.log('roster: hover armour over', badass, await drag('Body armour', cape, badass, false));
+  await shot('roster-dragging');
+  await page.evaluate(() => document.querySelector('.draggable.dragging')?.dispatchEvent(new DragEvent('dragend', { bubbles: true })));
+  await page.keyboard.press('Escape');
+  // And back again while picking the squad.
+  await page.evaluate(() => {
+    const c = window.__sh.campaign();
+    for (const s of c.sightings) if (s.kind === 'threat') s.found = true;
+    window.__sh.screen().render();
+  });
+  await page.evaluate(() => document.querySelector('.srow.threat')?.click());
+  await sleep(1500);
+  await clickText('button', 'Deploy squad');
+  await sleep(500);
+  console.log('picker: drag rifle back to', cape, await drag('Shock-rifle', last, cape));
+  await sleep(300);
+  console.log('holdings', await holdings());
+  await shot('deploy-picker');
   await page.keyboard.press('Escape');
   await page.evaluate(() => {
     const sh = window.__sh;

@@ -700,6 +700,21 @@ select.equip {
 .chip.gear {
   border-style: dotted;
 }
+/* Kit being dragged from one person to another, and where it can (or can't) go. */
+.draggable {
+  cursor: grab;
+}
+.draggable.dragging {
+  opacity: 0.4;
+}
+.drop-ok {
+  outline: 2px dashed var(--good);
+  outline-offset: 2px;
+}
+.drop-no {
+  outline: 2px dashed var(--bad);
+  outline-offset: 2px;
+}
 .gadget-mark {
   opacity: 0.7;
   font-size: 11px;

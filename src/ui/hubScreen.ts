@@ -1,5 +1,5 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { CLASS_INFO, RATING_LABELS } from '../core/powers';
+import { CLASS_INFO, RATING_LABELS, type Power } from '../core/powers';
 import { GEAR, gearCost, gearPower, heroTier, type Hero } from '../core/generate';
 import { GRID_LEVELS, formatMeters } from '../core/scale';
 import type { CityState } from '../battle/structures';
@@ -49,6 +49,8 @@ export class HubScreen implements Scene {
   private damage = new DamageLayer();
   private ground = new FieldLayer();
   private scarCache: { key: string; city: CityState; craters: Crater[] } | null = null;
+  /** Kit being dragged from one person to another. */
+  private dragging: Power | null = null;
 
   constructor(view: MapView, c: Campaign, hooks: HubHooks) {
     this.view = view;
@@ -468,13 +470,19 @@ export class HubScreen implements Scene {
     const draw = () => {
       clear(body).append(
         h('h2', null, `Deploy against ${s.threat.name}`),
-        h('div', { class: 'muted' }, fit.length ? `Threat ${s.threat.tier} — ${RATING_LABELS[s.threat.tier]}. Pick up to ${MAX_SQUAD}. Wounded capes start the fight hurt.` : 'Everyone is laid up. Let a day or two pass.'),
+        h(
+          'div',
+          { class: 'muted' },
+          fit.length
+            ? `Threat ${s.threat.tier} — ${RATING_LABELS[s.threat.tier]}. Pick up to ${MAX_SQUAD}. Wounded capes start the fight hurt. Drag gadgets and equipment between people to rearm them.`
+            : 'Everyone is laid up. Let a day or two pass.',
+        ),
         h(
           'div',
           { class: 'squad-pick' },
           this.c.roster.map((hero) => {
             const out = !fitToFight(this.c, hero);
-            return h(
+            const row = h(
               'div',
               {
                 class: `pick${picked.has(hero.id) ? ' on' : ''}${out ? ' out' : ''}`,
@@ -486,8 +494,9 @@ export class HubScreen implements Scene {
                 },
               },
               h('div', { class: 'pick-head' }, h('span', { class: 'tierchip' }, String(heroTier(hero))), h('b', null, hero.name), condition(this.c, hero)),
-              h('div', { class: 'chips' }, hero.powers.map((p) => powerChip(p)), kitFor(this.c, hero.id).map((g) => powerChip(g))),
+              h('div', { class: 'chips' }, hero.powers.map((p) => powerChip(p)), kitFor(this.c, hero.id).map((g) => this.carryable(powerChip(g), g))),
             );
+            return this.dropZone(row, hero.id, draw);
           }),
         ),
         h(
@@ -512,15 +521,16 @@ export class HubScreen implements Scene {
           'div',
           { class: 'muted' },
           kit.length
-            ? 'Gadgets and equipment can be handed to any teammate. The Armoury lists everything, and sells more.'
+            ? 'Gadgets and equipment can be handed to any teammate: drag them onto someone, or pick who carries them. The Armoury lists everything, and sells more.'
             : 'Recruit capes from sightings around the city, or hire unpowered help.',
         ),
         h(
           'div',
           { class: 'roster-grid' },
-          this.c.roster.map((hero) =>
-            heroCard(hero, {
+          this.c.roster.map((hero) => {
+            const card = heroCard(hero, {
               equipped: kit.filter((k) => k.holderId === hero.id && k.tinker !== hero).map((k) => k.item),
+              kitChip: (g) => this.carryable(powerChip(g), g),
               gadgetExtra: (g) => {
                 const ref = kit.find((k) => k.item.id === g.id);
                 return ref ? this.holderSelect(ref, kit, draw) : null;
@@ -531,13 +541,63 @@ export class HubScreen implements Scene {
                   ? h('button', { class: 'ghost small', onclick: () => { this.c.roster = this.c.roster.filter((x) => x !== hero); settleKit(this.c); save(this.c); draw(); this.render(); } }, 'Dismiss')
                   : null,
               ],
-            }),
-          ),
+            });
+            return this.dropZone(card, hero.id, draw);
+          }),
         ),
         h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
       );
     };
     draw();
+  }
+
+  /** Let a gadget or piece of equipment be picked up and dragged to someone else. */
+  private carryable<T extends HTMLElement>(el: T, item: Power): T {
+    el.draggable = true;
+    el.classList.add('draggable');
+    el.addEventListener('dragstart', (e) => {
+      e.stopPropagation();
+      this.dragging = item;
+      e.dataTransfer?.setData('text/plain', item.id);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      el.classList.add('dragging');
+    });
+    el.addEventListener('dragend', () => {
+      this.dragging = null;
+      el.classList.remove('dragging');
+      for (const z of document.querySelectorAll('.drop-ok, .drop-no')) z.classList.remove('drop-ok', 'drop-no');
+    });
+    return el;
+  }
+
+  /** Make `el` take dropped kit for `heroId`, if their hands aren't full. */
+  private dropZone<T extends HTMLElement>(el: T, heroId: string, redraw: () => void): T {
+    const mark = (ok: boolean | null) => {
+      el.classList.toggle('drop-ok', ok === true);
+      el.classList.toggle('drop-no', ok === false);
+    };
+    el.addEventListener('dragover', (e) => {
+      if (!this.dragging) return;
+      const ok = canCarry(this.c, heroId, this.dragging);
+      mark(ok);
+      if (!ok) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    });
+    el.addEventListener('dragleave', (e) => {
+      if (!el.contains(e.relatedTarget as Node | null)) mark(null);
+    });
+    el.addEventListener('drop', (e) => {
+      e.preventDefault();
+      mark(null);
+      const item = this.dragging;
+      this.dragging = null;
+      if (!item || !canCarry(this.c, heroId, item)) return;
+      this.c.equip[item.id] = heroId;
+      save(this.c);
+      redraw();
+    });
+    return el;
   }
 
   /** Who carries a gadget or a piece of equipment: anyone whose hands aren't full, or nobody. */

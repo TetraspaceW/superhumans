@@ -52,7 +52,7 @@ export function powerChip(p: Power, opts: { unknown?: boolean } = {}): HTMLEleme
 }
 
 /** Full description of a power, including nested powers. */
-export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null): HTMLElement {
+export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null, chip: (sub: Power) => HTMLElement = (s) => powerChip(s)): HTMLElement {
   const info = ELEMENT_INFO[p.element];
   return h(
     'div',
@@ -73,13 +73,23 @@ export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null)
           'div',
           { class: 'subs' },
           h('div', { class: 'sublabel' }, `${SUB_LABEL[p.cls] ?? 'Includes'}:`),
-          p.sub.map((s) => h('div', { class: 'subrow' }, powerChip(s), h('span', { class: 'muted small' }, s.desc), extra?.(s) ?? null)),
+          p.sub.map((s) => h('div', { class: 'subrow' }, chip(s), h('span', { class: 'muted small' }, s.desc), extra?.(s) ?? null)),
         )
       : null,
   );
 }
 
-export function heroCard(hero: Hero, opts: { footer?: (HTMLElement | null)[]; gadgetExtra?: (g: Power) => HTMLElement | null; equipped?: Power[] } = {}): HTMLElement {
+export function heroCard(
+  hero: Hero,
+  opts: {
+    footer?: (HTMLElement | null)[];
+    gadgetExtra?: (g: Power) => HTMLElement | null;
+    equipped?: Power[];
+    /** How to show a gadget or piece of equipment, e.g. as something you can drag. */
+    kitChip?: (g: Power) => HTMLElement;
+  } = {},
+): HTMLElement {
+  const kitChip = opts.kitChip ?? ((g: Power) => powerChip(g));
   const tier = heroTier(hero);
   const prim = hero.powers.reduce((a, b) => (b.rating > a.rating ? b : a));
   return h(
@@ -94,9 +104,9 @@ export function heroCard(hero: Hero, opts: { footer?: (HTMLElement | null)[]; ga
       h('div', null, h('div', { class: 'hero-name' }, hero.name), h('div', { class: 'muted small' }, hero.bio)),
       h('div', { class: 'tier', title: `Headline rating: ${RATING_LABELS[tier]}` }, h('small', null, 'tier'), String(tier)),
     ),
-    hero.powers.map((p) => powerBlock(p, p.cls === 'Tinker' ? opts.gadgetExtra : undefined)),
+    hero.powers.map((p) => (p.cls === 'Tinker' ? powerBlock(p, opts.gadgetExtra, kitChip) : powerBlock(p))),
     opts.equipped?.length
-      ? h('div', { class: 'equipped' }, h('div', { class: 'sublabel' }, 'Carrying:'), opts.equipped.map((g) => powerChip(g)))
+      ? h('div', { class: 'equipped' }, h('div', { class: 'sublabel' }, 'Carrying:'), opts.equipped.map(kitChip))
       : null,
     opts.footer?.length ? h('div', { class: 'card-foot' }, opts.footer) : null,
   );
