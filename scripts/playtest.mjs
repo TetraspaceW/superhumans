@@ -786,12 +786,12 @@ if (scenario === 'convoy') {
     const scr = window.__sh.screen();
     const car = scr.b.units.find((u) => u.kind === 'vehicle' && u.team === 0 && u.model === 'car');
     scr.select(car);
-    // Up the street it's parked on.
-    const to = { x: car.x + Math.cos(car.facing ?? 0) * 45, y: car.y + Math.sin(car.facing ?? 0) * 45 };
+    // Up the street it's parked on: from a standstill it can't get far in a round.
+    const to = { x: car.x + Math.cos(car.facing ?? 0) * 20, y: car.y + Math.sin(car.facing ?? 0) * 20 };
     const cam = window.__sh.view.cam;
     return { car, to };
   });
-  await fit([{ x: hover.car.x - 110, y: hover.car.y - 110 }, { x: hover.car.x + 110, y: hover.car.y + 110 }], 80, 1 / 4);
+  await fit([{ x: hover.car.x - 40, y: hover.car.y - 40 }, { x: hover.car.x + 40, y: hover.car.y + 40 }], 80, 1 / 10);
   const at = await page.evaluate((to) => { const cam = window.__sh.view.cam; return { x: cam.sx(to.x), y: cam.sy(to.y) }; }, hover.to);
   await page.mouse.move(at.x, at.y);
   await sleep(500);
@@ -833,6 +833,20 @@ if (scenario === 'convoy') {
     await page.evaluate(() => { const s = window.__sh.screen(); if (s && !s.ended) void s.endTurn(); });
     await sleep(300);
     await idle();
+    if (await page.evaluate(() => !window.__sh.screen() || window.__sh.screen().ended)) break;
+    // Once something is moving, where it can get to next is a fan ahead of it.
+    const going = await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const v = scr.b.units.find((u) => u.kind === 'vehicle' && u.team === 0 && !u.down && Math.abs(u.speed ?? 0) > 3 && scr.b.units.some((r) => r.aboard === u.id));
+      if (!v) return null;
+      scr.select(v);
+      return { x: v.x, y: v.y, speed: v.speed, model: v.model };
+    });
+    if (going) {
+      console.log('moving', going);
+      await fit([{ x: going.x - 150, y: going.y - 150 }, { x: going.x + 150, y: going.y + 150 }], 60, 1 / 3);
+      await shot(`turn${turn + 1}-moving-reach`);
+    }
     const pts = await page.evaluate(() => {
       const b = window.__sh.screen()?.b;
       return b && b.units.filter((u) => !u.down && (u.team === 0 || u.kind === 'vehicle')).map((u) => ({ x: u.x, y: u.y })).concat([{ x: b.scene.x, y: b.scene.y }]);

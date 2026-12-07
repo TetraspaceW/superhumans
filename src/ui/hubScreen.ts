@@ -844,8 +844,8 @@ export class HubScreen implements Scene {
         h(
           'div',
           { class: 'muted' },
-          `A round is about ${ROUND_SECONDS} seconds: long enough to run ${formatMeters(moveRange(0))} flat out. Vehicles get the squad to the fight far faster than that, `
-            + 'and you pick which to take when you deploy. Capes with real movement powers soon outpace all of them. A damaged vehicle is patched up a quarter a day; a wrecked one is gone.',
+          `A round is about ${ROUND_SECONDS} seconds: long enough to run ${formatMeters(moveRange(0))} flat out. Vehicles get the squad to the fight far faster than that `
+            + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Capes with real movement powers soon outpace all of them. A damaged vehicle is patched up a quarter a day; a wrecked one is gone.",
         ),
         h('div', { class: 'list-head' }, `Your vehicles (${this.c.vehicles.length})`),
         this.c.vehicles.length

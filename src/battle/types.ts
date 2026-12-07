@@ -66,6 +66,8 @@ export interface Unit {
   garageId?: string;
   /** Vehicles only: which way it's pointing, in radians. */
   facing?: number;
+  /** Vehicles only: how fast it's going that way, in m/s (negative in reverse). It carries on into the next round. */
+  speed?: number;
   /** Riding in this vehicle (its id): off the board, at the vehicle's cell, until they get out. */
   aboard?: string;
 }

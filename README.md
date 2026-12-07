@@ -80,7 +80,18 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over everything, but
   everyone hears them coming. Nobody can be hit inside a vehicle, or fight
   from one: attacking gets you out first, and once the vehicle has moved you can only step out. A wrecked vehicle
-  throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day. In an armoured-car hijacking the
+  throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day.
+- **Momentum** (`src/battle/drive.ts`): vehicles keep their speed and heading from one round to the next, and in a
+  4 s round they can only speed up, brake and turn so much: a car covers about 32 m in its first round from a
+  standstill, 90 m in the next, then 100; a jet takes five rounds to reach 900 km/h and two kilometres to stop.
+  Where a vehicle can be when the round ends is simulated: every combination of brake, hold or accelerate and
+  steer left, straight or right is followed in half-second steps, limited by its acceleration, braking, grip and
+  steering lock, merging those that end up in the same place, heading and speed, and dropping any that hit a
+  building. The movement overlay shows the result, bright where it can come to a stop; a drive arrives as slowly or
+  as fast as it can (V to switch). A vehicle you don't drive carries straight on at its speed, and crashes into
+  whatever is in the way; with nobody aboard a car rolls to a stop and an aircraft comes down. Nobody can get in or
+  step out above 11 km/h: jumping out throws you along the road and hurts in proportion to the speed squared, about
+  125 damage at 90 km/h, enough to put down anyone ordinary, though a tough enough Brute can bail out of a jet. In an armoured-car hijacking the
   guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once
   nobody is standing over it, the driver gets it out of there.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.

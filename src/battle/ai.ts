@@ -1,7 +1,7 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, arrivalError, dist, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
+  actionsFor, alive, approachFor, approachAndAct, dist, driveToward, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
   moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
@@ -149,14 +149,14 @@ function bestAttack(b: Battle, u: Unit): ActionDef | null {
 /**
  * Head toward the goal along a real route (around buildings, through doors,
  * possibly over several turns), stopping early once in range with a clear shot.
- * A vehicle stops where its riders' longest reach will tell once they're out.
  */
-function advance(b: Battle, u: Unit, a = bestAttack(b, u)): BattleEvent[] {
+function advance(b: Battle, u: Unit): BattleEvent[] {
   if (u.moveLeft < 1) return [];
   const goal = goalFor(b, u);
   if (!goal) return [];
   const g = { x: Math.round(goal.x), y: Math.round(goal.y) };
   const d = dist(u, g);
+  const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   const range = a && goal.visible ? a.range : 1;
   const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g));
@@ -167,14 +167,11 @@ function advance(b: Battle, u: Unit, a = bestAttack(b, u)): BattleEvent[] {
   if (!route) return [];
   const walked = walkPath(b.city, prof, route, u.moveLeft, inPosition);
   // Back up along the walk until there's somewhere free to stand, out of the fire if we can help it.
-  // A vehicle needs room for all of it, facing the way it came in.
-  const vehicle = u.kind === 'vehicle';
   for (const careful of [true, false]) {
     for (let i = walked.cells.length - 1; i > 0; i--) {
       const c = walked.cells[i];
-      if ((!vehicle && standError(b, u, c.x, c.y)) || (careful && hazardAt(b, c.x, c.y))) continue;
+      if (standError(b, u, c.x, c.y) || (careful && hazardAt(b, c.x, c.y))) continue;
       const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
-      if (vehicle && arrivalError(b, u, c, r)) continue;
       return moveUnit(b, u, c, r);
     }
   }
@@ -191,11 +188,16 @@ function tryAct(b: Battle, u: Unit): BattleEvent[] | null {
   }
 }
 
-/** Drive whoever is aboard toward the fight. */
+/**
+ * Drive whoever is aboard toward the fight, to stop where the longest reach among them will tell once they're out;
+ * or with nobody to go after, pull up.
+ */
 function drive(b: Battle, v: Unit): BattleEvent[] {
   const attacks = riders(b, v).map((r) => bestAttack(b, r)).filter((a): a is ActionDef => !!a);
   if (!attacks.length) return [];
-  return advance(b, v, attacks.reduce((x, y) => (y.range > x.range ? y : x)));
+  const goal = goalFor(b, v);
+  const reach = goal?.visible ? attacks.reduce((x, y) => (y.range > x.range ? y : x)).range : 1;
+  return driveToward(b, v, goal ? { x: Math.round(goal.x), y: Math.round(goal.y) } : { x: v.x, y: v.y }, reach);
 }
 
 /** Until they notice the heroes, villains get on with the job: if it's a vehicle they're after, they keep at it. */

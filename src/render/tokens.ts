@@ -195,6 +195,8 @@ export interface VehicleStyle {
   dim?: boolean;
   /** Burnt out: drawn dark, where it was wrecked. */
   wreck?: boolean;
+  /** Up in the air: its shadow falls on the ground below. */
+  lifted?: boolean;
   now?: number;
 }
 
@@ -412,6 +414,16 @@ function drawBody(ctx: CanvasRenderingContext2D, x: number, y: number, s: Vehicl
   const L = s.len;
   const W = s.wid;
   if (Math.max(L, W) < 1) return;
+  if (s.lifted) {
+    ctx.save();
+    ctx.globalAlpha = (s.alpha ?? 1) * 0.35;
+    ctx.translate(x + Math.max(4, L * 0.25), y + Math.max(6, L * 0.35));
+    ctx.rotate(s.angle);
+    vehiclePath(ctx, s.shape, L, W);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.save();
   ctx.globalAlpha = (s.alpha ?? 1) * (s.wreck ? 0.75 : 1);
   ctx.translate(x, y);

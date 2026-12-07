@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { aiTurn, runUnit } from '../src/battle/ai';
 import { findPath, stepCost } from '../src/battle/nav';
 import {
-  EXIT_STEP, actionsFor, approachAndAct, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction, endTurn,
-  findStandable, getOut, guarded, hearingRange, moveProfile, moveUnit, occupant, reachDist, riders, routeTo, standError, targetError,
-  unitStats, visibleTo,
+  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
+  driveOptions, driveToward, endTurn, findStandable, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
+  occupant, reachDist, riders, routeTo, speedOf, standError, targetError, unitStats, visibleTo,
   type Ride,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type P, type Unit } from '../src/battle/types';
@@ -41,10 +41,10 @@ function convoy(rides: Ride[], squad?: Hero[], enemy?: Hero[]): Battle {
 
 const vehicles = (b: Battle) => b.units.filter((u) => u.kind === 'vehicle');
 
-/** Somewhere `v` can get to this turn, about `d` metres away. */
+/** Somewhere `v` can get to this turn, about `d` metres away: straight ahead if it can. */
 function destination(b: Battle, v: Unit, d: number): P {
   for (let k = 0; k < 32; k++) {
-    const a = (k / 32) * Math.PI * 2;
+    const a = (v.facing ?? 0) + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * ((2 * Math.PI) / 32);
     const p = findStandable(b, v, v.x + Math.cos(a) * d, v.y + Math.sin(a) * d, 8);
     if (p && routeTo(b, v, p)) return p;
   }
@@ -119,8 +119,10 @@ describe('vehicles', () => {
     const [car] = vehicles(b);
     const crew = riders(b, car);
     expect(crew[0].moveLeft).toBe(unitStats(crew[0]).move);
-    const to = destination(b, car, 70);
+    // Close enough to get going and stop again within the round.
+    const to = destination(b, car, 15);
     moveUnit(b, car, to);
+    expect(speedOf(car)).toBe(0);
     expect([car.x, car.y]).toEqual([to.x, to.y]);
     for (const u of crew) {
       expect([u.x, u.y]).toEqual([to.x, to.y]);
@@ -297,13 +299,178 @@ describe('vehicles', () => {
     const foe = b.units.find((u) => u.team === 1)!;
     const before = dist(car, foe);
     runUnit(b, car);
-    expect(dist(car, foe)).toBeLessThan(before - 50);
+    // From a standstill it can't get far in one round.
+    expect(dist(car, foe)).toBeLessThan(before - 15);
     for (const u of riders(b, car)) expect([u.x, u.y]).toEqual([car.x, car.y]);
     // A whole AI turn for a squad that came by car: the car drives, nobody runs off on foot.
     endTurn(b);
     beginTurn(b, 0);
     const ev = [...aiTurn(b, 0)].flat();
     expect(ev.some((e) => e.t === 'move' && e.id === car.id)).toBe(true);
+  });
+});
+
+describe('momentum', () => {
+  /** A squad of one in `model`, already doing `speed` m/s along the street it's parked on. */
+  function moving(model: VehicleModel, speed: number, rider?: Hero): { b: Battle; v: Unit } {
+    const b = convoy([ride(model)], [rider ?? person('Rock', [['Brute', 5, '山']])]);
+    const v = vehicles(b)[0];
+    v.speed = speed;
+    return { b, v };
+  }
+  const ahead = (e: { x: number; y: number }, h0: number, x0: number, y0: number) => (e.x - x0) * Math.cos(h0) + (e.y - y0) * Math.sin(h0);
+
+  it("nothing gets up to speed in one round, and nothing at speed can stop dead or double back", () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    // From a standstill a car gets about as far as it can accelerate in four seconds: ½ × 4 m/s² × (4 s)².
+    const still = driveOptions(b, car);
+    expect(still.radius).toBeLessThanOrEqual(34);
+    expect(still.ends.some((e) => Math.abs(e.v) <= 0.5)).toBe(true);
+    // At 90 km/h it ends the round somewhere ahead, and needs 39 m to stop.
+    car.speed = 25;
+    const h0 = car.facing!;
+    const fast = driveOptions(b, car);
+    expect(fast.radius).toBeGreaterThan(80);
+    for (const e of fast.ends) {
+      expect(ahead(e, h0, car.x, car.y)).toBeGreaterThan(20);
+      if (Math.abs(e.v) <= 0.5) expect(Math.hypot(e.x - car.x, e.y - car.y)).toBeGreaterThan(25);
+    }
+    // And can't get to somewhere just beside it.
+    expect(routeTo(b, car, { x: car.x + Math.round(Math.cos(h0 + Math.PI / 2) * 6), y: car.y + Math.round(Math.sin(h0 + Math.PI / 2) * 6) })).toBeNull();
+  });
+
+  it('a jet takes rounds to get up to speed, and needs kilometres to stop', () => {
+    const { b, v } = moving('vtol', 0);
+    expect(driveOptions(b, v).radius).toBeLessThan(130);
+    v.speed = 250;
+    const o = driveOptions(b, v);
+    expect(Math.min(...o.ends.map((e) => Math.hypot(e.x - v.x, e.y - v.y)))).toBeGreaterThan(800);
+  });
+
+  it('drives end with it going however fast it was going there, and the next round starts from that', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const h0 = car.facing!;
+    const to = { x: car.x + Math.round(Math.cos(h0) * 28), y: car.y + Math.round(Math.sin(h0) * 28) };
+    const slow = routeTo(b, car, to, 'slow') as { end: { v: number } } | null;
+    const quick = routeTo(b, car, to, 'fast') as { end: { v: number } } | null;
+    expect(slow).not.toBeNull();
+    expect(quick!.end.v).toBeGreaterThan(slow!.end.v + 5);
+    moveUnit(b, car, to, quick as never);
+    expect(speedOf(car)).toBeGreaterThan(10);
+    endTurn(b);
+    beginTurn(b, 0);
+    // Already going, it gets further this round than it could from a standstill.
+    expect(driveOptions(b, car).radius).toBeGreaterThan(50);
+  });
+
+  it("if you don't drive it, it carries on the way it was going, and if something's in the way it crashes", () => {
+    const { b, v } = moving('car', 20);
+    const h0 = v.facing!;
+    const from = { x: v.x, y: v.y };
+    endTurn(b);
+    const went = (v.x - from.x) * Math.cos(h0) + (v.y - from.y) * Math.sin(h0);
+    if (!b.log.join('\n').includes('crashes')) {
+      expect(went).toBeGreaterThan(70);
+      expect(speedOf(v)).toBe(20);
+    }
+    // Now point it at a building, close up.
+    const bd = buildingsInRect(v.x - 300, v.y - 300, v.x + 300, v.y + 300, b.worldSeed).find((x) => x.x1 - x.x0 > 8 && x.y1 - x.y0 > 8)!;
+    const y = Math.floor((bd.y0 + bd.y1) / 2);
+    const spot = findStandable(b, v, bd.x0 - 15, y, 6)!;
+    v.x = spot.x;
+    v.y = spot.y;
+    v.facing = 0;
+    v.speed = 20;
+    v.moveLeft = 1;
+    v.team = 0;
+    const hits = b.city.hits.length;
+    beginTurn(b, 1);
+    expect(b.log.join('\n')).toContain('crashes at');
+    expect(speedOf(v)).toBe(0);
+    expect(v.x).toBeLessThan(bd.x0);
+    expect(v.health).toBeLessThan(1);
+    expect(b.city.hits.length).toBeGreaterThan(hits);
+  });
+
+  it("can't be got into or stepped out of at speed: jumping out throws you along the road and hurts", () => {
+    const { b, v } = moving('car', 20);
+    const rock = riders(b, v)[0];
+    const walker = person('Late', [['Blaster', 3, '火']]);
+    void walker;
+    expect(() => getOut(b, rock)).toThrow(/too fast/);
+    expect(boardError(b, { ...rock, aboard: undefined, id: 'other' }, v)).toMatch(/too fast/);
+    const risk = jumpRisk(v);
+    expect(risk.hurt).toBeCloseTo(0.2 * 20 * 20);
+    expect(risk.dist).toBeGreaterThan(25);
+    const hp = hpOf(rock);
+    jumpOut(b, rock);
+    expect(rock.aboard).toBeUndefined();
+    expect(hp - hpOf(rock)).toBeGreaterThan(risk.hurt * 0.99);
+    expect(rock.moveLeft).toBe(0);
+    expect(occupant(b, rock.x, rock.y)).toBe(rock);
+    const h0 = v.facing!;
+    expect((rock.x - v.x) * Math.cos(h0) + (rock.y - v.y) * Math.sin(h0)).toBeGreaterThan(2);
+    // Slow enough, and you just step out unhurt.
+    const calm = moving('car', SAFE_EXIT - 1);
+    const sam = riders(calm.b, calm.v)[0];
+    const before = hpOf(sam);
+    getOut(calm.b, sam);
+    expect(hpOf(sam)).toBe(before);
+  });
+
+  it("riders can't jump into the fight from a speeding car: the Auto waits for it to stop", () => {
+    const { b, v } = moving('car', 20, person('Spark', [['Blaster', 4, '火']]));
+    const spark = riders(b, v)[0];
+    const wall = b.units.find((u) => u.team === 1)!;
+    const spot = findStandable(b, wall, v.x + 12, v.y + 12, 8)!;
+    wall.x = spot.x;
+    wall.y = spot.y;
+    const blast = actionsFor(b, spark).find((a) => a.kind === 'ranged')!;
+    expect(() => approachAndAct(b, spark, blast, { unit: wall })).toThrow();
+    expect(runUnit(b, spark)).toEqual([]);
+    expect(spark.aboard).toBe(v.id);
+  });
+
+  it('a car with nobody in it rolls to a stop; an aircraft with nobody flying it comes down', () => {
+    const { b, v } = moving('car', 10);
+    for (const r of riders(b, v)) jumpOut(b, r);
+    endTurn(b);
+    if (!b.log.join('\n').includes('crashes')) {
+      expect(b.log.join('\n')).toContain('rolls on with nobody at the wheel');
+      expect(speedOf(v)).toBeCloseTo(10 - 1.5 * 4);
+    }
+    const sky = moving('helicopter', 30);
+    for (const r of riders(sky.b, sky.v)) jumpOut(sky.b, r);
+    endTurn(sky.b);
+    expect(sky.v.down).toBe(true);
+    expect(sky.b.log.join('\n')).toContain('comes down');
+  });
+
+  it('an aircraft in the air is over everything and covers nothing on the ground; set down, it does', () => {
+    const { b, v } = moving('helicopter', 30);
+    expect(occupant(b, v.x, v.y)).toBeUndefined();
+    expect(standError(b, v, v.x, v.y)).toBeNull();
+    v.speed = 0;
+    expect(occupant(b, v.x, v.y)).toBe(v);
+  });
+
+  it('on Auto it builds up speed toward the fight and pulls up in time to let everyone out', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const foe = b.units.find((u) => u.team === 1)!;
+    const goal = { x: foe.x, y: foe.y };
+    const top: number[] = [];
+    for (let round = 0; round < 14; round++) {
+      car.moveLeft = 1;
+      driveToward(b, car, goal, 15);
+      top.push(speedOf(car));
+      if (Math.abs(speedOf(car)) <= SAFE_EXIT && dist(car, goal) <= 40) break;
+    }
+    expect(Math.max(...top)).toBeGreaterThan(15);
+    expect(Math.abs(speedOf(car))).toBeLessThanOrEqual(SAFE_EXIT);
+    expect(dist(car, goal)).toBeLessThanOrEqual(40);
   });
 });
 
