@@ -161,6 +161,36 @@ describe('buildings in battle', () => {
     expect(targetError(b, u, blast, { unit: v })).toBe('No line of sight');
   });
 
+  it('Blasters step round a corner for a clear shot', () => {
+    const b = createBattle({ worldSeed: SEED, seed: 7, center: { x: 3_000, y: 3_000 }, player: [{ hero: H('Gunner', P('Blaster', 3)) }], enemy: [{ hero: H('Target', P('Striker', 3)) }] });
+    const [u, v] = b.units;
+    // A building with open ground all along its north side.
+    const open = (x: number, y: number) => b.city.cell(x, y).kind === 'open' && !b.city.isWater(x, y);
+    let bd: Building | undefined;
+    for (let bx = 25; bx < 40 && !bd; bx++) {
+      for (let by = 25; by < 40 && !bd; by++) {
+        for (const c of buildingsInBlock(bx, by, SEED)) {
+          if (c.x1 - c.x0 < 20) continue;
+          let clear = open(c.x0 - 2, c.y0) && open(c.x0 - 2, c.y0 + 1) && open(c.x0 - 2, c.y0 + 2);
+          for (let x = c.x0 - 3; x <= c.x1 + 3 && clear; x++) for (let y = c.y0 - 4; y < c.y0; y++) clear &&= open(x, y);
+          if (clear) bd = c;
+        }
+      }
+    }
+    if (!bd) throw new Error('no building found');
+    // Off the north-east corner, with the building between them; a few steps north clears it.
+    place(v, bd.x1 + 3, bd.y0 - 3);
+    place(u, bd.x0 - 2, bd.y0 + 2);
+    v.revealed = 1; // spotted by someone else
+    const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
+    expect(targetError(b, u, blast, { unit: v })).toBe('No line of sight');
+    const at = approachFor(b, u, blast, v)!;
+    expect(at).not.toBeNull();
+    expect(at.path!.cost).toBeLessThanOrEqual(3);
+    moveUnit(b, u, at, at.path);
+    expect(targetError(b, u, blast, { unit: v })).toBeNull();
+  });
+
   it('Brutes punch holes in walls', () => {
     const { b, u, bd, my } = setup(H('Wrecker', P('Brute', 6)), H('B', P('Blaster', 3)));
     place(u, bd.x0 - 1, my);

@@ -8,7 +8,8 @@ import { cityToday, liveCraters } from '../campaign/damage';
 import { placeName } from '../campaign/places';
 import {
   ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, canCarry, fitToFight, hireHuman, kitFor, rosterThinker,
-  save, settleKit, sightingSignature, type Campaign, type CitySighting, type Hire, type KitRef, type ThreatSighting,
+  save, settleKit, sightingSignature, spotBoost, type Campaign, type CitySighting, type Hire, type KitRef, type RecruitSighting,
+  type ThreatSighting,
 } from '../campaign/state';
 import {
   factionById, factionMembers, inCustody, isLeader, laidUp, onJob, turfRadius, villainById, type NewsItem, type Villain,
@@ -22,8 +23,8 @@ import { drawToken } from '../render/tokens';
 import { heroCard, powerChip } from './cards';
 import { clear, h, modal, toast } from './dom';
 
-/** A sighting is noticed once its presence circle spans this many pixels. */
-const DETECT_PX = 9;
+/** A sighting's presence circle is drawn once it spans this many pixels. */
+const PRESENCE_PX = 9;
 
 export interface HubHooks {
   startBattle(s: ThreatSighting, squad: Hero[]): void;
@@ -67,12 +68,9 @@ export class HubScreen implements Scene {
     if (this.view.scene === this) this.view.scene = null;
   }
 
-  private detectBoost(): number {
-    return 1 + rosterThinker(this.c) / 3;
-  }
-
-  private detectable(s: CitySighting): boolean {
-    return (sightingSignature(s) / this.view.cam.mpp) * this.detectBoost() >= DETECT_PX;
+  /** Is this sighting's presence big enough to show at this zoom? Only for looks: it doesn't find anything. */
+  private presenceShows(s: CitySighting): boolean {
+    return (sightingSignature(s) / this.view.cam.mpp) * spotBoost(this.c) >= PRESENCE_PX;
   }
 
   /** The city's unrepaired damage as it stands today. */
@@ -96,29 +94,9 @@ export class HubScreen implements Scene {
   }
 
   onViewChange(): void {
-    this.discover();
     const lvl = this.view.gridLevel().level;
     for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
       btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
-    }
-  }
-
-  /** Anything on screen whose presence is big enough at this zoom gets found. */
-  private discover(): void {
-    const cam = this.view.cam;
-    let found = 0;
-    for (const s of this.c.sightings) {
-      if (s.found) continue;
-      const x = cam.sx(s.x);
-      const y = cam.sy(s.y);
-      if (x < 0 || y < 0 || x > cam.w || y > cam.h || !this.detectable(s)) continue;
-      s.found = true;
-      found++;
-      toast(s.kind === 'recruit' ? `Spotted a cape: ${s.hero.name} (tier ${heroTier(s.hero)})` : `Threat spotted: ${s.threat.name} (threat ${s.threat.tier})`, s.kind === 'recruit' ? 'good' : 'warn');
-    }
-    if (found) {
-      save(this.c);
-      this.renderList();
     }
   }
 
@@ -134,14 +112,14 @@ export class HubScreen implements Scene {
     drawToken(ctx, cam.sx(0), cam.sy(0), { r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: 'HQ' });
     this.placed = [];
     for (const s of this.c.sightings) {
-      const detect = this.detectable(s);
-      if (!s.found && !detect) continue;
+      if (!s.found) continue;
+      const loud = this.presenceShows(s);
       const x = cam.sx(s.x);
       const y = cam.sy(s.y);
       if (x < -500 || y < -500 || x > cam.w + 500 || y > cam.h + 500) continue;
       const threat = s.kind === 'threat';
       const color = threat ? '#ff4d5e' : ELEMENT_INFO[s.hero.powers[0].element].color;
-      if (detect) {
+      if (loud) {
         const sig = Math.min(600, sightingSignature(s) / cam.mpp);
         const pulse = 0.5 + 0.5 * Math.sin(now / 500 + s.x);
         ctx.beginPath();
@@ -161,7 +139,7 @@ export class HubScreen implements Scene {
         badge: threat ? `T${s.threat.tier}` : `${heroTier(s.hero)}`,
         selected: s === this.selected,
         label: zoomedIn || s === this.selected ? (threat ? s.threat.name : s.hero.name) : undefined,
-        alpha: detect ? 1 : 0.7,
+        alpha: loud ? 1 : 0.7,
         now,
       });
       this.placed.push({ s, sx: x, sy: y });
@@ -298,9 +276,9 @@ export class HubScreen implements Scene {
     const recruits = found.filter((s) => s.kind === 'recruit').sort((a, b) => (a.kind === 'recruit' && b.kind === 'recruit' ? heroTier(b.hero) - heroTier(a.hero) : 0));
     el.append(
       h('div', { class: 'panel-title' }, 'Sightings'),
-      h('div', { class: 'muted small' }, `Big powers are visible from across the region; weak or stealthy capes only show up when you zoom in close.${rosterThinker(this.c) ? ` Your Thinker (${rosterThinker(this.c)}) widens the search.` : ''}`),
+      h('div', { class: 'muted small' }, `Loud powers are spotted the day they turn up; weak or stealthy capes can take days to find, or slip by unnoticed.${rosterThinker(this.c) ? ` Your Thinker (${rosterThinker(this.c)}) widens the search.` : ''}`),
     );
-    if (!found.length) el.append(h('div', { class: 'hint' }, 'Nothing spotted yet. Scroll in on the city to search.'));
+    if (!found.length) el.append(h('div', { class: 'hint' }, 'Nothing spotted yet. Let a day pass and look again.'));
     if (threats.length) el.append(h('div', { class: 'list-head' }, 'Threats'));
     for (const s of threats) {
       const f = factionById(this.c, s.factionId);
@@ -358,7 +336,7 @@ export class HubScreen implements Scene {
     this.renderCard();
     if (fly) {
       const sig = sightingSignature(s);
-      const mpp = Math.min(this.view.cam.mpp, Math.max(1, (sig * this.detectBoost()) / (DETECT_PX * 2.5)));
+      const mpp = Math.min(this.view.cam.mpp, Math.max(1, (sig * spotBoost(this.c)) / (PRESENCE_PX * 2.5)));
       void this.view.flyTo({ x: s.x, y: s.y, mpp });
     }
   }
@@ -453,11 +431,15 @@ export class HubScreen implements Scene {
   }
 
   private nextDay(): void {
-    advanceDay(this.c);
+    const spotted = advanceDay(this.c);
     if (this.selected && !this.c.sightings.includes(this.selected)) this.selected = null;
     save(this.c);
     const today = this.c.news.filter((n) => n.day === this.c.day);
-    toast(`Day ${this.c.day}.${today.length ? '' : ' New sightings may have appeared.'}`);
+    const threats = spotted.filter((s): s is ThreatSighting => s.kind === 'threat');
+    const capes = spotted.filter((s): s is RecruitSighting => s.kind === 'recruit');
+    toast(`Day ${this.c.day}.${spotted.length ? '' : ' Nothing new spotted.'}`);
+    if (threats.length) toast(`Threat${threats.length > 1 ? 's' : ''} spotted: ${threats.map((s) => `${s.threat.name} (threat ${s.threat.tier})`).join(', ')}`, 'warn');
+    if (capes.length) toast(`Spotted ${capes.length > 1 ? 'capes' : 'a cape'}: ${capes.map((s) => `${s.hero.name} (tier ${heroTier(s.hero)})`).join(', ')}`, 'good');
     for (const n of today.slice(-3)) toast(n.text, n.tone === 'good' ? 'good' : n.tone === 'bad' ? 'warn' : 'info', 5000);
     this.render();
   }

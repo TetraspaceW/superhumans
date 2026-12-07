@@ -84,6 +84,11 @@ export const MAX_KIT = 2;
 export const ARMOURY = 'armoury';
 /** Share of max HP a cape gets back each day. */
 const HEAL_PER_DAY = 0.25;
+/**
+ * A presence that reaches this far (about a rating-4 cape's) is spotted the day it turns up. Quieter ones are less
+ * likely to be spotted each day, in proportion.
+ */
+export const SPOT_RANGE = 500;
 const SAVE_KEY = 'superhumans-save-v1';
 
 export function campaignRng(c: Campaign): Rng {
@@ -113,7 +118,7 @@ export function rosterThinker(c: Campaign): number {
 /** Can this cape fight today? */
 export const fitToFight = (c: Campaign, h: Hero): boolean => (h.outUntil ?? 0) <= c.day;
 
-/** How far away a sighting can be noticed, before zoom thresholds. */
+/** How far away a sighting can be noticed, before a Thinker's help. */
 export function sightingSignature(s: CitySighting): number {
   const heroes = s.kind === 'recruit' ? [s.hero] : s.threat.members;
   let best = 0;
@@ -124,6 +129,20 @@ export function sightingSignature(s: CitySighting): number {
     best = Math.max(best, sig);
   }
   return best;
+}
+
+/** How much further than their signature the team notices things, with the best Thinker on the roster. */
+export const spotBoost = (c: Campaign): number => 1 + rosterThinker(c) / 3;
+
+/**
+ * The city is searched as days pass, not as you look around the map: everything not yet spotted gets a chance to be,
+ * the louder the likelier. Returns what turned up.
+ */
+function spot(c: Campaign, rng: Rng): CitySighting[] {
+  const reach = spotBoost(c) / SPOT_RANGE;
+  const spotted = c.sightings.filter((s) => !s.found && rng.chance(sightingSignature(s) * reach));
+  for (const s of spotted) s.found = true;
+  return spotted;
 }
 
 function addRecruit(c: Campaign, rng: Rng): void {
@@ -169,6 +188,7 @@ export function populateCity(c: Campaign): void {
   for (let i = 0; i < 7; i++) addRecruit(c, rng);
   for (let i = 0; i < 4; i++) addThreat(c, rng);
   for (let i = 0; i < HIRE_BOARD; i++) addHire(c, rng);
+  spot(c, rng);
 }
 
 /** Everyone heals a little each day; capes who went down are back on their feet once their time is up. */
@@ -182,7 +202,8 @@ function mend(c: Campaign): void {
   }
 }
 
-export function advanceDay(c: Campaign): void {
+/** Let a day pass. Returns the sightings spotted that day. */
+export function advanceDay(c: Campaign): CitySighting[] {
   c.day++;
   const rng = campaignRng(c);
   for (const s of c.sightings) if (s.kind === 'threat' && s.expires < c.day) jobSucceeded(c, rng, s);
@@ -197,6 +218,7 @@ export function advanceDay(c: Campaign): void {
   if (!c.sightings.some((s) => s.kind === 'threat')) addThreat(c, rng);
   c.forHire = c.forHire.filter((x) => x.expires >= c.day);
   for (let i = c.forHire.length; i < HIRE_BOARD; i++) if (rng.chance(0.5)) addHire(c, rng);
+  return spot(c, rng);
 }
 
 // ------------------------------------------------------------------ kit

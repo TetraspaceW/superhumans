@@ -6,8 +6,8 @@ import { generateHero, generatePower, generateThreat, heroTier, type Hero } from
 import { acceptDefector, resolveBattle, type ScarBase } from '../src/campaign/aftermath';
 import { cityToday, emptyDamage, liveCraters, liveFields, liveHits, recordDamage, repairCity, repairDays } from '../src/campaign/damage';
 import {
-  advanceDay, allKit, buyGear, canCarry, hireHuman, kitFor, newCampaign, parseSave, populateCity, settleKit, starterChoices,
-  type Campaign, type ThreatSighting,
+  SPOT_RANGE, advanceDay, allKit, buyGear, canCarry, hireHuman, kitFor, newCampaign, parseSave, populateCity, settleKit,
+  sightingSignature, spotBoost, starterChoices, type Campaign, type CitySighting, type ThreatSighting,
 } from '../src/campaign/state';
 import { factionById, factionMembers, inCustody, villainById } from '../src/campaign/underworld';
 import { buildingsInBlock, type Building } from '../src/world/city';
@@ -89,6 +89,47 @@ describe('underworld', () => {
     const mean = tiers.reduce((a, b) => a + b, 0) / tiers.length;
     expect(mean).toBeGreaterThan(2.5);
     expect(mean).toBeLessThan(6.5);
+  });
+});
+
+describe('sightings', () => {
+  it('are spotted as days pass: loud ones the day they turn up, quiet ones in time or not at all', () => {
+    const c = campaign(8);
+    const loud = (s: CitySighting) => sightingSignature(s) * spotBoost(c) >= SPOT_RANGE;
+    for (const s of c.sightings) if (loud(s)) expect(s.found).toBe(true);
+    const quiet = new Map<string, boolean>();
+    for (let d = 0; d < 60; d++) {
+      const before = new Set(c.sightings.filter((s) => s.found).map((s) => s.id));
+      const spotted = advanceDay(c);
+      expect(spotted.map((s) => s.id).sort()).toEqual(c.sightings.filter((s) => s.found && !before.has(s.id)).map((s) => s.id).sort());
+      for (const s of c.sightings) {
+        if (loud(s)) expect(s.found).toBe(true);
+        else quiet.set(s.id, s.found);
+      }
+    }
+    const found = [...quiet.values()].filter(Boolean).length;
+    expect(found).toBeGreaterThan(0);
+    expect(found).toBeLessThan(quiet.size);
+  });
+
+  it('a Thinker on the roster spots more', () => {
+    const share = (thinker: boolean) => {
+      let found = 0;
+      let all = 0;
+      for (const seed of [31, 32, 33]) {
+        const c = campaign(seed);
+        if (thinker) c.roster.push(generateHero(makeRng(seed), 4, { cls: 'Thinker' }));
+        const ever = new Map<string, boolean>();
+        for (let d = 0; d < 30; d++) {
+          advanceDay(c);
+          for (const s of c.sightings) ever.set(s.id, s.found);
+        }
+        found += [...ever.values()].filter(Boolean).length;
+        all += ever.size;
+      }
+      return found / all;
+    };
+    expect(share(true)).toBeGreaterThan(share(false));
   });
 });
 
