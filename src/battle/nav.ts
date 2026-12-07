@@ -388,6 +388,20 @@ export function flood(city: CityState, prof: MoveProfile, a: P, maxCost: number)
   return { x0, y0, size, cost };
 }
 
+/** Every cell reachable within maxCost, cheapest first (ties: nearest first). Movers can reach every cell in range. */
+export function reachable(city: CityState, prof: MoveProfile, a: P, maxCost: number): P[] {
+  const R = Math.floor(maxCost);
+  const out: (P & { k: number })[] = [];
+  const f = prof.fly ? null : flood(city, prof, a, R);
+  for (let dy = -R; dy <= R; dy++) {
+    for (let dx = -R; dx <= R; dx++) {
+      const c = f ? f.cost[(dy + R) * f.size + dx + R] : Math.max(Math.abs(dx), Math.abs(dy));
+      if (c >= 0) out.push({ x: a.x + dx, y: a.y + dy, k: c * 1e6 + dx * dx + dy * dy });
+    }
+  }
+  return out.sort((p, q) => p.k - q.k);
+}
+
 /**
  * Can someone at `a` see the cell `b`? Intact walls block (doors are closed);
  * holes and collapsed buildings don't. The endpoint cells themselves never block.
