@@ -147,17 +147,32 @@ describe('crime scenes', () => {
     expect(b.scene!.alerted).toBe(true);
   });
 
-  it("civilians are nobody's target, and don't decide who wins", () => {
+  it("civilians can be targeted like normal NPCs, but don't decide who wins", () => {
     const c = campaign(7);
-    const b = heist(c, bankJob(c));
+    const b = heist(c, bankJob(c), [person('Spark', [['Blaster', 4, '火'], ['Thinker', 3, '天']])]);
     const hero = team(b, 0)[0];
     const civilian = team(b, NEUTRAL)[0];
-    for (const a of actionsFor(b, hero).filter((x) => x.target !== 'self' && x.target !== 'point')) {
-      expect(targetError(b, hero, a, { unit: civilian })).toBeTruthy();
-    }
+    // Stand next to the civilian so line of sight and melee/ranged reach are clear.
+    const spot = findStandable(b, hero, civilian.x + 1, civilian.y, 4)!;
+    Object.assign(hero, spot);
+    const analyze = actionsFor(b, hero).find((x) => x.kind === 'analyze')!;
+    expect(targetError(b, hero, analyze, { unit: civilian })).toBeNull();
+    doAction(b, hero, analyze, { unit: civilian });
+    expect(civilian.analyzed).toBe(true);
+    expect(b.log.some((l) => l.includes('analyzes') && l.includes('no powers'))).toBe(true);
+
+    // Direct attacks work on civilians and attribute the harm to the attacker's side.
+    hero.acted = false;
+    const blast = actionsFor(b, hero).find((x) => x.kind === 'ranged')!;
+    expect(targetError(b, hero, blast, { unit: civilian })).toBeNull();
+    doAction(b, hero, blast, { unit: civilian });
+    expect(civilian.down).toBe(true);
+    expect(civilian.harmedBy).toBe(0);
+
+    // Remaining civilians still don't decide who wins.
     for (const u of team(b, 1)) u.down = true;
     expect(checkWinner(b)).toBe(0);
-    for (const u of team(b, NEUTRAL)) expect(u.down).toBe(false);
+    expect(team(b, NEUTRAL).filter((u) => !u.down).length).toBeGreaterThan(0);
   });
 
   it('hostages stay put while guarded, then run for it and get clear', () => {

@@ -436,7 +436,6 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   }
   const v = t.unit;
   if (!v || v.down) return 'Pick a target';
-  if (v.kind === 'civilian') return 'Civilians are not part of this';
   if (a.target === 'enemy' && v.team === u.team) return 'Pick an enemy';
   if (a.target === 'ally' && v.team !== u.team) return 'Pick an ally';
   if (a.target === 'other' && v === u) return 'Pick someone else';
@@ -962,7 +961,8 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       for (const p of v.powers) v.known.add(p.id);
       addStatus(v, { kind: 'exposed', turns: 2, value: analyzeBonus(a.rating) });
       ev.push({ t: 'status', id: v.id, text: 'Analyzed', color: '#ffd76a' });
-      log(b, ev, `${u.name} analyzes ${v.name}: ${v.powers.map(powerTitle).join(', ')}.`, u.id, v.id);
+      const list = v.powers.length ? v.powers.map(powerTitle).join(', ') : 'no powers';
+      log(b, ev, `${u.name} analyzes ${v.name}: ${list}.`, u.id, v.id);
       break;
     }
     case 'suppress': {
@@ -991,6 +991,8 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         v.known.add(src.id);
         ev.push({ t: 'status', id: u.id, text: `Mimics ${src.cls}`, color: '#c9a6ff' });
         log(b, ev, `${u.name} copies ${v.name}'s ${src.cls} power as ${powerTitle(u.mimic)}.`, u.id, v.id);
+      } else {
+        log(b, ev, `${u.name} finds no powers to copy from ${v.name}.`, u.id, v.id);
       }
       break;
     }

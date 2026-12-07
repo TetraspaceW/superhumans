@@ -5,7 +5,7 @@ import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
   actionsFor, approachAndAct, approachFor, beginTurn, canBreakWalls, classSymbol, doAction, effectivePowers, endTurn,
-  findStandable, groundAt, guarded, hpOf, isFoe, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError,
+  findStandable, groundAt, guarded, hpOf, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError,
   unitById, unitStats, visibleTo,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
@@ -549,7 +549,7 @@ export class BattleScreen implements Scene {
       return;
     }
     if (target) {
-      if (!mine || !isFoe(u, target)) this.select(target);
+      if (!mine || target.team === u.team) this.select(target);
       else this.autoAttack(target);
       return;
     }
@@ -1267,7 +1267,7 @@ export class BattleScreen implements Scene {
     if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
     else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
     const sel = this.selected;
-    if (sel && isFoe(sel, u) && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
+    if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
       const key = `${sel.id}:${u.id}:${this.b.version}:${sel.moveLeft}`;
       if (this.hintCache?.key !== key) {
         const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u));

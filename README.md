@@ -50,7 +50,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
   waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the
   hostages huddled round a guard and goons on the doors, and your squad arrives from down the street. They get on with
-  the job until they see you or hear a fight. Civilians are a third side: nobody can target them, but blasts, quakes,
+  the job until they see you or hear a fight. Civilians are a third side: they can be targeted like any other NPC, and blasts, quakes,
   fire and collapsing buildings hurt them. Hostages stay put while a villain is within 12 m; bystanders, and hostages
   nobody is guarding, run for it and are safe once they're outside and clear of the villains. Each civilian brought out
   safe earns 10% of the job's reward, each one your side hurts costs 20%, and the ones the villains hurt make the news.
