@@ -5,7 +5,7 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { buildingsInRect } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
-import { castLine, findPath, lineOfFire, lineOfSight, type MoveProfile, type PathResult } from './nav';
+import { castLine, findPath, flood, lineOfFire, lineOfSight, reachable, type Flood, type MoveProfile, type PathResult } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from './types';
 
@@ -435,9 +435,17 @@ export interface Approach extends P {
   path: PathResult | null;
 }
 
+/** How far from where it stands `approachFor` tries every spot; beyond that it tries a grid about this many spots across. */
+const APPROACH_SEARCH = 40;
+/** Fast movers try every spot only this close, for a sidestep; the grid covers the rest of their move. */
+const APPROACH_NEAR = 10;
+/** Walkers moving at most this far flood their whole move to see which grid spots they can actually get to. */
+const APPROACH_FLOOD = 150;
+
 /**
  * Where `u` should move so that `a` can reach the target point (in range, and
  * with line of sight for ranged attacks), or null if it can't this turn.
+ * Prefers the spot that costs the least movement.
  */
 export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach | null {
   const los = a.kind === 'ranged';
@@ -445,31 +453,58 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach |
   if (fits(u.x, u.y)) return { x: u.x, y: u.y, path: null };
   const d = dist(u, tp);
   if (d - a.range > u.moveLeft) return null;
+  const prof = moveProfile(u);
+  let tries = 0;
+  // Walkers can't always get as far as the crow flies; once a grid spot is worth reaching, flood the whole move
+  // so the grid doesn't waste path searches on spots they can't get to this turn.
+  let far: Flood | undefined;
+  const reaches = (c: P): boolean => {
+    if (prof.fly || u.moveLeft > APPROACH_FLOOD) return true;
+    far ??= flood(b.city, prof, u, u.moveLeft);
+    return far.cost[(c.y - far.y0) * far.size + c.x - far.x0] >= 0;
+  };
+  const route = (c: P, known: boolean): Approach | null => {
+    if (standError(b, u, c.x, c.y) || !fits(c.x, c.y) || (!known && !reaches(c))) return null;
+    tries++;
+    const path = findPath(b.city, prof, u, c, u.moveLeft, { nodeLimit: 15_000 });
+    return path && { x: c.x, y: c.y, path };
+  };
+  // Spots within this many metres that `u` can reach for no more movement than that have been tried already.
+  let searched = -1;
+  let tried: Uint8Array | undefined;
+  const fresh = (c: P) => S.cheb(c.x, c.y, u.x, u.y) > searched || !tried![(c.y - u.y + searched) * (2 * searched + 1) + c.x - u.x + searched];
   const candidates: P[] = [];
   if (a.range <= 1) {
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (dx || dy) candidates.push({ x: tp.x + dx, y: tp.y + dy });
   } else {
-    // Straight toward the target first, then spots around it (to find a clear line of fire).
-    const k = a.range / d;
-    candidates.push({ x: Math.round(tp.x + (u.x - tp.x) * k), y: Math.round(tp.y + (u.y - tp.y) * k) });
-    for (const f of [0.95, 0.6, 0.3, 0.1]) {
-      const r = Math.max(2, Math.floor(a.range * f));
-      for (let i = 0; i < 16; i++) {
-        const ang = (i / 16) * Math.PI * 2;
-        candidates.push({ x: Math.round(tp.x + Math.cos(ang) * r), y: Math.round(tp.y + Math.sin(ang) * r) });
-      }
+    // Every spot a short move reaches, cheapest first, so a step round a corner for a clear shot isn't missed.
+    searched = Math.min(Math.floor(u.moveLeft), u.moveLeft > 2 * APPROACH_SEARCH ? APPROACH_NEAR : APPROACH_SEARCH);
+    tried = new Uint8Array((2 * searched + 1) ** 2);
+    for (const c of reachable(b.city, prof, u, searched)) {
+      tried[(c.y - u.y + searched) * (2 * searched + 1) + c.x - u.x + searched] = 1;
+      if (S.cheb(c.x, c.y, tp.x, tp.y) > a.range) continue;
+      const at = route(c, true);
+      if (at) return at;
+      if (tries >= 6) return null;
     }
+    if (u.moveLeft < searched + 1) return null;
+    // Further than that, try a grid over the ground that's both within reach and within range.
+    const m = Math.floor(u.moveLeft);
+    const r = Math.floor(a.range);
+    const x0 = Math.max(u.x - m, tp.x - r);
+    const x1 = Math.min(u.x + m, tp.x + r);
+    const y0 = Math.max(u.y - m, tp.y - r);
+    const y1 = Math.min(u.y + m, tp.y + r);
+    const step = Math.max(1, Math.ceil(Math.max(x1 - x0, y1 - y0) / APPROACH_SEARCH));
+    for (let x = x0; x <= x1; x += step) for (let y = y0; y <= y1; y += step) candidates.push({ x, y });
   }
   const options = candidates
-    .filter((c) => S.cheb(c.x, c.y, u.x, u.y) <= u.moveLeft)
+    .filter((c) => S.cheb(c.x, c.y, u.x, u.y) <= u.moveLeft && fresh(c))
     .sort((p, q) => S.cheb(p.x, p.y, u.x, u.y) - S.cheb(q.x, q.y, u.x, u.y));
-  const prof = moveProfile(u);
-  let tries = 0;
   for (const c of options) {
-    if (standError(b, u, c.x, c.y) || !fits(c.x, c.y)) continue;
-    const path = findPath(b.city, prof, u, c, u.moveLeft, { nodeLimit: 15_000 });
-    if (path) return { ...c, path };
-    if (++tries >= 6) break;
+    const at = route(c, searched < 0);
+    if (at) return at;
+    if (tries >= 6) break;
   }
   return null;
 }
