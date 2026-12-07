@@ -33,8 +33,10 @@ interface CamAnim {
   resolve: () => void;
 }
 
-/** Cells of this many pixels or more define the grid you snap to. */
-const SNAP_PX = 18;
+/** Cells of this many pixels or more define the active grid level (zoom bar and major lines). */
+const GRID_PX = 20;
+/** Cells of this many pixels or more can still be clicked individually before snapping gloms up a level. */
+const SNAP_PX = 2;
 
 export class MapView {
   readonly cam = new Camera();
@@ -85,7 +87,13 @@ export class MapView {
 
   // ------------------------------------------------------------ camera
 
-  /** Finest grid level whose cells are big enough to click. */
+  /** Finest grid level whose cells are large enough to read as the active grid. */
+  gridLevel(): GridLevel {
+    for (const g of GRID_LEVELS) if (g.size / this.cam.mpp >= GRID_PX) return g;
+    return GRID_LEVELS[GRID_LEVELS.length - 1];
+  }
+
+  /** Finest grid level whose cells are big enough to pick individually (one level finer than `gridLevel` when zoomed out). */
   snapLevel(): GridLevel {
     for (const g of GRID_LEVELS) if (g.size / this.cam.mpp >= SNAP_PX) return g;
     return GRID_LEVELS[GRID_LEVELS.length - 1];
@@ -226,14 +234,14 @@ export class MapView {
   private drawGrid(ctx: CanvasRenderingContext2D): void {
     const cam = this.cam;
     const x0 = cam.wx(0), x1 = cam.wx(cam.w), y0 = cam.wy(0), y1 = cam.wy(cam.h);
-    const snap = this.snapLevel().level;
+    const active = this.gridLevel().level;
     for (const g of GRID_LEVELS) {
       const px = g.size / cam.mpp;
       if (px < 6 || px > Math.max(cam.w, cam.h) * 4) continue;
       const fade = Math.min(1, (px - 6) / 40);
-      const major = g.level > snap;
+      const major = g.level > active;
       ctx.strokeStyle = `rgba(220,235,255,${(fade * (major ? 0.34 : 0.17)).toFixed(3)})`;
-      ctx.lineWidth = major ? 1 + Math.min(1.5, (g.level - snap) * 0.6) : 1;
+      ctx.lineWidth = major ? 1 + Math.min(1.5, (g.level - active) * 0.6) : 1;
       ctx.beginPath();
       for (let x = Math.floor(x0 / g.size) * g.size; x <= x1; x += g.size) {
         const sx = Math.round(cam.sx(x)) + 0.5;
@@ -317,7 +325,7 @@ export class MapView {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(formatMeters(nice), x, y - 8);
-    const g = this.snapLevel();
+    const g = this.gridLevel();
     ctx.fillStyle = '#9fb3c8';
     ctx.fillText(`grid ${formatMeters(g.size)} · ${g.name}`, x, y - 22);
   }

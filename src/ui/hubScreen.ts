@@ -95,7 +95,7 @@ export class HubScreen implements Scene {
 
   onViewChange(): void {
     this.discover();
-    const lvl = this.view.snapLevel().level;
+    const lvl = this.view.gridLevel().level;
     for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
       btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
     }
