@@ -180,7 +180,7 @@ export interface GearKind {
 export const GEAR: GearKind[] = [
   { name: 'Combat knife', cls: 'Striker', rating: 2, element: '天', desc: 'Short, sharp and easy to hide.' },
   { name: 'Riot baton', cls: 'Striker', rating: 2, element: '山', desc: 'Blocks as well as it hits.' },
-  { name: 'Pistol', cls: 'Blaster', rating: 2, element: '天', desc: 'Accurate enough in trained hands.' },
+  { name: 'Pistol', cls: 'Blaster', rating: 3, element: '天', desc: 'Quiet, accurate, and easy to hide.' },
   { name: 'Assault rifle', cls: 'Blaster', rating: 3, element: '山', desc: 'Suppressing fire keeps heads down.' },
   { name: 'Incendiary rifle', cls: 'Blaster', rating: 3, element: '火', desc: 'A rifle loaded with incendiary rounds.' },
   { name: 'Shock-rifle', cls: 'Blaster', rating: 3, element: '雷', desc: 'Fires tethered shock darts.' },
