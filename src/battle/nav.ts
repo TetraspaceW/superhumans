@@ -256,6 +256,11 @@ export function findPath(
             // No new cell can be reached from now on, so without the goal among those found there's no route.
             if (!partial && !found(gx, gy)) return null;
           }
+          // Searching on would only shorten routes to cells already found. Head for the one nearest the goal.
+          if (partial) {
+            const n = nearest(count, gx, gy);
+            return n ? reconstruct(city, xs, ys, par, n, gs[n]) : null;
+          }
           continue;
         }
         j = count++;
@@ -278,6 +283,22 @@ export function findPath(
     }
   }
   return partial && best !== 0 ? reconstruct(city, xs, ys, par, best, gs[best]) : null;
+}
+
+/** The node nearest (gx, gy), the cheapest to reach of any that are equally near. */
+function nearest(count: number, gx: number, gy: number): number {
+  let best = 0;
+  let bestH = Infinity;
+  let bestG = Infinity;
+  for (let j = 0; j < count; j++) {
+    const h = cheb(xs[j], ys[j], gx, gy);
+    if (h < bestH || (h === bestH && gs[j] < bestG)) {
+      best = j;
+      bestH = h;
+      bestG = gs[j];
+    }
+  }
+  return best;
 }
 
 function reconstruct(city: CityState, xs: Int32Array, ys: Int32Array, par: Int32Array, end: number, cost: number): PathResult {
