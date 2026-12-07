@@ -59,3 +59,9 @@ npm run dev          # http://localhost:5173
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
 - `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.
+- `bun scripts/bench-battles.ts 40` and `bun scripts/bench-tiles.ts 3` — time AI-vs-AI battles and terrain tile rendering.
+  Each prints a checksum of what it produced (battle logs and final positions; tile pixels), so an optimisation can be
+  checked to change nothing. Bun runs JavaScriptCore; to time what Chrome will see, bundle with `rolldown` and run under
+  Node. Timings on a busy desktop vary by ±15%, so compare runs interleaved.
+- `node scripts/profile-browser.mjs http://localhost:5173/ /tmp/sh-prof` — frame times, long tasks and CPU profiles for
+  scripted hub and battle scenarios in headless Chrome (on the real GPU; `GPU=0` for Chrome's software renderer).
