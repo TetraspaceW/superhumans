@@ -11,7 +11,7 @@ import {
   type Campaign, type ThreatSighting,
 } from './campaign/state';
 import { villainById } from './campaign/underworld';
-import { generateHero, generateThreat, type Hero } from './core/generate';
+import { generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
 import { MapView } from './render/mapview';
 import { buildingsInBlock } from './world/city';
 import { BattleScreen, type BattleOutcome } from './ui/battleScreen';
@@ -188,6 +188,7 @@ function showHelp(): void {
       'ul',
       null,
       h('li', null, h('b', null, 'City: '), 'zoom and pan to find sightings. Loud, strong capes show up from across the region; weak or stealthy ones only when you zoom in close. Recruit capes with renown; take on threats to earn it.'),
+      h('li', null, h('b', null, 'Hire: '), "ordinary humans also look for work, from street toughs and hired guns to secret agents and martial-arts masters. They have no powers, just training and kit that's rated like one. The best are tough enough to count as Brute 3–4, but they run instead of leaping and use the doors."),
       h('li', null, h('b', null, 'Battle: '), 'each unit gets one move (any distance up to its range) and one action per turn. Click ground to move — the destination snaps to whatever grid level you are viewing, so zoom out to cross a city, zoom in to step beside someone. Click an enemy to attack; if it is out of range your cape moves in first.'),
       h('li', null, h('b', null, 'Scale: '), 'ratings are logarithmic. Every two ratings is ~10× the damage and HP, and ranges grow from metres to a hundred kilometres. A 10 can only really be hurt by another 10 — or by a Trump who drags its ratings down.'),
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
@@ -202,7 +203,7 @@ function showHelp(): void {
     classes,
     h('h3', null, 'Elements — any element can go with any power'),
     elements,
-    h('p', { class: 'muted small' }, `Durability is max(2, Brute, top rating − 3), so strong capes are tough even without a Brute rating. An unpowered human has ${formatNum(hpFor(2))} HP and runs ${formatMeters(moveRange(0))} a turn.`),
+    h('p', { class: 'muted small' }, `Durability is max(2, Brute, top rating − 3), so strong capes are tough even without a Brute rating. An unpowered human has ${formatNum(hpFor(2))} HP and runs ${formatMeters(moveRange(0))} a turn; a badass trained to Brute 4 has ${formatNum(hpFor(4))} HP, but runs no faster.`),
   );
   modal(body, { wide: true });
 }
@@ -255,6 +256,7 @@ if (import.meta.env.DEV) {
       if (screen instanceof HubScreen) screen.render();
     },
     hero: (tier: number, cls?: PowerClass) => generateHero(rng, tier, { cls }),
+    human: () => generateHuman(rng),
     threat: (tier: number) => generateThreat(rng, tier),
     buildingsInBlock,
   };

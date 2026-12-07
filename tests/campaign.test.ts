@@ -192,6 +192,40 @@ describe('battle aftermath', () => {
   });
 });
 
+describe('hiring', () => {
+  it('keeps a few unpowered humans looking for work, and they move on', () => {
+    const c = campaign(5);
+    expect(c.forHire.length).toBe(4);
+    const seen = new Set(c.forHire.map((x) => x.hero.id));
+    for (let d = 0; d < 20; d++) {
+      advanceDay(c);
+      expect(c.forHire.length).toBeLessThanOrEqual(4);
+      for (const x of c.forHire) {
+        expect(x.expires).toBeGreaterThanOrEqual(c.day);
+        expect(x.hero.mook).toBe(true);
+        expect(x.cost).toBeGreaterThan(0);
+        seen.add(x.hero.id);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(8);
+  });
+
+  it('a hired human fights as an unpowered human and is laid up like anyone else', () => {
+    const c = campaign(11);
+    const hire = c.forHire[0].hero;
+    c.roster.push(hire);
+    const s = capeThreat(c);
+    const { b, base } = fight(c, s);
+    const u = b.units.find((x) => x.heroId === hire.id)!;
+    expect(u.kind).toBe('mook');
+    u.down = true;
+    u.health = 0;
+    const a = resolveBattle(c, s, b, true, base);
+    expect(a.hurt).toContain(hire);
+    expect(hire.outUntil).toBeGreaterThan(c.day);
+  });
+});
+
 describe('saves', () => {
   it('round-trips with threat members still pointing at the villain records', () => {
     const c = campaign(21);
@@ -219,5 +253,13 @@ describe('saves', () => {
     advanceDay(c);
     expect(c.day).toBe(13);
     expect(heroTier(c.roster[0])).toBeGreaterThan(0);
+  });
+
+  it('gives a save from before hiring some people looking for work', () => {
+    const c = campaign(21);
+    const { forHire: _, ...old } = c;
+    const back = parseSave(JSON.stringify(old))!;
+    expect(back.forHire.length).toBe(4);
+    for (const x of back.forHire) expect(x.hero.mook).toBe(true);
   });
 });

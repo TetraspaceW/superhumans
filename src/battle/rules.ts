@@ -68,10 +68,11 @@ export function unitStats(u: Unit): Stats {
     if (p.rating > maxRating) maxRating = p.rating;
     if (ELEMENT_INFO[p.element].aquatic) aquatic = true;
   }
-  // Strong parahumans are tougher than civilians even without a Brute rating.
+  // Strong parahumans are tougher than civilians even without a Brute rating. An unpowered human's Brute rating
+  // is training that keeps them alive in a fight; it doesn't let them leap.
   const dur =
-    u.kind === 'mook' ? 2 : u.kind === 'turret' ? Math.max(2, maxRating - 2) : Math.max(2, best.Brute, maxRating - 3);
-  const moveRating = Math.max(best.Mover, best.Brute - 2, maxRating - 4, 0);
+    u.kind === 'mook' ? Math.max(2, best.Brute) : u.kind === 'turret' ? Math.max(2, maxRating - 2) : Math.max(2, best.Brute, maxRating - 3);
+  const moveRating = u.kind === 'mook' ? best.Mover : Math.max(best.Mover, best.Brute - 2, maxRating - 4, 0);
   return {
     best,
     maxRating,
@@ -93,6 +94,7 @@ const STRUCT_MULT = { breaker: 3, melee: 1, ranged: 0.5, aoe: 6 };
 
 /** Damage a unit does to a wall it barrels into (Brutes, or Breakers in breaker state); 0 if it can't. */
 export function wallBreakPower(u: Unit): number {
+  if (u.kind === 'mook') return 0; // however tough, an unpowered human uses the door
   let r = 0;
   for (const p of effectivePowers(u)) {
     if (p.cls === 'Brute' || (p.cls === 'Breaker' && u.breaker)) r = Math.max(r, p.rating);

@@ -1039,7 +1039,7 @@ export class BattleScreen implements Scene {
     for (const u of b.units.filter((x) => x.team === 0 && !x.down)) {
       const row = h(
         'div',
-        { class: `squad-row${u === this.selected ? ' sel' : ''}${u.acted && u.moveLeft < 1 ? ' spent' : ''}${u.kind !== 'hero' ? ' minor' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
+        { class: `squad-row${u === this.selected ? ' sel' : ''}${u.acted && u.moveLeft < 1 ? ' spent' : ''}${u.kind === 'minion' || u.kind === 'turret' ? ' minor' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
         h('span', { class: 'sym', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
         h('span', { class: 'nm' }, u.name),
         hpBar(u.health),
@@ -1233,7 +1233,7 @@ function hpBar(frac: number, big = false): HTMLElement {
 }
 
 function unitSummary(u: Unit): string {
-  const kind = u.kind === 'hero' ? 'cape' : u.kind;
+  const kind = u.kind === 'hero' ? 'cape' : u.kind === 'mook' ? 'unpowered human' : u.kind;
   const state = [u.breaker ? 'breaker state' : '', u.changed ? 'changed form' : '', u.mimic ? `mimicking ${u.mimic.cls}` : ''].filter(Boolean).join(', ');
   return `${kind}${state ? ` · ${state}` : ''}`;
 }

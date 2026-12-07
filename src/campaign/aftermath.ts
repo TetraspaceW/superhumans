@@ -57,7 +57,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   };
 
   for (const u of b.units) {
-    if (u.team !== 0 || u.kind !== 'hero') continue;
+    if (u.team !== 0 || !u.heroId) continue;
     const hero = c.roster.find((h) => h.id === u.heroId);
     if (!hero) continue;
     injure(c, hero, u.health, u.down);

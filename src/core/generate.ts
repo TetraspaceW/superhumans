@@ -7,7 +7,7 @@ export interface Hero {
   name: string;
   powers: Power[];
   bio: string;
-  /** Unpowered armed humans that pad out villain teams. */
+  /** An unpowered human: a villain's goon, or someone you hired. Their powers are all mundane training and kit. */
   mook?: boolean;
   /** Fraction of max HP, carried from one fight to the next. Missing means unhurt. */
   health?: number;
@@ -161,7 +161,117 @@ export function generateMook(rng: Rng, rating = 3): Hero {
     name,
     mook: true,
     bio: armed ? 'An armed, trained, entirely unpowered human.' : 'An unpowered tough with a weapon and a grudge.',
-    powers: [{ id: newId(rng, 'p'), cls: armed ? 'Blaster' : 'Striker', rating: armed ? 3 : 2, element, desc }],
+    powers: [{ id: newId(rng, 'p'), cls: armed ? 'Blaster' : 'Striker', rating: armed ? 3 : 2, element, desc, mundane: true }],
+  };
+}
+
+/** [class, rating, element, what it really is]. Never 水/澤: those would let a human stand on water. */
+type Skill = [PowerClass, number, Element, string];
+
+interface HumanKind {
+  role: string;
+  bio: string;
+  skills: Skill[];
+}
+
+// People you can hire, from muscle to the kind of operative who fights their way out of a room full of armed
+// guards. What keeps the best of them alive is training, not powers, but on the rating scale it counts as a
+// low Brute rating: a 4 is worth a squad of armed men.
+const HUMAN_KINDS: HumanKind[] = [
+  { role: 'Street tough', bio: 'Will hit whoever you point at, for cash.', skills: [['Striker', 2, '山', 'Swings a length of pipe.']] },
+  { role: 'Knife fighter', bio: 'Grew up fighting in back alleys and never stopped.', skills: [['Striker', 2, '地', 'Fights dirty with a knife.']] },
+  { role: 'Bouncer', bio: 'Has thrown out drunks, gangsters and, once, briefly, a cape.', skills: [['Brute', 2, '風', 'Big, and very good at throwing people out of places.']] },
+  {
+    role: 'Private investigator', bio: 'Knows the city, its gangs, and who owes whom.',
+    skills: [['Thinker', 2, '天', 'Notices everything and forgets none of it.'], ['Blaster', 2, '火', 'A snub-nosed revolver.']],
+  },
+  { role: 'Hired gun', bio: 'Used to enforce for a gang; now works for whoever pays.', skills: [['Blaster', 3, '火', 'Carries a rifle loaded with incendiary rounds.']] },
+  { role: 'Security contractor', bio: 'Spent ten years guarding oil fields and embassies.', skills: [['Blaster', 3, '雷', 'Carries a shock-rifle and body armour.']] },
+  { role: 'Prizefighter', bio: 'Undefeated on the underground circuit.', skills: [['Brute', 3, '山', 'Takes a punch and gives back worse.']] },
+  {
+    role: 'Bodyguard', bio: 'Has kept three diplomats and a pop star alive.',
+    skills: [['Blaster', 3, '風', 'A pump shotgun that knocks people off their feet.'], ['Brute', 2, '山', 'Body armour, and the habit of stepping in front of bullets.']],
+  },
+  {
+    role: 'Marksman', bio: 'Former police sniper.',
+    skills: [['Blaster', 3, '天', 'A scoped rifle. Rarely misses.'], ['Stranger', 2, '地', 'Lies still under a tarp for hours.']],
+  },
+  {
+    role: 'Cat burglar', bio: 'Never been caught, and would like to keep it that way.',
+    skills: [['Stranger', 3, '地', 'Gets in through skylights, vents and windows nobody locks.'], ['Striker', 2, '山', 'A cosh, for the guard who turns round at the wrong moment.']],
+  },
+  {
+    role: 'SWAT veteran', bio: 'Twenty years of kicking in doors.',
+    skills: [['Blaster', 3, '風', 'A breaching shotgun.'], ['Brute', 2, '山', 'Riot armour.'], ['Shaker', 2, '天', 'Flash-bangs.']],
+  },
+  {
+    role: 'Ex-soldier', bio: 'Two tours abroad; came home to a city full of capes.',
+    skills: [['Blaster', 3, '火', 'An assault rifle.'], ['Brute', 2, '山', 'Body armour and basic training.'], ['Shaker', 2, '火', 'A few incendiary grenades.']],
+  },
+  {
+    role: 'Secret agent', bio: 'Officially retired. Unofficially, nobody retires.',
+    skills: [
+      ['Brute', 4, '風', 'Fights through rooms full of armed guards and walks out without a crease.'],
+      ['Blaster', 3, '天', 'A silenced pistol, and the patience to wait for the shot.'],
+      ['Stranger', 2, '地', 'Passes for a waiter, a guest or a guard.'],
+      ['Thinker', 2, '天', 'Clocks every exit and every gun on the way in.'],
+    ],
+  },
+  {
+    role: 'Martial arts master', bio: 'Runs a dojo downtown. The gangs give it a wide berth.',
+    skills: [
+      ['Brute', 4, '山', 'Decades of training: turns aside blows that should break bones.'],
+      ['Striker', 3, '風', 'Throws attackers twice their size across the room.'],
+      ['Thinker', 2, '天', 'Sees the punch before it is thrown.'],
+    ],
+  },
+  {
+    role: 'Assassin', bio: 'Retired from the trade, with a long list of old contracts and a new conscience.',
+    skills: [
+      ['Striker', 4, '天', 'Knows exactly where to put a blade.'],
+      ['Stranger', 3, '地', 'Nobody remembers seeing them arrive.'],
+      ['Brute', 3, '山', 'Hard to kill, and harder to catch.'],
+    ],
+  },
+  {
+    role: 'Commando', bio: 'Special forces veteran, worth a squad on their own.',
+    skills: [
+      ['Brute', 4, '山', 'Has walked away from fights that killed whole squads.'],
+      ['Blaster', 3, '火', 'An assault rifle with incendiary rounds.'],
+      ['Shaker', 2, '火', 'A belt of grenades.'],
+    ],
+  },
+  {
+    role: 'Masked vigilante', bio: 'Has been cleaning up the docks for years without a single power.',
+    skills: [
+      ['Brute', 4, '風', 'An armoured suit, and the training to take on a gang alone.'],
+      ['Thinker', 3, '天', 'A detective first: studies every enemy before the fight.'],
+      ['Stranger', 3, '地', 'Strikes from the shadows.'],
+    ],
+  },
+];
+
+/** How often each grade turns up looking for work: plenty of muscle, the odd badass. */
+const HIRE_ODDS: Record<number, number> = { 2: 3, 3: 2, 4: 1 };
+
+const FIRST_NAMES = [
+  'Mara', 'Dale', 'Ines', 'Tomasz', 'Yusuf', 'Keiko', 'Ray', 'Niamh', 'Abel', 'Sasha', 'Devi', 'Joaquín', 'Lena', 'Marcus',
+  'Wren', 'Ola', 'Hal', 'Rosa', 'Kwame', 'Petra', 'Jun', 'Teo', 'Bea', 'Ibrahim', 'Freya', 'Sol', 'Anouk', 'Cass', 'Viktor', 'Imani',
+];
+const SURNAMES = [
+  'Voss', 'Okafor', 'Reyes', 'Kowalski', 'Haddad', 'Tanaka', 'Brannigan', 'Doyle', 'Mensah', 'Lindqvist', 'Moreau', 'Castellano',
+  'Park', 'Quint', 'Holloway', 'Abara', 'Kerr', 'Delacroix', 'Novak', 'Ferreira', 'Strand', 'Calloway', 'Rourke', 'Varga', 'Ochoa',
+];
+
+/** An unpowered human looking for work, anywhere from street muscle to a secret agent. */
+export function generateHuman(rng: Rng): Hero {
+  const kind = rng.weighted(HUMAN_KINDS.map((k) => [k, HIRE_ODDS[Math.max(...k.skills.map((s) => s[1]))]] as const));
+  return {
+    id: newId(rng, 'm'),
+    name: `${rng.pick(FIRST_NAMES)} ${rng.pick(SURNAMES)}`,
+    mook: true,
+    bio: `${kind.role}. ${kind.bio} No powers.`,
+    powers: kind.skills.map(([cls, rating, element, desc]) => ({ id: newId(rng, 'p'), cls, rating, element, desc, mundane: true })),
   };
 }
 
@@ -234,5 +344,7 @@ export function recruitCost(h: Hero): number {
   const ratings = h.powers.map((p) => p.rating).sort((a, b) => b - a);
   let cost = 20 * Math.pow(2, ratings[0] - 3);
   for (const r of ratings.slice(1)) cost += 6 * Math.pow(2, r - 3);
+  // Unpowered help is worth less than a cape with the same ratings: they can't leap or smash through walls.
+  if (h.mook) cost *= 0.75;
   return Math.max(10, Math.round(cost));
 }

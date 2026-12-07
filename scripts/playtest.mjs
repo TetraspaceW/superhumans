@@ -2,7 +2,8 @@
 //   node scripts/playtest.mjs <scenario> [outdir]
 // Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
 // underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
-// from street level out to the whole city, and along a river).
+// from street level out to the whole city, and along a river), hire (the hire board, and a hired badass in a fight).
+// URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -40,7 +41,7 @@ const clickText = async (selector, text) => {
 };
 
 await page.evaluateOnNewDocument(() => localStorage.clear());
-await page.goto('http://localhost:5173/superhumans/', { waitUntil: 'networkidle0' });
+await page.goto(process.env.URL ?? 'http://localhost:5173/superhumans/', { waitUntil: 'networkidle0' });
 await sleep(1500);
 
 async function newGame() {
@@ -176,6 +177,46 @@ if (scenario === 'ui') {
   await clickText('button', 'Help');
   await sleep(500);
   await shot('help');
+}
+
+if (scenario === 'hire') {
+  await newGame();
+  // Put a badass on the board, with the renown to hire them and someone else.
+  const badass = await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    let h = sh.human();
+    while (Math.max(...h.powers.map((p) => p.rating)) < 4) h = sh.human();
+    c.forHire.unshift({ hero: h, cost: 50, expires: c.day + 3 });
+    c.renown = 400;
+    sh.screen().render();
+    return h.name;
+  });
+  console.log('badass', badass);
+  await clickText('button', 'Hire');
+  await sleep(600);
+  await shot('for-hire');
+  // The badass first, then whoever is next on the board.
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => document.querySelector('.modal .hero-card button.primary:not([disabled])')?.click());
+    await sleep(300);
+  }
+  await shot('after-hiring');
+  await page.keyboard.press('Escape');
+  await clickText('button', 'Roster');
+  await sleep(600);
+  await shot('roster');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat');
+    sh.startBattle(s, c.roster);
+  });
+  await sleep(4500);
+  await page.evaluate((name) => [...document.querySelectorAll('.squad-row')].find((r) => r.textContent.includes(name))?.click(), badass);
+  await sleep(2500);
+  await shot('battle-badass');
 }
 
 if (scenario === 'buildings') {

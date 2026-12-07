@@ -8,7 +8,7 @@ import { cityToday, liveCraters } from '../campaign/damage';
 import { placeName } from '../campaign/places';
 import {
   MAX_ROSTER, MAX_SQUAD, advanceDay, allGadgets, fitToFight, gadgetsFor, rosterThinker, save, sightingSignature,
-  type Campaign, type CitySighting, type ThreatSighting,
+  type Campaign, type CitySighting, type Hire, type ThreatSighting,
 } from '../campaign/state';
 import {
   factionById, factionMembers, inCustody, isLeader, laidUp, onJob, turfRadius, villainById, type NewsItem, type Villain,
@@ -262,6 +262,7 @@ export class HubScreen implements Scene {
         this.els.top,
         zoom,
         h('button', { onclick: () => this.openRoster() }, 'Roster'),
+        h('button', { onclick: () => this.openHire(), title: 'Unpowered humans looking for work' }, 'Hire'),
         h('button', { onclick: () => this.openUnderworld(), title: 'Gangs and villains in the city' }, 'Underworld'),
         h('button', { onclick: () => this.nextDay(), title: 'Let a day pass: wounds heal, the city repairs, villains make their moves' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
@@ -278,7 +279,7 @@ export class HubScreen implements Scene {
     clear(this.els.top).append(
       h('span', null, `Day ${c.day}`),
       h('span', { class: 'renown' }, `◆ ${c.renown} renown`),
-      h('span', null, `${c.roster.length} capes${out ? ` (${out} laid up)` : ''}`),
+      h('span', null, `${c.roster.length} on the team${out ? ` (${out} laid up)` : ''}`),
       h('span', { class: 'muted' }, `${c.victories} victories`),
     );
     this.renderList();
@@ -441,6 +442,16 @@ export class HubScreen implements Scene {
     this.render();
   }
 
+  private hire(x: Hire): void {
+    if (this.c.renown < x.cost || this.c.roster.length >= MAX_ROSTER) return;
+    this.c.renown -= x.cost;
+    this.c.roster.push(x.hero);
+    this.c.forHire = this.c.forHire.filter((y) => y !== x);
+    save(this.c);
+    toast(`${x.hero.name} joins your team!`, 'good');
+    this.render();
+  }
+
   private nextDay(): void {
     advanceDay(this.c);
     if (this.selected && !this.c.sightings.includes(this.selected)) this.selected = null;
@@ -499,7 +510,7 @@ export class HubScreen implements Scene {
       const gadgets = allGadgets(this.c);
       clear(body).append(
         h('h2', null, `Roster (${this.c.roster.length}/${MAX_ROSTER})`),
-        h('div', { class: 'muted' }, gadgets.length ? 'Tinker gadgets can be handed to any teammate.' : 'Recruit capes from sightings around the city.'),
+        h('div', { class: 'muted' }, gadgets.length ? 'Tinker gadgets can be handed to any teammate.' : 'Recruit capes from sightings around the city, or hire unpowered help.'),
         h(
           'div',
           { class: 'roster-grid' },
@@ -524,6 +535,40 @@ export class HubScreen implements Scene {
             }),
           ),
         ),
+        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+      );
+    };
+    draw();
+  }
+
+  /** Unpowered humans looking for work, from hired muscle to operatives who fight their way out of rooms full of guards. */
+  openHire(): void {
+    const body = h('div');
+    const dlg = modal(body, { wide: true });
+    const draw = () => {
+      const full = this.c.roster.length >= MAX_ROSTER;
+      clear(body).append(
+        h('h2', null, 'For hire'),
+        h(
+          'div',
+          { class: 'muted' },
+          "Ordinary humans looking for work. They come to you, so there's no searching the city for them. The best of them are trained well enough to count as a low-rated Brute, but nobody here can leap or smash through walls.",
+        ),
+        this.c.forHire.length
+          ? h(
+              'div',
+              { class: 'roster-grid' },
+              this.c.forHire.map((x) => {
+                const poor = this.c.renown < x.cost;
+                return heroCard(x.hero, {
+                  footer: [
+                    h('button', { class: 'primary', disabled: full || poor, onclick: () => { this.hire(x); draw(); } }, `Hire · ◆ ${x.cost}`),
+                    h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Moves on in ${x.expires - this.c.day + 1} day(s).`),
+                  ],
+                });
+              }),
+            )
+          : h('div', { class: 'hint' }, 'Nobody is looking for work right now. New faces turn up every few days.'),
         h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
       );
     };

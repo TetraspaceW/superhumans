@@ -98,12 +98,13 @@ const ready = (c: Campaign, v: Villain, busy: Set<string>): boolean => !inCustod
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 
-/** Is a cape (villain, teammate or recruit) already going by this name? */
+/** Is anyone (villain, teammate, recruit or someone for hire) already going by this name? */
 export function nameTaken(c: Campaign, name: string): boolean {
   return (
     c.villains.some((v) => v.hero.name === name) ||
     c.roster.some((h) => h.name === name) ||
-    c.sightings.some((s) => s.kind === 'recruit' && s.hero.name === name)
+    c.sightings.some((s) => s.kind === 'recruit' && s.hero.name === name) ||
+    c.forHire.some((x) => x.hero.name === name)
   );
 }
 

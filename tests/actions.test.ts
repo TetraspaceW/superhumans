@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
 import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
+import { hpFor, moveRange } from '../src/core/scale';
 import {
-  actionsFor, approachAndAct, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
+  actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
   minionCap, unitStats,
 } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
@@ -31,6 +32,19 @@ const act = (b: Battle, u: Unit, kind: string) => {
 };
 
 describe('actions', () => {
+  it('an unpowered badass is as tough as their Brute rating, but runs and uses the doors', () => {
+    const agent: Hero = { ...H('Agent', P('Brute', 4, '風', { mundane: true }), P('Blaster', 3, '天', { mundane: true })), mook: true };
+    const { u, v } = duel(agent, H('Wall', P('Brute', 4)));
+    expect(unitStats(u).maxHp).toBe(hpFor(4));
+    expect(unitStats(u).maxHp).toBe(unitStats(v).maxHp);
+    expect(unitStats(u).move).toBe(moveRange(0));
+    expect(unitStats(v).move).toBeGreaterThan(moveRange(0));
+    expect(canBreakWalls(u)).toBe(false);
+    expect(canBreakWalls(v)).toBe(true);
+    const goon: Hero = { ...H('Goon', P('Blaster', 3, '火', { mundane: true })), mook: true };
+    expect(unitStats(duel(goon, H('Wall', P('Brute', 4))).u).maxHp).toBe(hpFor(2));
+  });
+
   it('suppress drags ratings and durability down', () => {
     const { b, u, v } = duel(H('Null', P('Trump', 9, '天', { variant: 'suppress' })), H('Wall', P('Brute', 8)));
     const before = unitStats(v).maxHp;
