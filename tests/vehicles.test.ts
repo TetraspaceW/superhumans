@@ -1,0 +1,364 @@
+import { describe, expect, it } from 'vitest';
+import { aiTurn, runUnit } from '../src/battle/ai';
+import { findPath } from '../src/battle/nav';
+import {
+  EXIT_STEP, actionsFor, approachAndAct, beginTurn, board, boardError, createBattle, dist, doAction, endTurn, findStandable,
+  getOut, guarded, hearingRange, moveProfile, moveUnit, occupant, riders, routeTo, standError, targetError, unitStats, visibleTo,
+  type Ride,
+} from '../src/battle/rules';
+import { NEUTRAL, type Battle, type P, type Unit } from '../src/battle/types';
+import type { Element } from '../src/core/elements';
+import { generateMook, generatePower, type Hero } from '../src/core/generate';
+import type { PowerClass } from '../src/core/powers';
+import { makeRng } from '../src/core/rng';
+import { moveRange, perTurn } from '../src/core/scale';
+import { VEHICLES, vehicleSpeed, type VehicleModel } from '../src/core/vehicles';
+import { landPoint } from '../src/campaign/places';
+import { battleScene, planCrime } from '../src/campaign/scenes';
+import { resolveBattle } from '../src/campaign/aftermath';
+import {
+  advanceDay, buyVehicle, defaultRides, newCampaign, parseSave, populateCity, starterChoices, type ThreatSighting,
+} from '../src/campaign/state';
+import { buildingsInRect, onStreet } from '../src/world/city';
+
+let ids = 0;
+function person(name: string, powers: [PowerClass, number, Element][]): Hero {
+  const rng = makeRng(++ids);
+  return { id: `x${ids}`, name, bio: '', powers: powers.map(([cls, r, el]) => generatePower(rng, cls, r, el)) };
+}
+const ride = (model: VehicleModel, health?: number): Ride => ({ id: `g${++ids}`, model, name: VEHICLES[model].name, health });
+
+/** A squad of three arriving in `rides` for a fight with a lone Brute, well out of reach. */
+function convoy(rides: Ride[], squad?: Hero[], enemy?: Hero[]): Battle {
+  return createBattle({
+    worldSeed: 1234, seed: 7, center: { x: 1_000, y: 500 },
+    player: (squad ?? [person('Spark', [['Blaster', 4, '火']]), person('Anvil', [['Brute', 4, '地']]), person('Sage', [['Thinker', 4, '天']])]).map((hero) => ({ hero })),
+    enemy: (enemy ?? [person('Wall', [['Brute', 5, '山']])]).map((hero) => ({ hero })),
+    rides,
+  });
+}
+
+const vehicles = (b: Battle) => b.units.filter((u) => u.kind === 'vehicle');
+
+/** Somewhere `v` can get to this turn, about `d` metres away. */
+function destination(b: Battle, v: Unit, d: number): P {
+  for (let k = 0; k < 32; k++) {
+    const a = (k / 32) * Math.PI * 2;
+    const p = findStandable(b, v, v.x + Math.cos(a) * d, v.y + Math.sin(a) * d, 8);
+    if (p && routeTo(b, v, p)) return p;
+  }
+  throw new Error('nowhere to go');
+}
+
+describe('vehicles', () => {
+  it('go at their real speeds, against a round as long as it takes to run 25 m', () => {
+    expect(moveRange(0)).toBe(25);
+    expect(perTurn(22.5)).toBe(25);
+    const car = vehicleSpeed(VEHICLES.car);
+    const heli = vehicleSpeed(VEHICLES.helicopter);
+    const jet = vehicleSpeed(VEHICLES.vtol);
+    expect(car).toBe(100);
+    expect(heli).toBeGreaterThan(2 * car);
+    expect(jet).toBe(1_000);
+    // Somewhere between a Mover 1 and a Mover 5: capes with real movement powers leave them all behind.
+    for (const k of Object.values(VEHICLES)) {
+      expect(vehicleSpeed(k)).toBeGreaterThan(moveRange(1));
+      expect(vehicleSpeed(k)).toBeLessThan(moveRange(5));
+    }
+  });
+
+  it('the squad arrives in them, parked in the street, with everyone who fits inside', () => {
+    const b = convoy([ride('motorbike'), ride('car')]);
+    const [bike, car] = vehicles(b);
+    expect(bike.team).toBe(0);
+    for (const v of [bike, car]) {
+      expect(b.city.cell(v.x, v.y).kind).toBe('open');
+      expect(onStreet(v.x, v.y, b.worldSeed)).toBe(true);
+      expect(unitStats(v).move).toBe(vehicleSpeed(VEHICLES[v.model!]));
+      expect(actionsFor(b, v)).toEqual([]);
+    }
+    expect(riders(b, bike).length).toBe(2);
+    expect(riders(b, car).length).toBe(1);
+    for (const u of b.units.filter((x) => x.aboard)) {
+      const v = b.units.find((x) => x.id === u.aboard)!;
+      expect([u.x, u.y]).toEqual([v.x, v.y]);
+      expect(occupant(b, u.x, u.y)).toBe(v);
+      expect(visibleTo(b, 1, u)).toBe(false);
+    }
+    // Parked with room to spare: a helicopter's rotor doesn't overhang the car.
+    const air = convoy([ride('helicopter'), ride('car'), ride('vtol')]);
+    const parked = vehicles(air);
+    for (const v of parked) {
+      for (const o of parked) {
+        if (o === v) continue;
+        const room = (x: Unit) => Math.max(VEHICLES[x.model!].length, VEHICLES[x.model!].width);
+        expect(dist(v, o)).toBeGreaterThanOrEqual((room(v) + room(o)) / 2);
+      }
+    }
+    // Everyone hears a helicopter coming, through walls and all; a car, not so much.
+    const foe = air.units.find((u) => u.team === 1)!;
+    const [heli, saloon] = parked;
+    expect(hearingRange(foe, heli)).toBeGreaterThan(200);
+    expect(hearingRange(foe, saloon)).toBeLessThan(50);
+    // Not enough seats: the rest walk.
+    const walk = convoy([ride('motorbike')]);
+    expect(walk.units.filter((u) => u.team === 0 && u.kind !== 'vehicle' && !u.aboard).length).toBe(1);
+  });
+
+  it('carries its riders when it drives; once it has moved they can only step out, but can still act', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const crew = riders(b, car);
+    expect(crew[0].moveLeft).toBe(unitStats(crew[0]).move);
+    const to = destination(b, car, 70);
+    moveUnit(b, car, to);
+    expect([car.x, car.y]).toEqual([to.x, to.y]);
+    for (const u of crew) {
+      expect([u.x, u.y]).toEqual([to.x, to.y]);
+      expect(u.moveLeft).toBe(0);
+    }
+    const [spark] = crew;
+    const far = findStandable(b, spark, car.x + 10, car.y, 4)!;
+    expect(routeTo(b, spark, far)).toBeNull();
+    const ev = getOut(b, spark);
+    expect(ev[0].t).toBe('alight');
+    expect(spark.aboard).toBeUndefined();
+    expect(dist(spark, car)).toBeLessThanOrEqual(EXIT_STEP);
+    expect(standError(b, spark, spark.x, spark.y)).toBeNull();
+    expect(spark.acted).toBe(false);
+    expect(riders(b, car).length).toBe(2);
+  });
+
+  it('nobody can drive an empty vehicle, and riders who get out before it moves keep their own movement', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const crew = riders(b, car);
+    for (const u of crew) {
+      const spot = findStandable(b, u, car.x + 6, car.y + 6, 6)!;
+      const r = routeTo(b, u, spot);
+      if (r) moveUnit(b, u, spot, r);
+      else getOut(b, u);
+      expect(u.aboard).toBeUndefined();
+      expect(u.moveLeft).toBeGreaterThan(0);
+    }
+    expect(() => moveUnit(b, car, destination(b, car, 30))).toThrow(/Nobody/);
+  });
+
+  it('cars keep to open ground and out of buildings; aircraft fly over them', () => {
+    const b = convoy([ride('car'), ride('helicopter')]);
+    const [car, heli] = vehicles(b);
+    expect(moveProfile(car)).toMatchObject({ fly: false, wheels: true });
+    expect(moveProfile(heli)).toMatchObject({ fly: true, wheels: false });
+    const bd = buildingsInRect(car.x - 300, car.y - 300, car.x + 300, car.y + 300, b.worldSeed)[0];
+    expect(bd).toBeDefined();
+    const inside = { x: bd.x0 + 2, y: bd.y0 + 2 };
+    const door = bd.doors[0];
+    expect(standError(b, car, inside.x, inside.y)).toMatch(/No room/);
+    expect(standError(b, heli, inside.x, inside.y)).toMatch(/No room/);
+    expect(findPath(b.city, moveProfile(car), car, door, 5_000, { nodeLimit: 60_000 })).toBeNull();
+    const walker = riders(b, car)[0];
+    expect(findPath(b.city, { fly: false, aquatic: false, breakPower: 0 }, car, door, 5_000, { nodeLimit: 60_000 })).not.toBeNull();
+    expect(walker).toBeDefined();
+  });
+
+  it('gets people in: up to its seats, and not into one somebody else is driving', () => {
+    const squad = [person('A', [['Blaster', 3, '火']]), person('B', [['Brute', 3, '地']]), person('C', [['Striker', 3, '天']])];
+    const b = convoy([ride('motorbike')], squad);
+    const [bike] = vehicles(b);
+    const [a, bb] = riders(b, bike);
+    const c = b.units.find((u) => u.name === 'C')!;
+    expect(boardError(b, c, bike)).toMatch(/full/);
+    getOut(b, bb);
+    expect(boardError(b, c, bike)).toBeNull();
+    board(b, c, bike);
+    expect(c.aboard).toBe(bike.id);
+    expect(c.moveLeft).toBe(0);
+    expect([c.x, c.y]).toEqual([bike.x, bike.y]);
+    const foe = b.units.find((u) => u.team === 1)!;
+    expect(boardError(b, foe, bike)).toMatch(/Somebody else/);
+    expect(a.aboard).toBe(bike.id);
+  });
+
+  it("can't have its riders picked off; wreck it and they're thrown out, hurt", () => {
+    const b = convoy([ride('car')], undefined, [person('Lance', [['Blaster', 6, '天']])]);
+    const [car] = vehicles(b);
+    const crew = riders(b, car);
+    const lance = b.units.find((u) => u.team === 1)!;
+    const spot = findStandable(b, lance, car.x + 5, car.y, 6)!;
+    lance.x = spot.x;
+    lance.y = spot.y;
+    lance.acted = false;
+    const blast = actionsFor(b, lance).find((a) => a.kind === 'ranged')!;
+    expect(targetError(b, lance, blast, { unit: crew[0] })).toMatch(/inside the car/);
+    const hp = crew.map((u) => u.health);
+    doAction(b, lance, blast, { unit: car });
+    expect(car.down).toBe(true);
+    expect(b.log.join('\n')).toContain('The car is wrecked!');
+    crew.forEach((u, i) => {
+      expect(u.aboard).toBeUndefined();
+      expect(u.health).toBeLessThan(hp[i]);
+      if (!u.down) expect(standError(b, u, u.x, u.y)).toBeNull();
+    });
+  });
+
+  it('riders get out to fight', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const spark = riders(b, car).find((u) => u.name === 'Spark')!;
+    const wall = b.units.find((u) => u.team === 1)!;
+    const spot = findStandable(b, wall, car.x + 12, car.y, 8)!;
+    wall.x = spot.x;
+    wall.y = spot.y;
+    const blast = actionsFor(b, spark).find((a) => a.kind === 'ranged')!;
+    expect(targetError(b, spark, blast, { unit: wall })).toMatch(/Get out/);
+    const ev = approachAndAct(b, spark, blast, { unit: wall });
+    expect(ev.map((e) => e.t)).toContain('alight');
+    expect(spark.aboard).toBeUndefined();
+    expect(spark.acted).toBe(true);
+  });
+
+  it('on Auto, a vehicle drives its riders toward the fight', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const foe = b.units.find((u) => u.team === 1)!;
+    const before = dist(car, foe);
+    runUnit(b, car);
+    expect(dist(car, foe)).toBeLessThan(before - 50);
+    for (const u of riders(b, car)) expect([u.x, u.y]).toEqual([car.x, car.y]);
+    // A whole AI turn for a squad that came by car: the car drives, nobody runs off on foot.
+    endTurn(b);
+    beginTurn(b, 0);
+    const ev = [...aiTurn(b, 0)].flat();
+    expect(ev.some((e) => e.t === 'move' && e.id === car.id)).toBe(true);
+  });
+});
+
+describe('the armoured car job', () => {
+  function hijack(seed: number, crew?: Hero[]): { b: Battle; s: ThreatSighting } {
+    const c = newCampaign(seed);
+    c.roster.push(...starterChoices(c));
+    populateCity(c);
+    const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat')!;
+    const p = planCrime(c.worldSeed, makeRng(5), landPoint(c.worldSeed, makeRng(6), 5_000), 'armoured-car');
+    const rng = makeRng(9);
+    s.threat.members = crew ?? [person('Crowbar', [['Brute', 4, '山']]), generateMook(rng), generateMook(rng)];
+    Object.assign(s, { x: p.at.x, y: p.at.y, act: 'armoured-car', crime: p.crime.text, civilians: 2 });
+    const b = createBattle({
+      worldSeed: c.worldSeed, seed: 3, center: s,
+      player: [person('Spark', [['Blaster', 4, '火']]), person('Anvil', [['Brute', 4, '地']])].map((hero) => ({ hero })),
+      enemy: s.threat.members.map((hero) => ({ hero })),
+      scene: battleScene(s),
+    });
+    return { b, s };
+  }
+
+  it('the guard and driver are locked inside a dented armoured car, with the crew round it', () => {
+    const { b } = hijack(7);
+    const car = vehicles(b)[0];
+    expect(car.model).toBe('armoured-car');
+    expect(car.team).toBe(NEUTRAL);
+    expect(b.scene?.prize).toBe(car.id);
+    expect(car.health).toBeLessThan(1);
+    expect(b.city.cell(car.x, car.y).kind).toBe('open');
+    const inside = riders(b, car);
+    expect(inside.map((u) => u.name).sort()).toEqual(['Driver', 'Security guard']);
+    expect(guarded(b, car)).toBe(true);
+    expect(b.log[0]).toContain('locked themselves inside the armoured car');
+  });
+
+  it('until the villains notice the heroes, they keep trying to break in, and when they do the civilians spill out', () => {
+    const { b } = hijack(7, [person('Crowbar', [['Brute', 7, '山']])]);
+    const car = vehicles(b)[0];
+    const before = car.health;
+    for (let t = 0; t < 4 && !car.down && !b.scene!.alerted; t++) {
+      endTurn(b);
+      [...aiTurn(b, 1)];
+      beginTurn(b, 0);
+    }
+    expect(car.health).toBeLessThan(before);
+    // A Brute 7 tears it open in one blow.
+    expect(car.down).toBe(true);
+    expect(b.scene!.alerted).toBe(false);
+    expect(b.log.join('\n')).toContain('The villains have broken into the armoured car!');
+    const civilians = b.units.filter((u) => u.kind === 'civilian');
+    for (const u of civilians) {
+      expect(u.aboard).toBeUndefined();
+      expect(u.down).toBe(false);
+      expect(guarded(b, u)).toBe(true);
+    }
+  });
+
+  it('a weaker crew takes a while to get in', () => {
+    const { b } = hijack(7);
+    const car = vehicles(b)[0];
+    const before = car.health;
+    endTurn(b);
+    const ev = [...aiTurn(b, 1)].flat();
+    expect(ev.some((e) => e.t === 'attack' && e.targetId === car.id)).toBe(true);
+    expect(car.health).toBeLessThan(before);
+    expect(car.down).toBe(false);
+  });
+
+  it('once nobody is standing over it, the driver gets it out of there', () => {
+    const { b } = hijack(11);
+    const car = vehicles(b)[0];
+    const start = { x: car.x, y: car.y };
+    for (const u of b.units) if (u.team === 1) u.down = true;
+    b.winner = null;
+    for (let t = 0; t < 6 && !car.down; t++) {
+      endTurn(b);
+      beginTurn(b, 0);
+    }
+    expect(dist(car, start)).toBeGreaterThan(0);
+    expect(car.safe).toBe(true);
+    for (const u of b.units.filter((x) => x.kind === 'civilian')) expect(u.safe).toBe(true);
+    expect(b.log.join('\n')).toMatch(/The armoured car gets clear with/);
+  });
+});
+
+describe('the garage', () => {
+  it('starts with a car, and sells faster things', () => {
+    const c = newCampaign(5);
+    expect(c.vehicles.map((v) => v.model)).toEqual(['car']);
+    c.renown = 1_000;
+    expect(buyVehicle(c, 'armoured-car')).toBeNull();
+    const second = buyVehicle(c, 'car')!;
+    expect(second.name).toBe('Car 2');
+    expect(c.renown).toBe(1_000 - VEHICLES.car.cost);
+    buyVehicle(c, 'helicopter');
+    c.renown = 10;
+    expect(buyVehicle(c, 'vtol')).toBeNull();
+    // By default the squad takes the fastest vehicles that seat everyone.
+    expect(defaultRides(c, 4).map((v) => v.model)).toEqual(['helicopter']);
+    expect(defaultRides(c, 8).map((v) => v.model)).toEqual(['helicopter', 'car']);
+    // Saves from before vehicles have the car.
+    const old = JSON.parse(JSON.stringify(c));
+    delete old.vehicles;
+    expect(parseSave(JSON.stringify(old))!.vehicles.map((v) => v.model)).toEqual(['car']);
+  });
+
+  it('vehicles come home with their dents, get patched up, and wrecks are gone for good', () => {
+    const c = newCampaign(5);
+    c.roster.push(...starterChoices(c));
+    populateCity(c);
+    c.renown = 1_000;
+    buyVehicle(c, 'motorbike');
+    const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat')!;
+    const b = createBattle({
+      worldSeed: c.worldSeed, seed: 4, center: s, player: c.roster.map((hero) => ({ hero })),
+      enemy: s.threat.members.map((hero) => ({ hero })), rides: c.vehicles,
+    });
+    const [car, bike] = vehicles(b);
+    car.health = 0.5;
+    bike.health = 0;
+    bike.down = true;
+    const a = resolveBattle(c, s, b, true, { hits: 0, craters: 0, fields: 0 });
+    expect(a.wrecked.map((v) => v.model)).toEqual(['motorbike']);
+    expect(a.dented.map((v) => v.model)).toEqual(['car']);
+    expect(c.vehicles.map((v) => [v.model, v.health])).toEqual([['car', 0.5]]);
+    advanceDay(c);
+    expect(c.vehicles[0].health).toBe(0.75);
+    advanceDay(c);
+    expect(c.vehicles[0].health).toBeUndefined();
+  });
+});

@@ -1,6 +1,7 @@
 import type { Element } from '../core/elements';
 import type { Power } from '../core/powers';
 import type { Rng } from '../core/rng';
+import type { VehicleModel } from '../core/vehicles';
 import type { Building } from '../world/city';
 import type { Field } from './fields';
 import type { CityState } from './structures';
@@ -24,7 +25,7 @@ export interface Status {
   by?: Team;
 }
 
-export type UnitKind = 'hero' | 'mook' | 'minion' | 'turret' | 'civilian';
+export type UnitKind = 'hero' | 'mook' | 'minion' | 'turret' | 'civilian' | 'vehicle';
 
 export interface Unit {
   id: string;
@@ -59,6 +60,14 @@ export interface Unit {
   safe?: boolean;
   /** A civilian who got hurt: which side did it, if it was anyone's doing. */
   harmedBy?: Team;
+  /** Vehicles only: what it is. Its side is whoever is driving it, or whoever drove it last. */
+  model?: VehicleModel;
+  /** Vehicles only: the garage's id for it, so the damage goes home with it. */
+  garageId?: string;
+  /** Vehicles only: which way it's pointing, in radians. */
+  facing?: number;
+  /** Riding in this vehicle (its id): off the board, at the vehicle's cell, until they get out. */
+  aboard?: string;
 }
 
 export interface Crater {
@@ -91,6 +100,8 @@ export interface Scene {
   safe: P;
   /** The villains have noticed the heroes. Until then they get on with the job. */
   alerted: boolean;
+  /** The vehicle they're breaking into, if that's the job, with the civilians locked inside. */
+  prize?: string;
 }
 
 export interface Battle {
@@ -146,6 +157,9 @@ export interface Target {
 
 export type BattleEvent =
   | { t: 'move'; id: string; from: P; to: P; path?: P[] }
+  | { t: 'board'; id: string; vehicleId: string }
+  /** Out of a vehicle: stepping out, or thrown clear of the wreck. */
+  | { t: 'alight'; id: string; vehicleId: string; from: P; to: P; path?: P[] }
   | { t: 'attack'; id: string; targetId?: string; from: P; at: P; kind: ActionKind; rating: number; element?: Element; radius?: number; label: string }
   | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number }
   | { t: 'heal'; id: string; amount: number; health: number }

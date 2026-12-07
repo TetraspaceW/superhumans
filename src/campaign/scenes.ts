@@ -134,11 +134,14 @@ export function battleScene(s: ThreatSighting): SceneSetup | undefined {
   const n = s.civilians ?? 0;
   const [first, ...rest] = crime.civilians;
   const civilians = Array.from({ length: n }, (_, i) => (i === 0 || !rest.length ? first : rng.pick(rest)));
+  const who = [...new Set(civilians.map((x) => x.toLowerCase()))].join(' and ');
+  const locked = crime.vehicle && n ? ` The ${who} ${n === 1 ? 'has' : 'have'} locked themselves inside ${crime.place} while the villains try to break in.` : '';
   return {
     indoors: crime.venue !== 'open' && crime.venue !== 'shore',
     label: crime.place,
     civilians,
     held: crime.held,
-    brief: `Caught in the act: ${crime.text}${civilianNote(crime, n)}. They haven't seen you yet.`,
+    brief: `Caught in the act: ${crime.text}${civilianNote(crime, n)}.${locked} They haven't seen you yet.`,
+    vehicle: crime.vehicle,
   };
 }

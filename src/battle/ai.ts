@@ -1,8 +1,8 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveProfile,
-  moveUnit, onTheJob, standError, trumpAffected, unitStats, visibleTo,
+  actionsFor, alive, approachFor, approachAndAct, dist, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile,
+  moveUnit, onTheJob, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
 
@@ -20,6 +20,9 @@ function expectedDamage(u: Unit, t: Unit, a: ActionDef): number {
   const exposed = hasStatus(t, 'exposed');
   return S.damageFor(a.rating) * (a.mult ?? 1) * (1 - dodge) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
 }
+
+/** How much a target is worth hitting at all: an empty vehicle is just a vehicle. */
+const worth = (b: Battle, t: Unit): number => (t.kind !== 'vehicle' ? 1 : riders(b, t).length ? 1 : 0.15);
 
 /** How much the AI wants to deal `exp` damage to `t`. */
 function hitValue(t: Unit, exp: number): number {
@@ -40,14 +43,17 @@ export function planFor(b: Battle, u: Unit): Plan | null {
     plans.push(p);
   };
   // Cheap optimistic test first; the best plans are checked properly below.
-  const reach = (a: ActionDef, t: P) => dist(u, t) - a.range <= u.moveLeft;
+  const budget = moveBudget(u);
+  const reach = (a: ActionDef, t: P) => dist(u, t) - a.range <= budget;
 
   for (const a of actionsFor(b, u)) {
+    // Nobody gets out of a vehicle just to power up: they wait until there's something to hit.
+    if (u.aboard && a.target === 'self') continue;
     switch (a.kind) {
       case 'melee':
       case 'ranged':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: hitValue(t, expectedDamage(u, t, a)) });
+          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: hitValue(t, expectedDamage(u, t, a)) * worth(b, t) });
         }
         break;
       case 'aoe':
@@ -57,7 +63,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           for (const o of alive(b)) {
             if (o === u || S.cheb(o.x, o.y, c.x, c.y) > (a.radius ?? 1)) continue;
             const exp = expectedDamage(u, o, a);
-            const v = hitValue(o, exp);
+            const v = hitValue(o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
             const ours = o.team === u.team || (o.team === NEUTRAL && u.team === 0);
@@ -74,7 +80,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       case 'analyze':
         for (const t of enemies) {
-          if (!t.analyzed && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2.5 + unitStats(t).maxRating * 0.25 });
+          if (!t.analyzed && t.kind !== 'vehicle' && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2.5 + unitStats(t).maxRating * 0.25 });
         }
         break;
       case 'suppress':
@@ -143,14 +149,14 @@ function bestAttack(b: Battle, u: Unit): ActionDef | null {
 /**
  * Head toward the goal along a real route (around buildings, through doors,
  * possibly over several turns), stopping early once in range with a clear shot.
+ * A vehicle stops where its riders' longest reach will tell once they're out.
  */
-function advance(b: Battle, u: Unit): BattleEvent[] {
+function advance(b: Battle, u: Unit, a = bestAttack(b, u)): BattleEvent[] {
   if (u.moveLeft < 1) return [];
   const goal = goalFor(b, u);
   if (!goal) return [];
   const g = { x: Math.round(goal.x), y: Math.round(goal.y) };
   const d = dist(u, g);
-  const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   const range = a && goal.visible ? a.range : 1;
   const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g));
@@ -182,22 +188,54 @@ function tryAct(b: Battle, u: Unit): BattleEvent[] | null {
   }
 }
 
+/** Drive whoever is aboard toward the fight. */
+function drive(b: Battle, v: Unit): BattleEvent[] {
+  const attacks = riders(b, v).map((r) => bestAttack(b, r)).filter((a): a is ActionDef => !!a);
+  if (!attacks.length) return [];
+  return advance(b, v, attacks.reduce((x, y) => (y.range > x.range ? y : x)));
+}
+
+/** Until they notice the heroes, villains get on with the job: if it's a vehicle they're after, they keep at it. */
+function workTheJob(b: Battle, u: Unit): BattleEvent[] {
+  const prize = b.scene?.prize ? unitById(b, b.scene.prize) : undefined;
+  if (!prize || prize.down || u.aboard) return [];
+  const options = actionsFor(b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(b, u, a, prize));
+  if (!options.length) return [];
+  const a = options.reduce((x, y) => (S.damageFor(y.rating) * (y.mult ?? 1) > S.damageFor(x.rating) * (x.mult ?? 1) ? y : x));
+  try {
+    return approachAndAct(b, u, a, { unit: prize });
+  } catch {
+    return [];
+  }
+}
+
 /** One unit's whole turn: act if worthwhile, otherwise advance and look again. */
 export function runUnit(b: Battle, u: Unit): BattleEvent[] {
+  if (u.down || b.winner !== null) return [];
   // Until they notice the heroes, villains caught in the act carry on with the job.
-  if (u.down || b.winner !== null || onTheJob(b, u)) return [];
+  if (onTheJob(b, u)) return workTheJob(b, u);
+  if (u.kind === 'vehicle') return drive(b, u);
   const acted = tryAct(b, u);
   if (acted) return acted;
+  // Riders stay aboard until there's something to do within reach of wherever they've been taken.
+  if (u.aboard) return [];
   const moved = advance(b, u);
   return [...moved, ...(tryAct(b, u) ?? [])];
 }
 
 /** Yields each unit's events in turn so the UI can animate between steps. */
 export function* aiTurn(b: Battle, team: Team): Generator<BattleEvent[]> {
-  const order = (u: Unit) => (u.kind === 'hero' ? 0 : u.kind === 'mook' ? 1 : 2);
+  const order = (u: Unit) => (u.kind === 'hero' ? 0 : u.kind === 'mook' ? 1 : u.kind === 'vehicle' ? 3 : 2);
   const units = b.units.filter((u) => u.team === team && !u.down).sort((a, c) => order(a) - order(c));
   for (const u of units) {
     if (b.winner !== null) return;
+    const ev = runUnit(b, u);
+    if (ev.length) yield ev;
+  }
+  // Whoever has been driven somewhere gets out if there's something to do there.
+  for (const u of units) {
+    if (b.winner !== null) return;
+    if (!u.aboard) continue;
     const ev = runUnit(b, u);
     if (ev.length) yield ev;
   }

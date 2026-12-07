@@ -7,6 +7,10 @@ export const geo = (s: number, at0: number, at10: number): number => at0 * Math.
 
 /** Metres a unit can move in one turn. Rating 0 is an ordinary human running flat out. */
 export const moveRange = (s: number): number => Math.round(geo(Math.max(0, s), 25, 100_000));
+/** How long a combat round lasts: about as long as it takes an ordinary human to run 25 m flat out (22 km/h). */
+export const ROUND_SECONDS = 4;
+/** Metres covered in one round at a speed in km/h. */
+export const perTurn = (kmh: number): number => Math.round((kmh / 3.6) * ROUND_SECONDS);
 export const blastRange = (s: number): number => Math.round(geo(s, 10, 50_000));
 export const shakeRange = (s: number): number => Math.round(geo(s, 6, 25_000));
 export const shakeRadius = (s: number): number => Math.max(1, Math.round(geo(s, 1.5, 10_000)));

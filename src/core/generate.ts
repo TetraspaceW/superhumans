@@ -1,6 +1,7 @@
 import { clamp, type Rng } from './rng';
 import { ELEMENTS, ELEMENT_INFO, type Element } from './elements';
 import { CLASSES, CLASS_INFO, describePower, type Power, type PowerClass, type TrumpVariant } from './powers';
+import type { VehicleModel } from './vehicles';
 
 export interface Hero {
   id: string;
@@ -334,6 +335,8 @@ export interface Crime {
   count: [number, number];
   /** Hostages, held at the scene, rather than bystanders who run for it. */
   held: boolean;
+  /** The vehicle they're breaking into, with the civilians locked inside. */
+  vehicle?: VehicleModel;
 }
 
 export const CRIMES: Crime[] = [
@@ -347,7 +350,7 @@ export const CRIMES: Crime[] = [
   { id: 'family', text: 'holding a family hostage', venue: 'house', place: 'the house', civilians: ['Homeowner', 'Family member'], count: [2, 4], held: true },
   { id: 'ferry', text: 'holding up the ferry terminal', venue: 'shore', place: 'the ferry terminal', civilians: ['Ferry passenger', 'Ferry passenger', 'Deckhand'], count: [3, 6], held: true },
   { id: 'docks', text: 'tearing up the docks', venue: 'shore', place: 'the docks', civilians: ['Dockworker'], count: [1, 3], held: false },
-  { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true },
+  { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true, vehicle: 'armoured-car' },
   { id: 'rampage', text: 'rampaging through the streets', venue: 'open', place: 'the rampage', civilians: ['Bystander', 'Commuter'], count: [2, 5], held: false },
   { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false },
 ];

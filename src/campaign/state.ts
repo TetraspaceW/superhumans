@@ -5,6 +5,7 @@ import {
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
 import type { Power } from '../core/powers';
+import { VEHICLES, type VehicleModel } from '../core/vehicles';
 import {
   arcRecruitTier, arcThreatTier, initArc, isInvestigating, orgSignatureMultiplier, tickArc,
   type ArcState,
@@ -61,6 +62,15 @@ export interface Hire {
   expires: number;
 }
 
+/** A vehicle in the garage. */
+export interface OwnedVehicle {
+  id: string;
+  model: VehicleModel;
+  name: string;
+  /** Fraction of its HP left after the last fight. Missing means good as new. */
+  health?: number;
+}
+
 export interface Campaign {
   version: 2;
   worldSeed: number;
@@ -75,6 +85,8 @@ export interface Campaign {
   equip: Record<string, string>;
   /** Equipment the team owns, bought or brought along by people you hired. */
   gear: Power[];
+  /** What the squad has to get to the fight in. */
+  vehicles: OwnedVehicle[];
   sightings: CitySighting[];
   forHire: Hire[];
   victories: number;
@@ -98,7 +110,7 @@ const HIRE_BOARD = 4;
 export const MAX_KIT = 2;
 /** Where kit nobody is carrying sits. */
 export const ARMOURY = 'armoury';
-/** Share of max HP a cape gets back each day. */
+/** Share of max HP a cape gets back each day, and a vehicle in the garage. */
 const HEAL_PER_DAY = 0.25;
 /**
  * A presence that reaches this far (about a rating-4 cape's) is spotted the day it turns up. Quieter ones are less
@@ -111,10 +123,13 @@ export function campaignRng(c: Campaign): Rng {
   return makeRng(hashStr(`${c.worldSeed}:${c.nonce++}`));
 }
 
+/** What a new outfit has in the garage: one car. */
+const starterGarage = (): OwnedVehicle[] => [{ id: 'v0', model: 'car', name: VEHICLES.car.name }];
+
 export function newCampaign(worldSeed: number): Campaign {
   return {
-    version: 2, worldSeed, nonce: 1, day: 1, renown: 100, roster: [], equip: {}, gear: [], sightings: [], forHire: [], victories: 0,
-    villains: [], factions: [], news: [], damage: emptyDamage(),
+    version: 2, worldSeed, nonce: 1, day: 1, renown: 100, roster: [], equip: {}, gear: [], vehicles: starterGarage(), sightings: [],
+    forHire: [], victories: 0, villains: [], factions: [], news: [], damage: emptyDamage(),
   };
 }
 
@@ -283,8 +298,13 @@ function drainUpkeep(c: Campaign, rng: Rng): void {
   news(c, `${leaver.name} walked out over slipping reputation and returned to the city.`, 'bad');
 }
 
-/** Everyone heals a little each day; capes who went down are back on their feet once their time is up. */
+/** Everyone heals a little each day; capes who went down are back on their feet once their time is up. The garage patches up the vehicles. */
 function mend(c: Campaign): void {
+  for (const v of c.vehicles) {
+    if (v.health === undefined) continue;
+    v.health += HEAL_PER_DAY;
+    if (v.health >= 1) delete v.health;
+  }
   const goons = c.sightings.flatMap((s) => (s.kind === 'threat' ? s.threat.members.filter((m) => m.mook) : []));
   for (const h of [...c.roster, ...c.villains.map((v) => v.hero), ...goons]) {
     if (h.outUntil !== undefined && h.outUntil <= c.day) delete h.outUntil;
@@ -433,6 +453,39 @@ export function buyGear(c: Campaign, name: string): Power | null {
   return item;
 }
 
+// ------------------------------------------------------------------ garage
+
+/** A name for a new vehicle: "Car", then "Car 2", "Car 3"… */
+function vehicleName(c: Campaign, model: VehicleModel): string {
+  const base = VEHICLES[model].name;
+  const taken = new Set(c.vehicles.map((v) => v.name));
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
+}
+
+/** Buy a vehicle. It goes in the garage. */
+export function buyVehicle(c: Campaign, model: VehicleModel): OwnedVehicle | null {
+  const k = VEHICLES[model];
+  if (!k?.cost || c.renown < k.cost) return null;
+  c.renown -= k.cost;
+  const v: OwnedVehicle = { id: `v${c.nonce++}`, model, name: vehicleName(c, model) };
+  c.vehicles.push(v);
+  return v;
+}
+
+/** Seats in these vehicles. */
+export const seatsIn = (vs: OwnedVehicle[]): number => vs.reduce((n, v) => n + VEHICLES[v.model].seats, 0);
+
+/** What a squad of `n` takes by default: the fastest vehicles, until everyone has a seat. */
+export function defaultRides(c: Campaign, n: number): OwnedVehicle[] {
+  const out: OwnedVehicle[] = [];
+  for (const v of [...c.vehicles].sort((a, b) => VEHICLES[b.model].kmh - VEHICLES[a.model].kmh)) {
+    if (seatsIn(out) >= n) break;
+    out.push(v);
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ persistence
 
 export function save(c: Campaign): void {
@@ -468,6 +521,8 @@ export function parseSave(raw: string): Campaign | null {
   campaign.damage.fields ??= [];
   // Saves from before you could hire unpowered help, and from before they brought their own equipment.
   campaign.gear ??= [];
+  // Saves from before vehicles: the outfit has always had a car.
+  campaign.vehicles ??= starterGarage();
   if (!campaign.forHire || campaign.forHire.some((x) => !x.kit)) {
     campaign.forHire = [];
     const rng = campaignRng(campaign);

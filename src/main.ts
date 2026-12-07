@@ -2,7 +2,8 @@ import './styles.css';
 import { ELEMENTS, ELEMENT_INFO } from './core/elements';
 import { CLASSES, CLASS_INFO, RATING_LABELS, type PowerClass } from './core/powers';
 import { hashStr, makeRng } from './core/rng';
-import { blastRange, damageFor, formatMeters, formatNum, hpFor, moveRange } from './core/scale';
+import { ROUND_SECONDS, blastRange, damageFor, formatMeters, formatNum, hpFor, moveRange } from './core/scale';
+import { FOR_SALE, VEHICLES, vehicleSpeed } from './core/vehicles';
 import { createBattle } from './battle/rules';
 import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
 import { liveCraters, liveFields, liveHits } from './campaign/damage';
@@ -10,7 +11,7 @@ import { landPoint, placeName } from './campaign/places';
 import { battleScene, civilianNote, planCrime } from './campaign/scenes';
 import {
   advanceDay, clearSave, kitFor, load, newCampaign, populateCity, save, starterChoices,
-  type Campaign, type ThreatSighting,
+  type Campaign, type OwnedVehicle, type ThreatSighting,
 } from './campaign/state';
 import { villainById } from './campaign/underworld';
 import { generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
@@ -94,7 +95,7 @@ function startNew(): void {
   );
 }
 
-function startBattle(s: ThreatSighting, squad: Hero[]): void {
+function startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[] = []): void {
   const c = campaign!;
   screen?.destroy();
   const b = createBattle({
@@ -105,6 +106,7 @@ function startBattle(s: ThreatSighting, squad: Hero[]): void {
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
     scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
     scene: battleScene(s),
+    rides,
   });
   const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length };
   const bs = new BattleScreen(view, b, (o) => endBattle(s, o, base));
@@ -143,6 +145,8 @@ function endBattle(s: ThreatSighting, o: BattleOutcome, base: ScarBase): void {
   const wounded = a.hurt.filter((x) => x.outUntil === undefined);
   if (laid.length) lines.push(h('p', { class: 'bad' }, `Laid up until day ${Math.max(...laid.map((x) => x.outUntil!))}: ${names(laid)}.`));
   if (wounded.length) lines.push(h('p', null, `Wounded: ${wounded.map((x) => `${x.name} (${Math.round((x.health ?? 1) * 100)}%)`).join(', ')}.`));
+  if (a.wrecked.length) lines.push(h('p', { class: 'bad' }, `Wrecked: ${a.wrecked.map((v) => v.name).join(', ')}. ${a.wrecked.length === 1 ? "It's" : "They're"} gone.`));
+  if (a.dented.length) lines.push(h('p', null, `Damaged, back in the garage: ${a.dented.map((v) => `${v.name} (${Math.round((v.health ?? 1) * 100)}%)`).join(', ')}.`));
   if (a.toppled) lines.push(h('p', null, `${a.toppled} building${a.toppled === 1 ? '' : 's'} came down. Repair crews will need up to ${a.repair} days.`));
   else if (a.repair) lines.push(h('p', { class: 'muted' }, `The damage will take the city up to ${a.repair} days to fix.`));
   const biggest = b.craters.slice(base.craters).filter((x) => !x.scorch).reduce((m, x) => Math.max(m, x.r), 0);
@@ -210,6 +214,7 @@ function showHelp(): void {
       h('li', null, h('b', null, 'City: '), 'capes and threats turn up around the city as the days pass. Loud, strong ones are spotted the day they arrive; weak or stealthy ones can take days to find, or slip by unnoticed, and a Thinker on your roster finds more. Recruit capes with renown; take on threats to earn it.'),
       h('li', null, h('b', null, 'Hire: '), "ordinary humans also look for work, from street toughs and hired guns to secret agents and martial-arts masters. They have no powers: their training is rated like one, and the best are tough enough to count as Brute 3–4, but they run instead of leaping and use the doors."),
       h('li', null, h('b', null, 'Armoury: '), "equipment (guns, grenades, body armour, goggles) is bought, not built, so anyone can carry it, capes included. People you hire bring their own. Everyone carries up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more."),
+      h('li', null, h('b', null, 'Vehicles: '), `a round lasts about ${ROUND_SECONDS} seconds, long enough to run ${formatMeters(moveRange(0))} flat out, so vehicles go at their real speeds: a car does ${formatMeters(vehicleSpeed(VEHICLES.car))} a round, a helicopter ${formatMeters(vehicleSpeed(VEHICLES.helicopter))}, a VTOL jet ${formatMeters(vehicleSpeed(VEHICLES.vtol))}. You start with a car; buy more in the Garage (${FOR_SALE.map((k) => k.name.toLowerCase()).join(', ')}) and choose which to take when you deploy. The squad arrives in them. Select a vehicle and click the ground to drive (cars keep out of buildings and are slow off the road; aircraft fly over everything); select someone and click a vehicle to get in. Nobody can be hit inside a vehicle, but nobody can fight from one either: attacking gets you out first, and once it has moved this turn you can only step out. A wrecked vehicle throws everyone out, hurt (a helicopter crash badly), and is gone for good; damage is repaired a quarter a day.`),
       h('li', null, h('b', null, 'Battle: '), 'each unit gets one move (any distance up to its range) and one action per turn. Click ground to move — the destination snaps to whatever grid level you are viewing, so zoom out to cross a city, zoom in to step beside someone. Click an enemy to attack; if it is out of range your cape moves in first.'),
       h('li', null, h('b', null, 'Scale: '), 'ratings are logarithmic. Every two ratings is ~10× the damage and HP, and ranges grow from metres to a hundred kilometres. A 10 can only really be hurt by another 10 — or by a Trump who drags its ratings down.'),
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
@@ -218,7 +223,7 @@ function showHelp(): void {
       h('li', null, h('b', null, 'Roster & Retention: '), 'your team can grow up to 16 members, but retaining everyone (capes and hired humans alike) drains renown every day, scaling with rating. If your reputation runs dry, people walk out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.'),
       h('li', null, h('b', null, 'Crime scenes: '), "go after a crew and you catch them in the act: robbing the bank they're inside, holding a family hostage in their house, tearing up the docks. They get on with the job until they spot you or hear a fight. Hostages stay put while a villain stands over them; take the guard down or draw the crew off and they run for it. Civilians can be targeted like any other NPC, and blasts, fire and falling buildings hurt them too. Every civilian who gets out safe earns renown; every one your team hurts costs it."),
       h('li', null, h('b', null, 'Aftermath: '), 'nothing resets after a fight. Wounds carry over and heal a quarter a day; anyone who went down is laid up for a few days. Lose and the crew stays on the job, still hurt. Rubble and craters stay on the map, in later fights too, until the city has repaired them: days for a wall, weeks for a flattened district.'),
-      h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · B toggle wall-smashing · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),
+      h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · click a vehicle to get in · B toggle wall-smashing · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),
     ),
     h('h3', null, 'Ratings'),
     scale,

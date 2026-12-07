@@ -70,6 +70,16 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   bring their own. Anyone can carry equipment, capes included. It is rated like a power (a shock-rifle is a Thunder
   Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries up to
   two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
+- **Vehicles** (`VEHICLES` in `src/core/vehicles.ts`, the garage in `src/campaign/state.ts`): a round lasts about 4 s,
+  the time it takes an ordinary human to run 25 m flat out, so vehicles go at their real speeds: a car does 100 m a round
+  (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so capes with real
+  movement powers soon leave them behind. You start with a car and buy the rest in the Garage (motorbike, interceptor,
+  helicopter, VTOL jet), and the squad arrives in whichever you take. Cars keep out of buildings and go at half speed off
+  the road; aircraft fly over everything, but everyone hears them coming. Nobody can be hit inside a vehicle, or fight
+  from one: attacking gets you out first, and once the vehicle has moved you can only step out. A wrecked vehicle
+  throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day. In an armoured-car hijacking the
+  guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once
+  nobody is standing over it, the driver gets it out of there.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
   Capes keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
   you beat go into custody; lose or retreat and the ones who went down are carried off to recover while the rest stay
@@ -84,5 +94,5 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.
