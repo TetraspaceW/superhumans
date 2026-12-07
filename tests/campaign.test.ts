@@ -6,8 +6,9 @@ import { generateHero, generatePower, generateThreat, heroTier, type Hero } from
 import { acceptDefector, resolveBattle, type ScarBase } from '../src/campaign/aftermath';
 import { cityToday, emptyDamage, liveCraters, liveFields, liveHits, recordDamage, repairCity, repairDays } from '../src/campaign/damage';
 import {
-  SPOT_RANGE, advanceDay, allKit, buyGear, canCarry, hireHuman, kitFor, newCampaign, parseSave, populateCity, settleKit,
-  sightingSignature, spotBoost, starterChoices, type Campaign, type CitySighting, type ThreatSighting,
+  ARMOURY, SPOT_RANGE, advanceDay, allKit, buyGear, canCarry, gearCountsByName, gearCountsByType, hireHuman, kitFor,
+  newCampaign, parseSave, populateCity, settleKit, sightingSignature, spotBoost, starterChoices, unequippedKit,
+  type Campaign, type CitySighting, type ThreatSighting,
 } from '../src/campaign/state';
 import { factionById, factionMembers, inCustody, villainById } from '../src/campaign/underworld';
 import { buildingsInBlock, type Building } from '../src/world/city';
@@ -319,6 +320,45 @@ describe('armoury', () => {
     expect(kitFor(c, tinker.id)).toEqual(gadgets);
     expect(allKit(c).find((k) => k.item === goggles)?.holderId).toBeNull();
     expect(kitFor(c, a.id)).toEqual([rifle, knife]);
+  });
+
+  it('counts owned equipment by type and by name, and tracks unequipped kit', () => {
+    const c = campaign(9);
+    const hero = person('h1');
+    const tinker: Hero = { id: 't1', name: 'Maker', bio: '', powers: [generatePower(makeRng(7), 'Tinker', 5, '天')] };
+    c.roster = [hero, tinker];
+    c.renown = 1000;
+
+    const rifle = buyGear(c, 'Assault rifle')!;
+    const pistol = buyGear(c, 'Pistol')!;
+    const armour = buyGear(c, 'Body armour')!;
+    const goggles = buyGear(c, 'Thermal goggles')!;
+
+    // All bought gear starts unequipped; Tinker's own gadgets start with the Tinker.
+    expect(unequippedKit(c).map((k) => k.item)).toEqual([rifle, pistol, armour, goggles]);
+    expect(gearCountsByType(c)).toEqual({
+      firearms: { total: 2, unequipped: 2 },
+      melee: { total: 0, unequipped: 0 },
+      grenades: { total: 0, unequipped: 0 },
+      armour: { total: 1, unequipped: 1 },
+      goggles: { total: 1, unequipped: 1 },
+    });
+    expect(gearCountsByName(c)['Assault rifle']).toEqual({ total: 1, unequipped: 1 });
+    expect(gearCountsByName(c)['Body armour']).toEqual({ total: 1, unequipped: 1 });
+
+    // Equip the rifle and armour; counts update and only pistol + goggles remain unequipped.
+    c.equip[rifle.id] = hero.id;
+    c.equip[armour.id] = hero.id;
+    expect(unequippedKit(c).map((k) => k.item)).toEqual([pistol, goggles]);
+    expect(gearCountsByType(c).firearms).toEqual({ total: 2, unequipped: 1 });
+    expect(gearCountsByType(c).armour).toEqual({ total: 1, unequipped: 0 });
+    expect(gearCountsByType(c).goggles).toEqual({ total: 1, unequipped: 1 });
+    expect(gearCountsByName(c)['Assault rifle']).toEqual({ total: 1, unequipped: 0 });
+
+    // Unequipping back into ARMOURY puts it back in unequippedKit.
+    c.equip[armour.id] = ARMOURY;
+    expect(unequippedKit(c).map((k) => k.item)).toEqual([pistol, armour, goggles]);
+    expect(gearCountsByType(c).armour).toEqual({ total: 1, unequipped: 1 });
   });
 });
 

@@ -1,4 +1,7 @@
-import { GEAR, gearCost, generateHero, generateHuman, heroTier, makeGear, recruitCost, type Hero, type Threat } from '../core/generate';
+import {
+  GEAR, GEAR_TYPES, gearCost, gearKind, generateHero, generateHuman, heroTier, makeGear, recruitCost,
+  type GearType, type Hero, type Threat,
+} from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
 import type { Power } from '../core/powers';
@@ -247,6 +250,41 @@ export function allKit(c: Campaign): KitRef[] {
 
 export const kitFor = (c: Campaign, heroId: string): Power[] =>
   allKit(c).filter((k) => k.holderId === heroId).map((k) => k.item);
+
+/** Kit currently sitting in the armoury, not carried by any hero. */
+export const unequippedKit = (c: Campaign, kit = allKit(c)): KitRef[] =>
+  kit.filter((k) => k.holderId === null);
+
+export interface GearCount {
+  total: number;
+  unequipped: number;
+}
+
+/** How much equipment you own of each category (total and unequipped). */
+export function gearCountsByType(c: Campaign, kit = allKit(c)): Record<GearType, GearCount> {
+  const counts = Object.fromEntries(GEAR_TYPES.map((t) => [t.id, { total: 0, unequipped: 0 }])) as Record<GearType, GearCount>;
+  for (const k of kit) {
+    if (k.tinker || !k.item.gear) continue;
+    const kind = gearKind(k.item.gear);
+    if (!kind) continue;
+    counts[kind.type].total++;
+    if (k.holderId === null) counts[kind.type].unequipped++;
+  }
+  return counts;
+}
+
+/** How much equipment you own of each specific item name (total and unequipped). */
+export function gearCountsByName(c: Campaign, kit = allKit(c)): Record<string, GearCount> {
+  const counts: Record<string, GearCount> = {};
+  for (const g of GEAR) counts[g.name] = { total: 0, unequipped: 0 };
+  for (const k of kit) {
+    if (k.tinker || !k.item.gear) continue;
+    const entry = counts[k.item.gear] ?? (counts[k.item.gear] = { total: 0, unequipped: 0 });
+    entry.total++;
+    if (k.holderId === null) entry.unequipped++;
+  }
+  return counts;
+}
 
 /** Can `heroId` carry everything they've got? Two pieces of kit, or all of their own gadgets if that's more. */
 function withinLimit(held: KitRef[], heroId: string): boolean {

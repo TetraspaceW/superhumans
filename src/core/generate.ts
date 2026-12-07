@@ -168,9 +168,21 @@ export function generateMook(rng: Rng, rating = 3): Hero {
 /** [class, rating, element, what it is]. Never 水/澤 for anything mundane: those would let people stand on water. */
 type Skill = [PowerClass, number, Element, string];
 
+/** Category of buyable equipment, used to group the armoury and unequipped kit. */
+export type GearType = 'firearms' | 'melee' | 'grenades' | 'armour' | 'goggles';
+
+export const GEAR_TYPES: readonly { id: GearType; label: string }[] = [
+  { id: 'firearms', label: 'Firearms' },
+  { id: 'melee', label: 'Melee' },
+  { id: 'grenades', label: 'Grenades' },
+  { id: 'armour', label: 'Armour' },
+  { id: 'goggles', label: 'Thermal goggles' },
+];
+
 /** A piece of equipment you can buy. Ratings are the item's, whoever carries it. */
 export interface GearKind {
   name: string;
+  type: GearType;
   cls: PowerClass;
   rating: number;
   element: Element;
@@ -178,19 +190,21 @@ export interface GearKind {
 }
 
 export const GEAR: GearKind[] = [
-  { name: 'Combat knife', cls: 'Striker', rating: 2, element: '天', desc: 'Short, sharp and easy to hide.' },
-  { name: 'Riot baton', cls: 'Striker', rating: 2, element: '山', desc: 'Blocks as well as it hits.' },
-  { name: 'Pistol', cls: 'Blaster', rating: 3, element: '天', desc: 'Quiet, accurate, and easy to hide.' },
-  { name: 'Assault rifle', cls: 'Blaster', rating: 3, element: '山', desc: 'Suppressing fire keeps heads down.' },
-  { name: 'Incendiary rifle', cls: 'Blaster', rating: 3, element: '火', desc: 'A rifle loaded with incendiary rounds.' },
-  { name: 'Shock-rifle', cls: 'Blaster', rating: 3, element: '雷', desc: 'Fires tethered shock darts.' },
-  { name: 'Combat shotgun', cls: 'Blaster', rating: 3, element: '風', desc: 'Knocks people off their feet.' },
-  { name: 'Sniper rifle', cls: 'Blaster', rating: 4, element: '天', desc: 'Scoped, long-barrelled, and rarely misses.' },
-  { name: 'Incendiary grenades', cls: 'Shaker', rating: 2, element: '火', desc: 'Sets a room alight.' },
-  { name: 'Flash-bangs', cls: 'Shaker', rating: 2, element: '天', desc: 'Nobody can hide or dodge in the glare.' },
-  { name: 'Body armour', cls: 'Brute', rating: 3, element: '山', desc: 'Ceramic plates over Kevlar, and an armoured elbow to hit back with.' },
-  { name: 'Thermal goggles', cls: 'Thinker', rating: 2, element: '天', desc: 'Shows body heat, even through walls.' },
+  { name: 'Combat knife', type: 'melee', cls: 'Striker', rating: 2, element: '天', desc: 'Short, sharp and easy to hide.' },
+  { name: 'Riot baton', type: 'melee', cls: 'Striker', rating: 2, element: '山', desc: 'Blocks as well as it hits.' },
+  { name: 'Pistol', type: 'firearms', cls: 'Blaster', rating: 3, element: '天', desc: 'Quiet, accurate, and easy to hide.' },
+  { name: 'Assault rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '山', desc: 'Suppressing fire keeps heads down.' },
+  { name: 'Incendiary rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '火', desc: 'A rifle loaded with incendiary rounds.' },
+  { name: 'Shock-rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '雷', desc: 'Fires tethered shock darts.' },
+  { name: 'Combat shotgun', type: 'firearms', cls: 'Blaster', rating: 3, element: '風', desc: 'Knocks people off their feet.' },
+  { name: 'Sniper rifle', type: 'firearms', cls: 'Blaster', rating: 4, element: '天', desc: 'Scoped, long-barrelled, and rarely misses.' },
+  { name: 'Incendiary grenades', type: 'grenades', cls: 'Shaker', rating: 2, element: '火', desc: 'Sets a room alight.' },
+  { name: 'Flash-bangs', type: 'grenades', cls: 'Shaker', rating: 2, element: '天', desc: 'Nobody can hide or dodge in the glare.' },
+  { name: 'Body armour', type: 'armour', cls: 'Brute', rating: 3, element: '山', desc: 'Ceramic plates over Kevlar, and an armoured elbow to hit back with.' },
+  { name: 'Thermal goggles', type: 'goggles', cls: 'Thinker', rating: 2, element: '天', desc: 'Shows body heat, even through walls.' },
 ];
+
+export const gearKind = (name: string): GearKind | undefined => GEAR.find((x) => x.name === name);
 
 /** A piece of equipment as a power: whoever carries it can use it. */
 export const gearPower = (g: GearKind, id: string): Power => ({
@@ -198,7 +212,7 @@ export const gearPower = (g: GearKind, id: string): Power => ({
 });
 
 export function makeGear(rng: Rng, name: string): Power {
-  const g = GEAR.find((x) => x.name === name);
+  const g = gearKind(name);
   if (!g) throw new Error(`no such gear: ${name}`);
   return gearPower(g, newId(rng, 'g'));
 }

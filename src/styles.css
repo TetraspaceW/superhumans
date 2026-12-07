@@ -797,6 +797,109 @@ select.equip {
   cursor: not-allowed;
 }
 
+/* Armoury: equipment shop grouped by type, and unequipped tray on squad/roster menus. */
+.armoury-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.armoury-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.armoury-group {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  padding: 8px 12px;
+}
+.armoury-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.armoury-type {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.armoury-row {
+  display: grid;
+  grid-template-columns: 195px 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.armoury-row > .chip {
+  justify-self: start;
+}
+.armoury-row > button {
+  min-width: 84px;
+}
+.gear-count {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.armoury-kit {
+  margin-top: 14px;
+}
+.armoury-kit-group {
+  margin-top: 6px;
+}
+.unequipped-tray {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.unequipped-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.unequipped-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.unequipped-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+.unequipped-group .chips {
+  margin-top: 0;
+}
+.unequipped-label {
+  min-width: 105px;
+  font-weight: 600;
+}
+@media (max-width: 680px) {
+  .armoury-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
 /* A cape's condition: laid up, wounded, in custody, busy. */
 .cond {
   font-size: 11px;
