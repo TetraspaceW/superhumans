@@ -82,7 +82,7 @@ function startNew(): void {
     populateCity(campaign!);
     save(campaign!);
     enterHub();
-    toast('Scroll in on the city to find capes and threats.', 'info', 5000);
+    toast("Capes and threats you've spotted are on the map. Quiet ones take longer to find: each day you'll spot more.", 'info', 5000);
   };
   body.append(
     h('h2', null, 'Choose your first cape'),
@@ -187,7 +187,7 @@ function showHelp(): void {
     h(
       'ul',
       null,
-      h('li', null, h('b', null, 'City: '), 'zoom and pan to find sightings. Loud, strong capes show up from across the region; weak or stealthy ones only when you zoom in close. Recruit capes with renown; take on threats to earn it.'),
+      h('li', null, h('b', null, 'City: '), 'capes and threats turn up around the city as the days pass. Loud, strong ones are spotted the day they arrive; weak or stealthy ones can take days to find, or slip by unnoticed, and a Thinker on your roster finds more. Recruit capes with renown; take on threats to earn it.'),
       h('li', null, h('b', null, 'Hire: '), "ordinary humans also look for work, from street toughs and hired guns to secret agents and martial-arts masters. They have no powers: their training is rated like one, and the best are tough enough to count as Brute 3–4, but they run instead of leaping and use the doors."),
       h('li', null, h('b', null, 'Armoury: '), "equipment (guns, grenades, body armour, goggles) is bought, not built, so anyone can carry it, capes included. People you hire bring their own. Everyone carries up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more."),
       h('li', null, h('b', null, 'Battle: '), 'each unit gets one move (any distance up to its range) and one action per turn. Click ground to move — the destination snaps to whatever grid level you are viewing, so zoom out to cross a city, zoom in to step beside someone. Click an enemy to attack; if it is out of range your cape moves in first.'),
