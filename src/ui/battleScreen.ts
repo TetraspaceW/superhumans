@@ -8,7 +8,7 @@ import { flood, type PathResult } from '../battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
-  driveOptions, jumpOut, jumpRisk, kmh, riders, routeTo, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  driveOptions, evasion, jumpOut, jumpRisk, kmh, riders, routeTo, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
@@ -1087,7 +1087,7 @@ export class BattleScreen implements Scene {
           if (!this.seen(u, d)) break;
           const p = center(d);
           if (e.dodged) {
-            this.view.addEffect(floatText(p, 'DODGE', '#cfe3ff', 16));
+            this.view.addEffect(floatText(p, u.kind === 'vehicle' ? 'MISS' : 'DODGE', '#cfe3ff', 16));
           } else {
             const tag = `${e.ambush ? 'AMBUSH ' : ''}${e.crit ? 'CRIT ' : ''}`;
             this.view.addEffect(floatText(p, `${tag}${formatNum(e.amount)}`, e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
@@ -1428,6 +1428,7 @@ export class BattleScreen implements Scene {
       h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round) · ${k.seats} seats · armour ${k.armour}`),
       h('div', { class: 'muted small' }, k.desc),
     );
+    if (hardToHit(u)) p.append(h('div', { class: 'small' }, hardToHit(u)));
     if (known && inside.length) {
       p.append(h('div', { class: 'small' }, `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}.`));
     }
@@ -1542,7 +1543,8 @@ export class BattleScreen implements Scene {
     if (u.kind === 'vehicle') {
       const k = vehicleKind(u);
       const inside = riders(this.b, u);
-      lines.push(h('div', { class: 'muted small' }, `${formatMeters(vehicleSpeed(k))} a round (${k.kmh} km/h) · ${inside.length}/${k.seats} seats taken`));
+      lines.push(h('div', { class: 'muted small' }, `${speedNote(u)} · ${inside.length}/${k.seats} seats taken`));
+      if (hardToHit(u)) lines.push(h('div', { class: 'small' }, hardToHit(u)));
       if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}` : 'Empty'));
       const sel = this.selected;
       if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
@@ -1576,6 +1578,14 @@ export class BattleScreen implements Scene {
     if (guarded(this.b, u)) return "Hostage";
     return 'Fleeing';
   }
+}
+
+/** How often attacks miss it at the speed it's going, if they do. */
+function hardToHit(u: Unit): string {
+  const shot = evasion(u, 'ranged');
+  if (shot < 0.05) return '';
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  return `Hard to hit at this speed: ${pct(shot)} of shots and ${pct(evasion(u, 'melee'))} of blows miss it (fewer for a Thinker; Heaven attacks never miss).`;
 }
 
 /** "Stopped", or "Doing 54 km/h, 14 m to stop". */

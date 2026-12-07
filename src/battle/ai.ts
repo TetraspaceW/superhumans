@@ -1,7 +1,7 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, driveToward, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
+  actionsFor, alive, approachFor, approachAndAct, dist, driveToward, effectivePowers, evasion, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
   moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
@@ -17,8 +17,10 @@ const VALIDATE = 8;
 
 function expectedDamage(u: Unit, t: Unit, a: ActionDef): number {
   const dodge = Math.max(0, unitStats(t).dodge - 0.03 * unitStats(u).best.Thinker);
+  // A moving vehicle is hard to hit.
+  const evade = a.element === '天' ? 0 : evasion(t, a.kind, unitStats(u).best.Thinker);
   const exposed = hasStatus(t, 'exposed');
-  return S.damageFor(a.rating) * (a.mult ?? 1) * (1 - dodge) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
+  return S.damageFor(a.rating) * (a.mult ?? 1) * (1 - dodge) * (1 - evade) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
 }
 
 /** How much a target is worth hitting at all: an empty vehicle is just a vehicle. */

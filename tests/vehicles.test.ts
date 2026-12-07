@@ -3,7 +3,7 @@ import { aiTurn, runUnit } from '../src/battle/ai';
 import { findPath, stepCost } from '../src/battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
-  driveOptions, driveToward, endTurn, findStandable, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
+  driveOptions, driveToward, endTurn, evasion, findStandable, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
   occupant, reachDist, riders, routeTo, speedOf, standError, targetError, unitStats, visibleTo,
   type Ride,
 } from '../src/battle/rules';
@@ -446,6 +446,45 @@ describe('momentum', () => {
     endTurn(sky.b);
     expect(sky.v.down).toBe(true);
     expect(sky.b.log.join('\n')).toContain('comes down');
+  });
+
+  it('is hard to hit going at speed: a shot has to lead it, a blow means stepping into its path', () => {
+    const { v } = moving('car', 25);
+    expect(evasion(v, 'ranged')).toBeCloseTo(25 / 55);
+    expect(evasion(v, 'melee')).toBeCloseTo(25 / 35);
+    expect(evasion(v, 'aoe')).toBeCloseTo(25 / 110);
+    // A Thinker reads where it's going.
+    expect(evasion(v, 'ranged', 5)).toBeCloseTo((25 / 55) * 0.6);
+    expect(evasion(v, 'ranged', 10)).toBeCloseTo((25 / 55) * 0.2);
+    v.speed = 0;
+    expect(evasion(v, 'ranged')).toBe(0);
+    expect(evasion(moving('vtol', 250).v, 'ranged')).toBeGreaterThan(0.85);
+  });
+
+  it('so shots miss it as often as that, unless they come from Heaven, and a parked one is as easy to hit as ever', () => {
+    const shoot = (speed: number, el: Element): number => {
+      const b = convoy([ride('car')], [person('Rock', [['Brute', 5, '山']])], [person('Gunner', [['Blaster', 3, el]])]);
+      const car = vehicles(b)[0];
+      car.speed = speed;
+      const gun = b.units.find((u) => u.team === 1)!;
+      const spot = findStandable(b, gun, car.x, car.y + 6, 8, (x, y) => targetError(b, { ...gun, x, y, acted: false }, actionsFor(b, gun).find((a) => a.kind === 'ranged')!, { unit: car }) === null)!;
+      gun.x = spot.x;
+      gun.y = spot.y;
+      const blast = actionsFor(b, gun).find((a) => a.kind === 'ranged')!;
+      let hits = 0;
+      for (let i = 0; i < 300; i++) {
+        gun.acted = false;
+        car.health = 1;
+        car.statuses = [];
+        const ev = doAction(b, gun, blast, { unit: car });
+        if (ev.some((e) => e.t === 'damage' && e.id === car.id && !e.dodged)) hits++;
+      }
+      return hits / 300;
+    };
+    expect(shoot(25, '火')).toBeGreaterThan(0.45);
+    expect(shoot(25, '火')).toBeLessThan(0.65);
+    expect(shoot(25, '天')).toBe(1);
+    expect(shoot(0, '火')).toBe(1);
   });
 
   it('an aircraft in the air is over everything and covers nothing on the ground; set down, it does', () => {

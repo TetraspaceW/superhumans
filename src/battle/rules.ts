@@ -12,7 +12,7 @@ import {
 } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
 import {
-  NEUTRAL, type ActionDef, type Battle, type BattleEvent, type Crater, type P, type Side, type Status, type Target, type Team, type Unit,
+  NEUTRAL, type ActionDef, type ActionKind, type Battle, type BattleEvent, type Crater, type P, type Side, type Status, type Target, type Team, type Unit,
 } from './types';
 
 // ------------------------------------------------------------------ powers & stats
@@ -296,6 +296,21 @@ const CRASH_HURT = 0.5;
 const BELTED_HURT = 0.05;
 /** How hard a body thrown from a vehicle slows down as it tumbles along the ground, in m/s². */
 const TUMBLE = 7;
+
+/**
+ * How likely an attack is to miss `v` because of how fast it's going. It isn't dodging: a shot has to be aimed
+ * where the vehicle will be, and a punch means stepping into its path. Half of all shots miss a vehicle doing
+ * LEAD m/s, half of all punches one doing STEP m/s; an area blast catches it half as often as a shot misses. A
+ * Thinker reads where it's going and cuts the chance by 8% a rating, to a fifth of it at most.
+ */
+export function evasion(v: Unit, kind: ActionKind, thinker = 0): number {
+  if (v.kind !== 'vehicle') return 0;
+  const s = Math.abs(speedOf(v));
+  const base = kind === 'melee' ? s / (s + STEP) : (s / (s + LEAD)) * (kind === 'aoe' ? 0.5 : 1);
+  return base * Math.max(0.2, 1 - 0.08 * thinker);
+}
+const LEAD = 30;
+const STEP = 10;
 
 /** What jumping out of `v` would do now: how far it'd throw you, and how much it'd hurt. */
 export function jumpRisk(v: Unit): { dist: number; hurt: number } {
@@ -1173,9 +1188,12 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   let dodge = clamp(st.dodge - 0.03 * sa.best.Thinker, 0, 0.45);
   if (a.kind === 'aoe') dodge *= 0.5;
   if (el === '天' || splash || hasStatus(tgt, 'stun') || inGlare(b, tgt.x, tgt.y)) dodge = 0;
-  if (rng.chance(dodge)) {
+  // A moving vehicle is hard to hit however stunned or lit up it is; only a Heaven attack never misses.
+  const evade = el === '天' || splash ? 0 : evasion(tgt, a.kind, sa.best.Thinker);
+  if (rng.chance(evade ? 1 - (1 - dodge) * (1 - evade) : dodge)) {
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
-    log(b, ev, `${tgt.name} dodges ${att.name}'s ${a.label}.`, att.id, tgt.id);
+    if (evade) log(b, ev, `${att.name}'s ${a.label} misses ${theVehicle(tgt)}, doing ${kmh(speedOf(tgt))}.`, att.id, tgt.id);
+    else log(b, ev, `${tgt.name} dodges ${att.name}'s ${a.label}.`, att.id, tgt.id);
     return;
   }
   let dmg = S.damageFor(a.rating) * (opts.mult ?? a.mult ?? 1) * (0.85 + 0.3 * rng.next());

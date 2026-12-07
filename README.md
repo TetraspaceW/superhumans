@@ -91,7 +91,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   as fast as it can (V to switch). A vehicle you don't drive carries straight on at its speed, and crashes into
   whatever is in the way; with nobody aboard a car rolls to a stop and an aircraft comes down. Nobody can get in or
   step out above 11 km/h: jumping out throws you along the road and hurts in proportion to the speed squared, about
-  125 damage at 90 km/h, enough to put down anyone ordinary, though a tough enough Brute can bail out of a jet. In an armoured-car hijacking the
+  125 damage at 90 km/h, enough to put down anyone ordinary, though a tough enough Brute can bail out of a jet.
+  A moving vehicle is hard to hit: a shot has to lead it and a blow means stepping into its path, so at speed v
+  (m/s) v/(v + 30) of shots miss and v/(v + 10) of blows (45% and 71% at 90 km/h; 89% of shots at a jet flat out),
+  and area blasts half as often as shots. A Thinker cuts that by 8% a rating; Heaven attacks never miss. In an armoured-car hijacking the
   guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once
   nobody is standing over it, the driver gets it out of there.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
