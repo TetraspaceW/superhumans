@@ -5,7 +5,7 @@ import { hashStr, makeRng } from './core/rng';
 import { blastRange, damageFor, formatMeters, formatNum, hpFor, moveRange } from './core/scale';
 import { createBattle } from './battle/rules';
 import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
-import { liveCraters, liveHits } from './campaign/damage';
+import { liveCraters, liveFields, liveHits } from './campaign/damage';
 import {
   advanceDay, clearSave, gadgetsFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type ThreatSighting,
@@ -100,9 +100,9 @@ function startBattle(s: ThreatSighting, squad: Hero[]): void {
     center: { x: s.x, y: s.y },
     player: squad.map((hero) => ({ hero, gadgets: gadgetsFor(c, hero.id) })),
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
-    scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day) },
+    scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
   });
-  const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length };
+  const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length };
   const bs = new BattleScreen(view, b, (o) => endBattle(s, o, base));
   screen = bs;
   void bs.start();

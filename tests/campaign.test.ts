@@ -3,8 +3,8 @@ import { createBattle } from '../src/battle/rules';
 import type { Battle } from '../src/battle/types';
 import { makeRng } from '../src/core/rng';
 import { generateHero, generateThreat, heroTier } from '../src/core/generate';
-import { acceptDefector, resolveBattle } from '../src/campaign/aftermath';
-import { cityToday, emptyDamage, liveCraters, liveHits, recordDamage, repairCity, repairDays } from '../src/campaign/damage';
+import { acceptDefector, resolveBattle, type ScarBase } from '../src/campaign/aftermath';
+import { cityToday, emptyDamage, liveCraters, liveFields, liveHits, recordDamage, repairCity, repairDays } from '../src/campaign/damage';
 import {
   advanceDay, newCampaign, parseSave, populateCity, starterChoices, type Campaign, type ThreatSighting,
 } from '../src/campaign/state';
@@ -28,13 +28,13 @@ function capeThreat(c: Campaign): ThreatSighting {
   throw new Error('no cape threat');
 }
 
-function fight(c: Campaign, s: ThreatSighting): { b: Battle; base: { hits: number; craters: number } } {
+function fight(c: Campaign, s: ThreatSighting): { b: Battle; base: ScarBase } {
   const b = createBattle({
     worldSeed: c.worldSeed, seed: 3, center: s, player: c.roster.map((hero) => ({ hero })),
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
-    scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day) },
+    scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
   });
-  return { b, base: { hits: b.city.hits.length, craters: b.craters.length } };
+  return { b, base: { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length } };
 }
 
 function anyBuilding(): Building {

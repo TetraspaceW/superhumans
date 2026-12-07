@@ -2,9 +2,11 @@
 // battle keeps a list of structural hits (a point, a radius, an amount); a wall
 // cell is breached when the hits covering it add up to its wall HP, and a
 // building collapses when the hits touching it add up to its structure HP.
+// It also keeps the terrain Shakers have left behind (see fields.ts).
 
 import { REGION_HALF } from '../core/scale';
 import { BLOCK, buildingAt, buildingsInBlock, isDoor, isWater, onRing, type Building } from '../world/city';
+import type { Field } from './fields';
 
 export interface StructHit {
   x: number;
@@ -61,6 +63,10 @@ export const touchesRect = (h: StructHit, b: Building): boolean => {
 export class CityState {
   readonly seed: number;
   readonly hits: StructHit[] = [];
+  /** Every field raised, in order, including weather that has passed. */
+  readonly fields: Field[] = [];
+  /** The fields still shaping the ground. */
+  ground: Field[] = [];
   private buckets = new Map<number, StructHit[]>();
   private big: StructHit[] = [];
   private water = new Map<number, Uint8Array>();
@@ -118,6 +124,17 @@ export class CityState {
       }
     }
     return total;
+  }
+
+  addField(f: Field): void {
+    this.fields.push(f);
+    if (!f.ended) this.ground = [...this.ground, f];
+  }
+
+  /** Weather passes: a fire leaves scorched ground, but nothing that gets in anyone's way. */
+  endField(f: Field): void {
+    f.ended = true;
+    this.ground = this.ground.filter((g) => g !== f);
   }
 
   /** Total structural damage delivered to a building. */

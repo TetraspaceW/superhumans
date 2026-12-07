@@ -15,6 +15,7 @@ import {
 } from '../campaign/underworld';
 import type { Camera } from '../render/camera';
 import { DamageLayer } from '../render/damage';
+import { FieldLayer } from '../render/fields';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken } from '../render/tokens';
@@ -46,6 +47,7 @@ export class HubScreen implements Scene {
   private selected: CitySighting | null = null;
   private placed: { s: CitySighting; sx: number; sy: number }[] = [];
   private damage = new DamageLayer();
+  private ground = new FieldLayer();
   private scarCache: { key: string; city: CityState; craters: Crater[] } | null = null;
 
   constructor(view: MapView, c: Campaign, hooks: HubHooks) {
@@ -74,7 +76,7 @@ export class HubScreen implements Scene {
   /** The city's unrepaired damage as it stands today. */
   private scars(): { city: CityState; craters: Crater[] } {
     const d = this.c.damage;
-    const key = `${this.c.day}:${d.hits.length}:${d.craters.length}`;
+    const key = `${this.c.day}:${d.hits.length}:${d.craters.length}:${d.fields.length}`;
     if (this.scarCache?.key !== key) {
       this.scarCache = { key, city: cityToday(this.c.worldSeed, d, this.c.day), craters: liveCraters(d, this.c.day) };
     }
@@ -118,8 +120,10 @@ export class HubScreen implements Scene {
     }
   }
 
-  drawGround(ctx: CanvasRenderingContext2D, v: MapView): void {
-    this.damage.draw(ctx, v.cam, this.scars().city);
+  drawGround(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
+    const city = this.scars().city;
+    this.damage.draw(ctx, v.cam, city);
+    this.ground.draw(ctx, v.cam, city, now);
   }
 
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {

@@ -5,9 +5,12 @@
 //    holes don't. Units that can break a wall in one blow may crash through it
 //    at extra cost, leaving a hole.
 //  - Sight is blocked by intact walls (doors count as closed).
+//  - Terrain left by Shakers costs walkers extra (wading a flood, slogging
+//    through marsh) or stops them (crags, fissures), and can block sight.
 
 import { cheb } from '../core/scale';
 import { BLOCK, buildingsInBlock, onRing } from '../world/city';
+import { groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
 import { WALL, type CityState } from './structures';
 import type { P } from './types';
 
@@ -36,25 +39,49 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
   if (!city.inBounds(x, y)) return 0;
   if ((x | 0) !== x || (y | 0) !== y) return stepCostAt(city, prof, x, y);
   const code = city.layout(x, y);
-  // Inside a building's footprint it's floor, whatever the ground underneath.
-  if (!code) return !prof.aquatic && city.isWater(x, y) ? 0 : 1;
-  // Floors and doorways stay passable whatever happens to the building.
-  if ((code & 3) !== WALL) return 1;
-  if (!city.hits.length) return prof.breakPower > 0 && prof.breakPower >= city.layoutBuilding(code).wallHp ? WALL_BREAK_COST : 0;
-  const b = city.layoutBuilding(code);
-  if (city.collapsed(b)) return 1;
-  const left = b.wallHp - city.damageAt(x, y);
-  if (left <= 0) return 1; // breached
-  return prof.breakPower > 0 && prof.breakPower >= left ? WALL_BREAK_COST : 0;
+  let cost = 1;
+  if (!code) {
+    // Inside a building's footprint it's floor, whatever the ground underneath.
+    if (!prof.aquatic && city.isWater(x, y)) return 0;
+  } else if ((code & 3) === WALL) {
+    // Floors and doorways stay passable whatever happens to the building.
+    if (!city.hits.length) {
+      if (!(prof.breakPower > 0 && prof.breakPower >= city.layoutBuilding(code).wallHp)) return 0;
+      cost = WALL_BREAK_COST;
+    } else {
+      const b = city.layoutBuilding(code);
+      if (!city.collapsed(b)) {
+        const left = b.wallHp - city.damageAt(x, y);
+        if (left > 0) {
+          if (!(prof.breakPower > 0 && prof.breakPower >= left)) return 0;
+          cost = WALL_BREAK_COST;
+        }
+      }
+    }
+  }
+  if (!city.ground.length) return cost;
+  const extra = groundCost(city.ground, x, y, prof.aquatic);
+  return extra < 0 ? 0 : cost + extra;
 }
 
 /** `stepCost` for points off the 1 m grid. */
 function stepCostAt(city: CityState, prof: MoveProfile, x: number, y: number): number {
   const c = city.cell(x, y);
-  if (c.kind === 'wall') return prof.breakPower > 0 && prof.breakPower >= city.wallLeft(c.building!, x, y) ? WALL_BREAK_COST : 0;
-  if (c.kind === 'open' && !prof.aquatic && city.isWater(x, y)) return 0;
-  return 1;
+  let cost = 1;
+  if (c.kind === 'wall') {
+    if (!(prof.breakPower > 0 && prof.breakPower >= city.wallLeft(c.building!, x, y))) return 0;
+    cost = WALL_BREAK_COST;
+  } else if (c.kind === 'open' && !prof.aquatic && city.isWater(x, y)) {
+    // Inside a building's footprint it's floor, whatever the ground underneath.
+    return 0;
+  }
+  if (!city.ground.length) return cost;
+  const extra = groundCost(city.ground, x, y, prof.aquatic);
+  return extra < 0 ? 0 : cost + extra;
 }
+
+/** Did a step costing k onto c smash through a wall? (Wading can cost as much as smashing.) */
+const smashes = (city: CityState, k: number, c: P): boolean => k >= WALL_BREAK_COST && city.cell(c.x, c.y).kind === 'wall';
 
 /** Cell i of n along the grid line from a to b. */
 const lineCell = (a: P, b: P, n: number, i: number): P => ({
@@ -72,7 +99,7 @@ function straight(city: CityState, prof: MoveProfile, a: P, b: P, maxCost: numbe
     const k = stepCost(city, prof, c.x, c.y);
     if (!k) return null;
     if (c.x !== prev.x && c.y !== prev.y && !stepCost(city, prof, c.x, prev.y) && !stepCost(city, prof, prev.x, c.y)) return null;
-    if (k === WALL_BREAK_COST) breaks.push(c);
+    if (smashes(city, k, c)) breaks.push(c);
     cost += k;
     if (cost > maxCost) return null;
     prev = c;
@@ -178,8 +205,9 @@ export function findPath(
     return { path: [a, end], cost: cheb(a.x, a.y, end.x, end.y), breaks: [] };
   }
   if (d <= maxCost) {
+    // Straight ahead is the best way unless it wades through something that could be walked round.
     const s = straight(city, prof, a, goal, maxCost);
-    if (s) return s;
+    if (s && s.cost === d + (WALL_BREAK_COST - 1) * s.breaks.length) return s;
   } else if (!opts.partial) {
     return null;
   }
@@ -193,6 +221,7 @@ export function findPath(
   const partial = !!opts.partial;
 
   heap.clear();
+  const h = heuristic(city, prof, goal);
   let count = 1;
   xs[0] = a.x;
   ys[0] = a.y;
@@ -204,9 +233,9 @@ export function findPath(
   tx[k0] = a.x;
   ty[k0] = a.y;
   tidx[k0] = 0;
-  heap.push(0, cheb(a.x, a.y, gx, gy));
+  heap.push(0, h ? h(a.x, a.y) : d);
   let best = 0;
-  let bestH = cheb(a.x, a.y, gx, gy);
+  let bestD = d;
   const costs = new Int32Array(8);
   while (heap.size) {
     const i = heap.pop();
@@ -214,10 +243,10 @@ export function findPath(
     closed[i] = 1;
     const x = xs[i];
     const y = ys[i];
-    const hi = cheb(x, y, gx, gy);
-    if (hi === 0) return reconstruct(city, xs, ys, par, i, gs[i]);
-    if (hi < bestH) {
-      bestH = hi;
+    const di = cheb(x, y, gx, gy);
+    if (di === 0) return reconstruct(city, xs, ys, par, i, gs[i]);
+    if (di < bestD) {
+      bestD = di;
       best = i;
     }
     for (let k = 0; k < 8; k++) costs[k] = stepCost(city, prof, x + DX[k], y + DY[k]);
@@ -233,7 +262,7 @@ export function findPath(
       if (ng > maxCost) continue;
       const nx = x + dx;
       const ny = y + dy;
-      const nh = cheb(nx, ny, gx, gy);
+      const nh = h ? h(nx, ny) : cheb(nx, ny, gx, gy);
       if (!partial && ng + nh > maxCost) continue;
       // Find the cell in the open-addressed table (entries from earlier searches count as empty).
       let s = (Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663)) & MASK;
@@ -261,6 +290,35 @@ export function findPath(
     }
   }
   return partial && best !== 0 ? reconstruct(city, xs, ys, par, best, gs[best]) : null;
+}
+
+/**
+ * A lower bound on the cost from (x, y) to the goal. Grid distance, plus what
+ * any route must pay to cross slow ground: to reach a goal inside a flood you
+ * have to wade at least from its edge, and to leave one you have to wade out.
+ * Without this, a big flood would have the search fill in everything around it.
+ */
+function heuristic(city: CityState, prof: MoveProfile, goal: P): ((x: number, y: number) => number) | null {
+  const zones = city.ground.length ? slowZones(city.ground, prof.aquatic) : [];
+  if (!zones.length) return null;
+  // Cells of the zone a route must step onto to reach the goal from outside it (0 if the goal is outside).
+  const into = zones.map((z) => {
+    const c = cheb(goal.x, goal.y, z.x, z.y);
+    return c <= z.r ? z.r - c + 1 : 0;
+  });
+  return (x, y) => {
+    const d = cheb(x, y, goal.x, goal.y);
+    let v = d;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const c = cheb(x, y, z.x, z.y);
+      // Cells of the zone still to cross on the way out of it.
+      const out = c <= z.r ? z.r - c : -1;
+      const steps = out < 0 ? into[i] : into[i] ? Math.min(d, out + into[i]) : out;
+      v += z.extra * steps;
+    }
+    return v;
+  };
 }
 
 function reconstruct(city: CityState, xs: Int32Array, ys: Int32Array, par: Int32Array, end: number, cost: number): PathResult {
@@ -374,7 +432,12 @@ export function lineOfSight(city: CityState, a: P, b: P, upto = city.hits.length
       }
     }
   }
-  return true;
+  return !(city.ground.length && groundBlocksSight(city.ground, a, b));
+}
+
+/** Can a shot get from a to b? It needs a line of sight, and not to be blown off course by a gale. */
+export function lineOfFire(city: CityState, a: P, b: P): boolean {
+  return lineOfSight(city, a, b) && !(city.ground.length && groundDeflects(city.ground, a, b));
 }
 
 /**
@@ -394,7 +457,7 @@ export function walkPath(city: CityState, prof: MoveProfile, route: PathResult, 
       const k = prof.fly ? 1 : stepCost(city, prof, c.x, c.y);
       if (!k || cost + k > budget) break outer;
       cost += k;
-      if (k === WALL_BREAK_COST) breaks.push(c);
+      if (!prof.fly && smashes(city, k, c)) breaks.push(c);
       cells.push(c);
       if (stop?.(c)) break outer;
     }
@@ -424,7 +487,7 @@ export function castLine(city: CityState, prof: MoveProfile, a: P, toward: P, di
     const c = lineCell(a, toward, n, i);
     const k = stepCost(city, prof, c.x, c.y);
     if (!k) break;
-    if (k === WALL_BREAK_COST) breaks.push(c);
+    if (smashes(city, k, c)) breaks.push(c);
     end = c;
   }
   return { end, breaks };

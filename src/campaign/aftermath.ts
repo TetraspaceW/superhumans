@@ -28,10 +28,11 @@ export interface Aftermath {
   ongoing: boolean;
 }
 
-/** How many hits and craters the battle started with (the scars of earlier fights). */
+/** How many hits, craters and fields the battle started with (the scars of earlier fights). */
 export interface ScarBase {
   hits: number;
   craters: number;
+  fields: number;
 }
 
 function injure(c: Campaign, h: Hero, health: number, down: boolean): void {
@@ -49,7 +50,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   const rng = campaignRng(c);
   const won = b.winner === 0 && !retreated;
   const hits = b.city.hits.slice(base.hits);
-  recordDamage(c.damage, c.day, hits, b.craters.slice(base.craters));
+  recordDamage(c.damage, c.day, hits, b.craters.slice(base.craters), b.city.fields.slice(base.fields));
   const out: Aftermath = {
     won, retreated, reward: 0, captured: [], carriedOff: [], hurt: [], toppled: b.toppled, repair: hits.length ? repairEstimate(hits) : 0,
     offer: null, ongoing: false,

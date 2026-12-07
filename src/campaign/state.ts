@@ -206,6 +206,8 @@ export function parseSave(raw: string): Campaign | null {
   }
   if (c.version !== 2) return null;
   const campaign = c as Campaign;
+  // Saves from before Shakers changed the ground.
+  campaign.damage.fields ??= [];
   // JSON splits shared objects apart: point threat members back at the villain records.
   const heroes = new Map(campaign.villains.map((v) => [v.hero.id, v.hero]));
   for (const s of campaign.sightings) {
