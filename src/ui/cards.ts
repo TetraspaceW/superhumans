@@ -1,7 +1,6 @@
 import { ELEMENT_INFO, type Element } from '../core/elements';
-import { CLASS_INFO, RATING_LABELS, TRUMP_VARIANT_DESC, powerTitle, type Power, type PowerClass } from '../core/powers';
+import { CLASS_INFO, RATING_LABELS, TRUMP_VARIANT_DESC, powerTitle, type Power } from '../core/powers';
 import { heroTier, type Hero } from '../core/generate';
-import { blastRange, formatMeters, formatNum, hpFor, moveRange, shakeRadius, shakeRange, visionRange } from '../core/scale';
 import { h } from './dom';
 
 export function elementBadge(e: Element): HTMLElement {
@@ -80,67 +79,7 @@ export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null)
   );
 }
 
-// ---------------------------------------------------------------- kit
-
-/** Kinds of kit, in the order the armoury shows them. Gadgets can be any of these; equipment is the first five. */
-export const KIT_TYPES: [PowerClass, string][] = [
-  ['Blaster', 'Ranged'], ['Striker', 'Melee'], ['Shaker', 'Explosives'], ['Brute', 'Armour'], ['Thinker', 'Sensors'],
-  ['Mover', 'Mobility'], ['Stranger', 'Stealth'],
-];
-
-const kitOrder = (p: Power): number => {
-  const i = KIT_TYPES.findIndex(([cls]) => cls === p.cls);
-  return i < 0 ? KIT_TYPES.length : i;
-};
-
-/** Kit sorted by kind, best first. */
-export const sortKit = (kit: Power[]): Power[] => [...kit].sort((a, b) => kitOrder(a) - kitOrder(b) || b.rating - a.rating);
-
-/** What a piece of kit does, in numbers. */
-function kitStat(p: Power): string {
-  const r = p.rating;
-  switch (p.cls) {
-    case 'Blaster':
-      return `Shoots ${formatMeters(blastRange(r))}`;
-    case 'Shaker':
-      return `Thrown ${formatMeters(shakeRange(r))}; hits everyone within ${formatMeters(shakeRadius(r))}`;
-    case 'Striker':
-      return `Melee; ${ELEMENT_INFO[p.element].effectName} on every hit`;
-    case 'Brute':
-      return `Tough enough for ${formatNum(hpFor(r))} HP`;
-    case 'Thinker':
-      return `Sees ${formatMeters(visionRange(r))}, even through walls`;
-    case 'Mover':
-      return `Flies ${formatMeters(moveRange(r))} a turn`;
-    case 'Stranger':
-      return 'Vanish; attacks from hiding deal double';
-    default:
-      return CLASS_INFO[p.cls].summary;
-  }
-}
-
-/** A gadget or a piece of equipment as a card. Compact cards are for kit in someone's hands. */
-export function kitCard(p: Power, opts: { compact?: boolean; foot?: (HTMLElement | null)[] } = {}): HTMLElement {
-  const info = ELEMENT_INFO[p.element];
-  return h(
-    'div',
-    {
-      class: `kit-card${opts.compact ? ' compact' : ''}${p.builtBy ? ' gadget' : ''}`,
-      style: { '--c': info.color },
-      title: `${powerTitle(p)} — ${p.desc}\n${classSummary(p)}`,
-    },
-    h('div', { class: 'kit-head' }, h('span', { class: 'sym' }, CLASS_INFO[p.cls].symbol), h('span', { class: 'kit-name' }, p.gear ?? `${info.adj} ${p.cls}`), ratingBadge(p.rating)),
-    h('div', { class: 'kit-sub' }, p.builtBy ? `${p.cls} gadget by ${p.builtBy} · ` : `${p.cls} · `, elementBadge(p.element), ` ${info.effectName}`),
-    opts.compact ? null : h('div', { class: 'pdesc' }, p.desc),
-    h('div', { class: 'kit-stat' }, kitStat(p)),
-    opts.foot?.length ? h('div', { class: 'kit-foot' }, opts.foot) : null,
-  );
-}
-
-export function heroCard(
-  hero: Hero,
-  opts: { footer?: (HTMLElement | null)[]; gadgetExtra?: (g: Power) => HTMLElement | null; equipped?: Power[]; extra?: HTMLElement | null } = {},
-): HTMLElement {
+export function heroCard(hero: Hero, opts: { footer?: (HTMLElement | null)[]; gadgetExtra?: (g: Power) => HTMLElement | null; equipped?: Power[] } = {}): HTMLElement {
   const tier = heroTier(hero);
   const prim = hero.powers.reduce((a, b) => (b.rating > a.rating ? b : a));
   return h(
@@ -157,9 +96,8 @@ export function heroCard(
     ),
     hero.powers.map((p) => powerBlock(p, p.cls === 'Tinker' ? opts.gadgetExtra : undefined)),
     opts.equipped?.length
-      ? h('div', { class: 'equipped' }, h('div', { class: 'sublabel' }, 'Carrying:'), h('div', { class: 'kit-grid' }, sortKit(opts.equipped).map((g) => kitCard(g, { compact: true }))))
+      ? h('div', { class: 'equipped' }, h('div', { class: 'sublabel' }, 'Carrying:'), opts.equipped.map((g) => powerChip(g)))
       : null,
-    opts.extra ?? null,
     opts.footer?.length ? h('div', { class: 'card-foot' }, opts.footer) : null,
   );
 }

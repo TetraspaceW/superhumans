@@ -202,66 +202,31 @@ if (scenario === 'hire') {
     await page.evaluate(() => document.querySelector('.modal .hero-card button.primary:not([disabled])')?.click());
     await sleep(300);
   }
+  await shot('after-hiring');
   await page.keyboard.press('Escape');
-  // What everyone is carrying, from the campaign itself.
-  const holdings = () => page.evaluate(() => {
-    const c = window.__sh.campaign();
-    const name = (id) => c.roster.find((r) => r.id === id)?.name ?? 'armoury';
-    return c.gear.map((g) => `${g.gear} → ${name(c.equip[g.id])}`).join('; ');
-  });
-  // Drag a piece of kit (by name, from wherever it is) onto a holder or squad row (by its bold title), with the
-  // same events a mouse drag fires. With `drop` false it stops while hovering, to show the highlight.
-  const drag = (item, onto, from = '.modal', drop = true) => page.evaluate((item, onto, from, drop) => {
-    const card = [...document.querySelectorAll(`${from} .draggable`)].find((c) => c.textContent.includes(item));
-    const zone = [...document.querySelectorAll('.modal .holder, .modal .pick')].find((z) => z.querySelector('b')?.textContent === onto);
-    if (!card || !zone) return `no ${card ? 'zone' : 'card'}`;
-    const dataTransfer = new DataTransfer();
-    card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
-    zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
-    if (!drop) return zone.className;
-    zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
-    card.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer }));
-    return 'dropped';
-  }, item, onto, from, drop);
-  const endDrag = () => page.evaluate(() => document.querySelector('.draggable.dragging')?.dispatchEvent(new DragEvent('dragend', { bubbles: true })));
-  // Buy three things and hand two of them to the starter cape; the third won't fit.
+  // Buy body armour and a shock-rifle, and hand them to the starter cape.
   await clickText('button', 'Armoury');
   await sleep(600);
-  for (const item of ['Body armour', 'Shock-rifle', 'Combat knife']) {
-    await page.evaluate((name) => [...document.querySelectorAll('.modal .kit-card')].find((c) => c.querySelector('.kit-name')?.textContent === name && c.querySelector('button'))?.querySelector('button').click(), item);
-    await sleep(250);
+  for (const item of ['Body armour', 'Shock-rifle']) {
+    await page.evaluate((name) => [...document.querySelectorAll('.modal .subrow')].find((r) => !r.querySelector('select') && r.textContent.includes(name))?.querySelector('button')?.click(), item);
+    await sleep(300);
   }
   const cape = await page.evaluate(() => window.__sh.campaign().roster[0].name);
-  console.log('drag armour', await drag('Body armour', cape, '.holder.stash'));
-  console.log('drag rifle', await drag('Shock-rifle', cape, '.holder.stash'));
-  console.log('hover knife over a full pair of hands:', await drag('Combat knife', cape, '.holder.stash', false));
-  await sleep(200);
-  await shot('armoury-hands-full');
-  await endDrag();
-  console.log('holdings', await holdings());
-  await page.evaluate(() => (document.querySelector('.modal').scrollTop = 1e6));
-  await sleep(300);
-  await shot('armoury-shop');
+  for (const item of ['Body armour', 'Shock-rifle']) {
+    await page.evaluate((name) => {
+      const id = window.__sh.campaign().roster[0].id;
+      const sel = [...document.querySelectorAll('.modal .subrow')].filter((r) => r.textContent.includes(name)).map((r) => r.querySelector('select')).find((s) => s && s.value === 'armoury');
+      if (!sel) return;
+      sel.value = id;
+      sel.dispatchEvent(new Event('change'));
+    }, item);
+    await sleep(300);
+  }
+  await shot('armoury');
   await page.keyboard.press('Escape');
   await clickText('button', 'Roster');
   await sleep(600);
   await shot('roster');
-  await page.keyboard.press('Escape');
-  // Rearm in the squad picker: the shock-rifle goes from the cape to the last person hired.
-  await page.evaluate(() => {
-    const c = window.__sh.campaign();
-    for (const s of c.sightings) if (s.kind === 'threat') s.found = true;
-    window.__sh.screen().render();
-  });
-  await page.evaluate(() => document.querySelector('.srow.threat')?.click());
-  await sleep(1500);
-  await clickText('button', 'Deploy squad');
-  await sleep(500);
-  const last = await page.evaluate(() => window.__sh.campaign().roster.at(-1).name);
-  console.log('drag rifle in picker', await drag('Shock-rifle', last, '.pick'));
-  await sleep(300);
-  console.log('holdings', await holdings());
-  await shot('deploy-picker');
   await page.keyboard.press('Escape');
   await page.evaluate(() => {
     const sh = window.__sh;
@@ -270,7 +235,7 @@ if (scenario === 'hire') {
     sh.startBattle(s, c.roster);
   });
   await sleep(4500);
-  for (const [name, label] of [[last, 'rearmed'], [cape, 'armoured-cape']]) {
+  for (const [name, label] of [[badass, 'badass'], [cape, 'armoured-cape']]) {
     await page.evaluate((nm) => [...document.querySelectorAll('.squad-row')].find((r) => r.textContent.includes(nm))?.click(), name);
     await sleep(2500);
     await shot(`battle-${label}`);
