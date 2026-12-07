@@ -480,7 +480,10 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
   if (err) throw new Error(err);
   const r = route ?? routeTo(b, u, to);
   if (!r) throw new Error(dist(u, to) > u.moveLeft ? 'Too far this turn' : 'No way through');
-  const ev: BattleEvent[] = [{ t: 'move', id: u.id, from: { x: u.x, y: u.y }, to: { ...to }, path: r.path.length > 2 ? r.path : undefined }];
+  const ev: BattleEvent[] = [{
+    t: 'move', id: u.id, from: { x: u.x, y: u.y }, to: { x: to.x, y: to.y },
+    path: r.path.length > 2 ? r.path.map((p) => ({ x: p.x, y: p.y })) : undefined,
+  }];
   u.moveLeft = Math.max(0, u.moveLeft - r.cost);
   u.x = to.x;
   u.y = to.y;

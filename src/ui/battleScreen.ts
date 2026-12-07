@@ -705,7 +705,7 @@ export class BattleScreen implements Scene {
     return new Promise((res) => {
       const t0 = performance.now();
       const step = (now: number) => {
-        const t = Math.min(1, (now - t0) / dur);
+        const t = Math.max(0, Math.min(1, (now - t0) / dur));
         f(this.skipping ? 1 : easeInOut(t));
         this.view.requestRender();
         if (t < 1 && !this.skipping) requestAnimationFrame(step);

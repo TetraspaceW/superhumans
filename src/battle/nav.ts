@@ -104,7 +104,7 @@ function straight(city: CityState, prof: MoveProfile, a: P, b: P, maxCost: numbe
     if (cost > maxCost) return null;
     prev = c;
   }
-  return { path: [a, b], cost, breaks };
+  return { path: [{ x: a.x, y: a.y }, { x: b.x, y: b.y }], cost, breaks };
 }
 
 /** Binary min-heap of node ids, in typed arrays that are kept between searches. */
@@ -196,13 +196,13 @@ export function findPath(
   opts: { partial?: boolean; nodeLimit?: number } = {},
 ): PathResult | null {
   const d = cheb(a.x, a.y, goal.x, goal.y);
-  if (d === 0) return { path: [a], cost: 0, breaks: [] };
+  if (d === 0) return { path: [{ x: a.x, y: a.y }], cost: 0, breaks: [] };
   if (prof.fly) {
-    if (d <= maxCost) return { path: [a, goal], cost: d, breaks: [] };
+    if (d <= maxCost) return { path: [{ x: a.x, y: a.y }, { x: goal.x, y: goal.y }], cost: d, breaks: [] };
     if (!opts.partial) return null;
     const k = Math.floor(maxCost) / d;
     const end = { x: Math.round(a.x + (goal.x - a.x) * k), y: Math.round(a.y + (goal.y - a.y) * k) };
-    return { path: [a, end], cost: cheb(a.x, a.y, end.x, end.y), breaks: [] };
+    return { path: [{ x: a.x, y: a.y }, end], cost: cheb(a.x, a.y, end.x, end.y), breaks: [] };
   }
   if (d <= maxCost) {
     // Straight ahead is the best way unless it wades through something that could be walked round.
@@ -445,7 +445,7 @@ export function lineOfFire(city: CityState, a: P, b: P): boolean {
  * so. Returns the cells walked (the start included) and the route up to there.
  */
 export function walkPath(city: CityState, prof: MoveProfile, route: PathResult, budget: number, stop?: (p: P) => boolean): { cells: P[]; result: PathResult } {
-  const cells: P[] = [route.path[0]];
+  const cells: P[] = [{ x: route.path[0].x, y: route.path[0].y }];
   const breaks: P[] = [];
   let cost = 0;
   outer: for (let w = 1; w < route.path.length; w++) {
@@ -481,7 +481,7 @@ function compress(cells: P[]): P[] {
 export function castLine(city: CityState, prof: MoveProfile, a: P, toward: P, dist: number): { end: P; breaks: P[] } {
   const n = Math.max(1, cheb(a.x, a.y, toward.x, toward.y));
   const steps = Math.min(n, Math.floor(dist));
-  let end = a;
+  let end: P = { x: a.x, y: a.y };
   const breaks: P[] = [];
   for (let i = 1; i <= steps; i++) {
     const c = lineCell(a, toward, n, i);

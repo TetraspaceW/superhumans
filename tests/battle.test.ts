@@ -10,8 +10,13 @@ const WORLD = 1234;
 
 function runToEnd(b: Battle, maxTurns = 80): void {
   while (b.winner === null && b.turn < maxTurns) {
-    for (const _ of aiTurn(b, b.active)) {
-      // drain
+    for (const events of aiTurn(b, b.active)) {
+      for (const e of events) {
+        if (e.t === 'move' && e.path) {
+          expect(e.path[0]).toEqual(e.from);
+          expect(e.path[e.path.length - 1]).toEqual(e.to);
+        }
+      }
     }
     if (b.winner !== null) break;
     beginTurn(b, b.active === 0 ? 1 : 0);

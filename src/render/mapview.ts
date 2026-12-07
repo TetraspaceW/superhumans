@@ -167,7 +167,7 @@ export class MapView {
     this.raf = 0;
     if (this.camAnim) {
       const a = this.camAnim;
-      const t = Math.min(1, (now - a.start) / a.dur);
+      const t = Math.max(0, Math.min(1, (now - a.start) / a.dur));
       this.cam.set(a.at(easeInOut(t)));
       if (t >= 1) {
         this.camAnim = null;
