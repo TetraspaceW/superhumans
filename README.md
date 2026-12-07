@@ -46,6 +46,14 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   off, rival gangs fight over turf, and prisoners are released or break out. Every threat on the map is a job pulled by
   someone from this cast; jobs nobody stops make the crew more notorious. The Underworld button lists every gang and
   villain; the city news panel reports what they've been up to.
+- **Crime scenes** (`src/campaign/scenes.ts`, `CRIMES` in `src/core/generate.ts`): every job happens somewhere that
+  suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
+  waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the
+  hostages huddled round a guard and goons on the doors, and your squad arrives from down the street. They get on with
+  the job until they see you or hear a fight. Civilians are a third side: nobody can target them, but blasts, quakes,
+  fire and collapsing buildings hurt them. Hostages stay put while a villain is within 12 m; bystanders, and hostages
+  nobody is guarding, run for it and are safe once they're outside and clear of the villains. Each civilian brought out
+  safe earns 10% of the job's reward, each one your side hurts costs 20%, and the ones the villains hurt make the news.
 - **Hiring** (`generateHuman` in `src/core/generate.ts`): ordinary humans come to HQ looking for work, from street
   toughs and hired guns to secret agents, assassins and masked vigilantes. They have no powers, but their training is
   rated like one (`mundane` powers), and the badasses who fight their way through a room of armed guards count as
@@ -69,5 +77,5 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

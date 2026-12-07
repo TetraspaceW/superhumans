@@ -26,7 +26,19 @@ export interface Aftermath {
   offer: Hero | null;
   /** The threat is still on the map. */
   ongoing: boolean;
+  /** Civilians who got clear, or were freed when you won. */
+  freed: number;
+  /** Civilians your side hurt. */
+  harmed: number;
+  /** Civilians hurt by the villains, or by nobody in particular. */
+  harmedByOthers: number;
+  /** Renown for the civilians you got out, less what the papers took off for the ones you hurt. */
+  civilianRenown: number;
 }
+
+/** Renown per civilian brought out safe, and lost per civilian your side hurt, as a share of the job's reward. */
+const FREED_SHARE = 0.1;
+const HARMED_SHARE = 0.2;
 
 /** How many hits, craters and fields the battle started with (the scars of earlier fights). */
 export interface ScarBase {
@@ -53,8 +65,24 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   recordDamage(c.damage, c.day, hits, b.craters.slice(base.craters), b.city.fields.slice(base.fields));
   const out: Aftermath = {
     won, retreated, reward: 0, captured: [], carriedOff: [], hurt: [], toppled: b.toppled, repair: hits.length ? repairEstimate(hits) : 0,
-    offer: null, ongoing: false,
+    offer: null, ongoing: false, freed: 0, harmed: 0, harmedByOthers: 0, civilianRenown: 0,
   };
+
+  // Whoever got out is safe; win, and so is everyone the crew was still holding.
+  const civilians = b.units.filter((u) => u.kind === 'civilian');
+  const hurt = civilians.filter((u) => u.down && !u.safe);
+  out.freed = civilians.filter((u) => u.safe || (won && !u.down)).length;
+  out.harmed = hurt.filter((u) => u.harmedBy === 0).length;
+  out.harmedByOthers = hurt.length - out.harmed;
+  const delta = Math.round(s.threat.reward * (FREED_SHARE * out.freed - HARMED_SHARE * out.harmed));
+  out.civilianRenown = Math.max(-c.renown, delta);
+  c.renown += out.civilianRenown;
+  const people = (n: number) => `${n} ${n === 1 ? 'civilian' : 'civilians'}`;
+  const civilianNews = [
+    out.freed ? `${people(out.freed)} brought out safe.` : '',
+    out.harmed ? `${people(out.harmed)} hurt by your team.` : '',
+    out.harmedByOthers ? `${people(out.harmedByOthers)} hurt by ${s.threat.name}.` : '',
+  ].filter(Boolean).map((t) => ` ${t}`).join('');
 
   for (const u of b.units) {
     if (u.team !== 0 || !u.heroId) continue;
@@ -111,7 +139,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       v.jailedUntil = c.day + rng.int(10, 20);
       out.captured.push(v);
     }
-    news(c, `Your team stopped ${who} in ${where}.${out.captured.length ? ` ${out.captured.map((v) => v.hero.name).join(', ')} taken into custody.` : ''}`, 'good', s);
+    news(c, `Your team stopped ${who} in ${where}.${out.captured.length ? ` ${out.captured.map((v) => v.hero.name).join(', ')} taken into custody.` : ''}${civilianNews}`, 'good', s);
     return out;
   }
 
@@ -128,10 +156,12 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   if (s.threat.members.length) {
     refreshThreat(c, s, formerLead);
     out.ongoing = true;
+    // They're still holding whoever didn't get out.
+    if (civilians.length) s.civilians = civilians.filter((u) => !u.down).length;
   } else {
     c.sightings = c.sightings.filter((x) => x !== s);
   }
-  news(c, `${who} ${retreated ? 'saw off' : 'beat'} your team in ${where}.`, 'bad', s);
+  news(c, `${who} ${retreated ? 'saw off' : 'beat'} your team in ${where}.${civilianNews}`, 'bad', s);
   return out;
 }
 

@@ -1,10 +1,14 @@
 import type { Element } from '../core/elements';
 import type { Power } from '../core/powers';
 import type { Rng } from '../core/rng';
+import type { Building } from '../world/city';
 import type { Field } from './fields';
 import type { CityState } from './structures';
 
 export type Team = 0 | 1;
+/** Civilians caught up in a fight are on nobody's side. */
+export const NEUTRAL = 2;
+export type Side = Team | typeof NEUTRAL;
 export interface P {
   x: number;
   y: number;
@@ -16,14 +20,16 @@ export interface Status {
   /** Decremented at the start of the afflicted unit's turn; removed at 0. */
   turns: number;
   value: number;
+  /** The side that inflicted it, so whoever a burn hurts later is on their account. */
+  by?: Team;
 }
 
-export type UnitKind = 'hero' | 'mook' | 'minion' | 'turret';
+export type UnitKind = 'hero' | 'mook' | 'minion' | 'turret' | 'civilian';
 
 export interface Unit {
   id: string;
   name: string;
-  team: Team;
+  team: Side;
   kind: UnitKind;
   heroId?: string;
   /** Minions and turrets belong to the unit that created them. */
@@ -49,6 +55,10 @@ export interface Unit {
   analyzed: boolean;
   /** When set, a Brute (or Breaker in breaker state) paths around walls instead of crashing through them. */
   avoidWalls?: boolean;
+  /** A civilian who got clear of the fighting: off the board, like anyone who's down, but unhurt. */
+  safe?: boolean;
+  /** A civilian who got hurt: which side did it, if it was anyone's doing. */
+  harmedBy?: Team;
 }
 
 export interface Crater {
@@ -65,6 +75,22 @@ export interface Sighting {
   x: number;
   y: number;
   turn: number;
+}
+
+/** Where the villains were caught in the act, and how it's going. */
+export interface Scene {
+  x: number;
+  y: number;
+  /** What the map calls it: "the bank". */
+  label: string;
+  /** The building they're in, if it's an inside job. */
+  building: Building | null;
+  /** Hostages stay put while a villain is close by; bystanders run for it straight away. */
+  held: boolean;
+  /** Where civilians run to: back the way the heroes came. */
+  safe: P;
+  /** The villains have noticed the heroes. Until then they get on with the job. */
+  alerted: boolean;
 }
 
 export interface Battle {
@@ -86,6 +112,10 @@ export interface Battle {
   toppled: number;
   /** Bumped on every state change, for caches. */
   version: number;
+  /** The crime the villains were caught in the middle of, if any. */
+  scene?: Scene;
+  /** Whose doing the damage being dealt right now is: the side acting, or whoever started the fire. */
+  actor?: Team;
 }
 
 export type ActionKind =
@@ -128,7 +158,8 @@ export type BattleEvent =
   | { t: 'collapse'; x0: number; y0: number; x1: number; y1: number; height: number }
   | { t: 'breach'; x: number; y: number }
   | { t: 'status'; id: string; text: string; color?: string }
-  | { t: 'down'; id: string }
+  /** Out of the fight: knocked down, or a civilian who got clear (`safe`). */
+  | { t: 'down'; id: string; safe?: boolean }
   | { t: 'spawn'; id: string }
   | { t: 'state'; id: string; text: string; hidden?: boolean }
   | { t: 'log'; text: string; ids?: string[] };

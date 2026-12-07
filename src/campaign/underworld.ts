@@ -6,13 +6,12 @@
 // so the same faces keep coming back.
 
 import type { Element } from '../core/elements';
-import {
-  crimeReport, gangName, generateHero, generateMook, heroTier, renameHero, threatReward, type Hero, type Threat,
-} from '../core/generate';
+import { gangName, generateHero, generateMook, heroTier, renameHero, threatReward, type Hero, type Threat } from '../core/generate';
 import type { Rng } from '../core/rng';
 import { damageFor } from '../core/scale';
 import { scuffle } from './damage';
 import { landPoint, placeName, type Spot } from './places';
+import { civilianNote, planCrime } from './scenes';
 import type { Campaign, ThreatSighting } from './state';
 
 export interface Villain {
@@ -378,15 +377,19 @@ function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
   const tier = j.lead ? tierOf(j.lead) : 3;
   const members: Hero[] = j.capes.map((v) => v.hero);
   for (let i = 0; i < j.goons; i++) members.push(generateMook(rng, Math.min(3, tier)));
-  const crime = crimeReport(rng);
+  // The job itself: a bank, a house, the docks, somewhere near where they work.
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at);
   const threat: Threat = {
     name: crewName(j.lead?.hero ?? null, j.faction, members.length, j.tag ?? ''),
     tier,
     members,
     reward: threatReward(rng, tier, j.faction?.notoriety ?? j.lead?.notoriety ?? 0),
-    desc: `Reported ${crime} in ${placeName(j.at.x, j.at.y, c.worldSeed)}.`,
+    desc: `Reported ${crime.text} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.`,
   };
-  return { id: `s${c.nonce++}`, kind: 'threat', x: j.at.x, y: j.at.y, threat, expires: c.day + rng.int(3, 5), found: false, factionId: j.faction?.id, crime };
+  return {
+    id: `s${c.nonce++}`, kind: 'threat', x: at.x, y: at.y, threat, expires: c.day + rng.int(3, 5), found: false, factionId: j.faction?.id,
+    crime: crime.text, act: crime.id, civilians,
+  };
 }
 
 function gangJob(c: Campaign, rng: Rng, f: Faction, lead: Villain | null, crew: Villain[]): ThreatSighting {

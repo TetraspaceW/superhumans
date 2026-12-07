@@ -301,10 +301,41 @@ export function generateHuman(rng: Rng): { hero: Hero; kit: Power[] } {
 
 const GANG_A = ['Iron', 'Black', 'Red', 'Merchant', 'Hollow', 'Ninth', 'Night', 'Gold', 'Dragon', 'Ghost', 'Salt', 'Ash'];
 const GANG_B = ['Saints', 'Dogs', 'Syndicate', 'Court', 'Teeth', 'Brigade', 'Cartel', 'Choir', 'Hand', 'Union', 'Lanterns'];
-const CRIMES = [
-  'robbing a bank', 'holding a ferry hostage', 'tearing up the docks', 'fighting a turf war',
-  'extorting the district', 'kidnapping a city councillor', 'rampaging through downtown',
-  'raiding a PRT evidence locker', 'trying to steal a Tinker\'s workshop',
+/**
+ * Where a job is pulled: inside an office block or a shop downtown, inside a suburban house or shop, inside any
+ * building, out on the street, or on the waterfront.
+ */
+export type Venue = 'tower' | 'house' | 'building' | 'open' | 'shore';
+
+export interface Crime {
+  id: string;
+  /** What the news says they're doing: "robbing a bank". */
+  text: string;
+  venue: Venue;
+  /** What the battle map calls the scene: "the bank". */
+  place: string;
+  /** Who gets caught up in it. The first is always there. */
+  civilians: string[];
+  /** How many, at least and at most. */
+  count: [number, number];
+  /** Hostages, held at the scene, rather than bystanders who run for it. */
+  held: boolean;
+}
+
+export const CRIMES: Crime[] = [
+  { id: 'bank', text: 'robbing a bank', venue: 'tower', place: 'the bank', civilians: ['Bank manager', 'Bank teller', 'Customer', 'Customer', 'Security guard'], count: [3, 6], held: true },
+  { id: 'jeweller', text: 'robbing a jewellery store', venue: 'tower', place: 'the jewellery store', civilians: ['Jeweller', 'Customer', 'Security guard'], count: [2, 4], held: true },
+  { id: 'councillor', text: 'kidnapping a city councillor', venue: 'tower', place: 'the council offices', civilians: ['City councillor', 'Aide', 'Office worker'], count: [2, 4], held: true },
+  { id: 'evidence', text: 'raiding a PRT evidence locker', venue: 'tower', place: 'the PRT office', civilians: ['Evidence clerk', 'PRT officer'], count: [2, 4], held: true },
+  { id: 'nightclub', text: 'holding a nightclub hostage', venue: 'tower', place: 'the nightclub', civilians: ['Bartender', 'Clubgoer', 'Clubgoer', 'Bouncer'], count: [4, 7], held: true },
+  { id: 'workshop', text: "trying to steal a Tinker's workshop", venue: 'building', place: 'the workshop', civilians: ['Lab technician', 'Apprentice'], count: [1, 3], held: true },
+  { id: 'shakedown', text: 'shaking down a corner shop', venue: 'house', place: 'the corner shop', civilians: ['Shopkeeper', 'Customer'], count: [1, 3], held: true },
+  { id: 'family', text: 'holding a family hostage', venue: 'house', place: 'the house', civilians: ['Homeowner', 'Family member'], count: [2, 4], held: true },
+  { id: 'ferry', text: 'holding up the ferry terminal', venue: 'shore', place: 'the ferry terminal', civilians: ['Ferry passenger', 'Ferry passenger', 'Deckhand'], count: [3, 6], held: true },
+  { id: 'docks', text: 'tearing up the docks', venue: 'shore', place: 'the docks', civilians: ['Dockworker'], count: [1, 3], held: false },
+  { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true },
+  { id: 'rampage', text: 'rampaging through the streets', venue: 'open', place: 'the rampage', civilians: ['Bystander', 'Commuter'], count: [2, 5], held: false },
+  { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false },
 ];
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
@@ -313,7 +344,7 @@ export function gangName(rng: Rng, element?: Element): string {
   return `${first} ${rng.pick(GANG_B)}`;
 }
 
-export const crimeReport = (rng: Rng): string => rng.pick(CRIMES);
+export const crimeReport = (rng: Rng): string => rng.pick(CRIMES).text;
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>

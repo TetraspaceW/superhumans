@@ -1,10 +1,10 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, hasStatus, hazardAt, hpOf, moveProfile, moveUnit, standError,
-  unitStats, visibleTo,
+  actionsFor, alive, approachFor, approachAndAct, dist, hasStatus, hazardAt, hpOf, isFoe, moveProfile, moveUnit, onTheJob,
+  standError, unitStats, visibleTo,
 } from './rules';
-import type { ActionDef, Battle, BattleEvent, P, Target, Team, Unit } from './types';
+import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
 
 export interface Plan {
   action?: ActionDef;
@@ -33,7 +33,7 @@ function hitValue(t: Unit, exp: number): number {
 
 export function planFor(b: Battle, u: Unit): Plan | null {
   if (u.acted) return null;
-  const enemies = alive(b).filter((o) => o.team !== u.team && visibleTo(b, u.team, o));
+  const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
   const allies = alive(b).filter((o) => o.team === u.team);
   const plans: Plan[] = [];
   const consider = (p: Plan) => {
@@ -58,8 +58,10 @@ export function planFor(b: Battle, u: Unit): Plan | null {
             if (o === u || S.cheb(o.x, o.y, c.x, c.y) > (a.radius ?? 1)) continue;
             const exp = expectedDamage(u, o, a);
             const v = hitValue(o, exp);
-            // Friendly fire is acceptable only when the payoff is much larger.
-            score += o.team === u.team ? -2 * v - (exp >= hpOf(o) ? 12 : 0) : v;
+            // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
+            // villains don't care either way.
+            const ours = o.team === u.team || (o.team === NEUTRAL && u.team === 0);
+            score += ours ? -2 * v - (exp >= hpOf(o) ? 12 : 0) : o.team === NEUTRAL ? 0 : v;
           }
           consider({ action: a, target: { x: c.x, y: c.y }, score });
         }
@@ -112,18 +114,18 @@ export function planFor(b: Battle, u: Unit): Plan | null {
 
 /** Where the unit should head when it has nothing to do in range, and whether an enemy is actually there. */
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
-  const enemies = alive(b).filter((o) => o.team !== u.team && visibleTo(b, u.team, o));
+  const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
   if (enemies.length) {
     const t = enemies.reduce((a, c) => (dist(u, c) / (1 + unitStats(c).maxRating) < dist(u, a) / (1 + unitStats(a).maxRating) ? c : a));
     return { x: t.x, y: t.y, visible: true };
   }
   // Last known positions; once we're standing there and they're gone, forget them.
-  const memory = b.lastSeen[u.team];
+  const memory = b.lastSeen[u.team as Team];
   for (const [id, s] of memory) if (dist(u, s) <= 12) memory.delete(id);
   const seen = [...memory.values()];
   if (seen.length) return seen.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Nobody in sight: head toward where the enemy came from.
-  const others = alive(b).filter((o) => o.team !== u.team);
+  const others = alive(b).filter((o) => isFoe(u, o));
   if (!others.length) return null;
   return {
     x: others.reduce((s, o) => s + o.x, 0) / others.length,
@@ -180,7 +182,8 @@ function tryAct(b: Battle, u: Unit): BattleEvent[] | null {
 
 /** One unit's whole turn: act if worthwhile, otherwise advance and look again. */
 export function runUnit(b: Battle, u: Unit): BattleEvent[] {
-  if (u.down || b.winner !== null) return [];
+  // Until they notice the heroes, villains caught in the act carry on with the job.
+  if (u.down || b.winner !== null || onTheJob(b, u)) return [];
   const acted = tryAct(b, u);
   if (acted) return acted;
   const moved = advance(b, u);

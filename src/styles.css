@@ -297,6 +297,10 @@ button.small {
   background: rgba(255, 77, 94, 0.25);
   color: #ffb0b8;
 }
+.team.t2 {
+  background: rgba(242, 211, 107, 0.22);
+  color: #f6e2a0;
+}
 .hpbox {
   text-align: right;
 }
