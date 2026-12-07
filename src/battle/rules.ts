@@ -100,9 +100,19 @@ export function wallBreakPower(u: Unit): number {
   return r > 0 ? S.damageFor(r) * STRUCT_MULT.breaker : 0;
 }
 
+/** Can this unit smash through walls while moving (walking Brute, or Breaker in breaker state)? */
+export const canBreakWalls = (u: Unit): boolean => unitStats(u).best.Mover === 0 && wallBreakPower(u) > 0;
+
+/** Toggle whether `u` paths around walls instead of crashing through them. */
+export function setAvoidWalls(b: Battle, u: Unit, avoid: boolean): void {
+  if (!!u.avoidWalls === avoid) return;
+  u.avoidWalls = avoid;
+  b.version++;
+}
+
 export function moveProfile(u: Unit): MoveProfile {
   const st = unitStats(u);
-  return { fly: st.best.Mover > 0, aquatic: st.aquatic, breakPower: wallBreakPower(u) };
+  return { fly: st.best.Mover > 0, aquatic: st.aquatic, breakPower: u.avoidWalls ? 0 : wallBreakPower(u) };
 }
 
 function structMult(u: Unit, a: ActionDef): number {

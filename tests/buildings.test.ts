@@ -4,7 +4,10 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, buildingsInBlock, elevation, isDoor, onRing, riverValue, type Building } from '../src/world/city';
 import { findPath, lineOfSight } from '../src/battle/nav';
-import { actionsFor, canSee, createBattle, doAction, moveProfile, standError, targetError } from '../src/battle/rules';
+import {
+  actionsFor, approachFor, canBreakWalls, canSee, createBattle, doAction, moveProfile, moveUnit, routeTo,
+  setAvoidWalls, standError, targetError,
+} from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
 
 const SEED = 1234;
@@ -93,6 +96,49 @@ describe('buildings in battle', () => {
     expect(smash.breaks.length).toBe(2);
     expect(smash.cost).toBe(straightCost + 2 * 2);
     expect(standError(b, u, bd.x0, bd.y0 + 1)).toBe('Wall');
+  });
+
+  it('Brutes and Breakers can be told to path around walls instead of smashing through them', () => {
+    const { b, u, v, bd, my } = setup(H('Wrecker', P('Brute', 8)), H('Foe', P('Blaster', 3)));
+    const from = { x: bd.x0 - 2, y: my };
+    const to = { x: bd.x1 + 1, y: my };
+    place(u, from.x, from.y);
+    place(v, to.x + 1, to.y);
+    u.moveLeft = 2_000;
+    expect(canBreakWalls(u)).toBe(true);
+    expect(canBreakWalls(v)).toBe(false);
+    // Movers fly over buildings so the wall-smashing toggle does not apply to them.
+    expect(canBreakWalls({ ...u, powers: [P('Brute', 8), P('Mover', 3)] })).toBe(false);
+    // Breakers only break walls while in breaker state.
+    const brk = { ...u, powers: [P('Breaker', 8)], breaker: false };
+    expect(canBreakWalls(brk)).toBe(false);
+    brk.breaker = true;
+    expect(canBreakWalls(brk)).toBe(true);
+
+    const through = routeTo(b, u, to)!;
+    expect(through.breaks.length).toBe(2);
+
+    const ver = b.version;
+    setAvoidWalls(b, u, true);
+    expect(b.version).toBe(ver + 1);
+    const around = routeTo(b, u, to)!;
+    expect(around.breaks.length).toBe(0);
+    expect(around.path.length).toBeGreaterThan(2);
+
+    // Auto-approach for attacks also respects avoidWalls.
+    const melee = actionsFor(b, u).find((a) => a.kind === 'melee')!;
+    const app = approachFor(b, u, melee, v)!;
+    expect(app.path?.breaks.length).toBe(0);
+
+    // Moving with avoidWalls leaves the building untouched.
+    moveUnit(b, u, to, around);
+    expect(b.city.hits.length).toBe(0);
+    expect(b.city.cell(bd.x0, my).kind).toBe('wall');
+
+    // Deliberately attacking a wall still works even with avoidWalls enabled.
+    place(u, bd.x0 - 1, my);
+    doAction(b, u, melee, { x: bd.x0, y: my });
+    expect(['hole', 'rubble']).toContain(b.city.cell(bd.x0, my).kind);
   });
 
   it('hiding inside: hidden from sight, but heard up close and seen by Thinkers', () => {

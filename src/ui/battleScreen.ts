@@ -4,8 +4,9 @@ import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
-  actionsFor, approachAndAct, approachFor, beginTurn, classSymbol, doAction, effectivePowers, endTurn,
-  findStandable, groundAt, hpOf, moveProfile, moveUnit, primaryPower, routeTo, standError, unitById, unitStats, visibleTo,
+  actionsFor, approachAndAct, approachFor, beginTurn, canBreakWalls, classSymbol, doAction, effectivePowers, endTurn,
+  findStandable, groundAt, hpOf, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError, unitById,
+  unitStats, visibleTo,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
@@ -348,13 +349,14 @@ export class BattleScreen implements Scene {
     if (!a) {
       if (u.moveLeft >= 1) {
         const reach = this.reachImage(u);
+        const wallNote = canBreakWalls(u) ? (u.avoidWalls ? ' · going around walls (B)' : ' · smashing walls (B)') : '';
         if (reach) {
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.size / cam.mpp, reach.size / cam.mpp);
           ctx.imageSmoothingEnabled = true;
-          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `move ${formatMeters(u.moveLeft)} · walls in the way`);
+          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `move ${formatMeters(u.moveLeft)}${wallNote || ' · walls in the way'}`);
         } else {
-          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `move ${formatMeters(u.moveLeft)}${moveProfile(u).fly ? ' · flies over buildings' : ''}`);
+          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `move ${formatMeters(u.moveLeft)}${moveProfile(u).fly ? ' · flies over buildings' : wallNote}`);
         }
       }
     } else if (a.target !== 'self') {
@@ -380,6 +382,24 @@ export class BattleScreen implements Scene {
       pts.forEach((q, i) => (i ? ctx.lineTo(cam.sx(q.x), cam.sy(q.y)) : ctx.moveTo(cam.sx(q.x), cam.sy(q.y))));
       ctx.stroke();
       ctx.setLineDash([]);
+      if (m.route?.breaks.length) {
+        const px = 1 / cam.mpp;
+        ctx.fillStyle = 'rgba(255,165,60,0.45)';
+        ctx.strokeStyle = 'rgba(255,190,90,0.95)';
+        ctx.lineWidth = 1.5;
+        for (const br of m.route.breaks) {
+          if (px >= 4) {
+            const bx = cam.sx(br.x);
+            const by = cam.sy(br.y);
+            ctx.fillRect(bx, by, px, px);
+            ctx.strokeRect(bx, by, px, px);
+          } else {
+            ctx.beginPath();
+            ctx.arc(cam.sx(br.x + 0.5), cam.sy(br.y + 0.5), 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
       ctx.beginPath();
       ctx.arc(cam.sx(to.x), cam.sy(to.y), 5, 0, Math.PI * 2);
       ctx.fillStyle = ok ? '#cfe6ff' : '#ff8080';
@@ -414,7 +434,7 @@ export class BattleScreen implements Scene {
     let route: PathResult | null = null;
     if (!err) {
       route = routeTo(this.b, u, dest);
-      if (!route) err = 'No route this turn';
+      if (!route) err = u.avoidWalls && canBreakWalls(u) ? 'No route around walls (press B to smash)' : 'No route this turn';
     }
     this.moveCache = { key, dest, route, err };
     return this.moveCache;
@@ -494,7 +514,7 @@ export class BattleScreen implements Scene {
       }
       // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
       const R = Math.floor(u.moveLeft);
-      const spot = m.err === 'No route this turn' ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
+      const spot = m.err?.startsWith('No route') ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
       const route = spot && routeTo(this.b, u, spot);
       if (!spot || !route) {
         toast(m.err ?? 'Nowhere to stand there', 'warn');
@@ -551,6 +571,12 @@ export class BattleScreen implements Scene {
     if (e.key === 'f' || e.key === 'F') {
       void this.fitAll();
       return true;
+    }
+    if (e.key === 'b' || e.key === 'B') {
+      if (this.selected && canBreakWalls(this.selected)) {
+        this.toggleSmashWalls(this.selected);
+        return true;
+      }
     }
     return false;
   }
@@ -1080,10 +1106,36 @@ export class BattleScreen implements Scene {
         ),
       );
     }
+    if (canBreakWalls(u)) {
+      const smashing = !u.avoidWalls;
+      actions.append(
+        h(
+          'button',
+          {
+            class: `act ${smashing ? 'stance-on' : 'ghost'}`,
+            disabled: !this.canPlay(),
+            title: smashing
+              ? 'Crashing through breakable walls along move paths (shortcut: B). Click to go around walls instead.'
+              : 'Going around walls instead of breaking through them (shortcut: B). Click to smash through walls.',
+            onclick: () => this.toggleSmashWalls(u),
+          },
+          h('span', null, smashing ? 'Smash walls: On' : 'Smash walls: Off'),
+          h('small', null, 'B'),
+        ),
+      );
+    }
     actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && u.moveLeft < 1), title: 'Let the AI play this unit for the turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
     p.append(actions);
     if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
     else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
+  }
+
+  private toggleSmashWalls(u: Unit): void {
+    if (!this.canPlay() || u.team !== 0 || u.down || !canBreakWalls(u)) return;
+    setAvoidWalls(this.b, u, !u.avoidWalls);
+    this.renderHud();
+    this.updateTip();
+    this.view.requestRender();
   }
 
   private chooseAction(u: Unit, a: ActionDef): void {

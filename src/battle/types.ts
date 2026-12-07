@@ -47,6 +47,8 @@ export interface Unit {
   /** Ids of this unit's powers that the opposing team has seen in action. */
   known: Set<string>;
   analyzed: boolean;
+  /** When set, a Brute (or Breaker in breaker state) paths around walls instead of crashing through them. */
+  avoidWalls?: boolean;
 }
 
 export interface Crater {

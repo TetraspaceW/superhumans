@@ -329,6 +329,11 @@ button.act.active {
   background: #6b2730;
   border-color: #ff6b7a;
 }
+button.act.stance-on {
+  background: rgba(255, 165, 60, 0.16);
+  border-color: rgba(255, 190, 90, 0.75);
+  color: #ffd9a0;
+}
 
 .status {
   font-size: 11px;
