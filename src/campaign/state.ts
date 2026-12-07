@@ -226,10 +226,13 @@ export function allKit(c: Campaign): KitRef[] {
 export const kitFor = (c: Campaign, heroId: string): Power[] =>
   allKit(c).filter((k) => k.holderId === heroId).map((k) => k.item);
 
-/** Can `heroId` carry everything they've got? Two pieces of kit, or all of their own gadgets if that's more. */
-function withinLimit(held: KitRef[], heroId: string): boolean {
-  return held.length <= Math.max(MAX_KIT, held.filter((k) => k.tinker?.id === heroId).length);
-}
+/** How much `heroId` can carry: two pieces of kit, or all of their own gadgets if that's more. */
+const limitFor = (held: KitRef[], heroId: string): number => Math.max(MAX_KIT, held.filter((k) => k.tinker?.id === heroId).length);
+
+const withinLimit = (held: KitRef[], heroId: string): boolean => held.length <= limitFor(held, heroId);
+
+/** How many pieces of kit `heroId` can carry, given what they're carrying now. */
+export const carryLimit = (heroId: string, kit: KitRef[]): number => limitFor(kit.filter((k) => k.holderId === heroId), heroId);
 
 /** Could `heroId` take `item` on top of what they're carrying? */
 export function canCarry(c: Campaign, heroId: string, item: Power, kit = allKit(c)): boolean {

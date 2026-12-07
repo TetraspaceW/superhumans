@@ -54,7 +54,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   armour and goggles are bought, not built, so unlike a Tinker's gadgets they aren't tied to anyone; people you hire
   bring their own. Anyone can carry equipment, capes included. It is rated like a power (a shock-rifle is a Thunder
   Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries up to
-  two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
+  two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more. Drag kit between
+  people (or into storage) in the Armoury, the Roster, or while picking a squad.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
   Capes keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
   you beat go into custody; lose or retreat and the ones who went down are carried off to recover while the rest stay
