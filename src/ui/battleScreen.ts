@@ -5,8 +5,8 @@ import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
   actionsFor, approachAndAct, approachFor, beginTurn, canBreakWalls, classSymbol, doAction, effectivePowers, endTurn,
-  findStandable, groundAt, hpOf, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError, unitById,
-  unitStats, visibleTo,
+  findStandable, groundAt, guarded, hpOf, isFoe, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError,
+  unitById, unitStats, visibleTo,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
@@ -14,7 +14,7 @@ import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
 import { FieldLayer, fieldTip } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
-import { TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
+import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
 
@@ -54,6 +54,11 @@ const STATUS_NAMES: Record<Status['kind'], string> = {
 };
 
 const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
+/** A unit's colour: its main power's element, or plain grey for a civilian. */
+const unitColor = (u: Unit): string => (u.powers.length ? ELEMENT_INFO[primaryPower(u).element].color : CIVILIAN_FILL);
+const TEAM_TINTS = ['rgba(77,163,255,0.16)', 'rgba(255,77,94,0.16)', 'rgba(242,211,107,0.12)'];
+const SIDE_NAMES = ['yours', 'enemy', 'civilian'];
+const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 export class BattleScreen implements Scene {
   private b: Battle;
@@ -107,9 +112,13 @@ export class BattleScreen implements Scene {
   async start(): Promise<void> {
     // Same map as the city view: fly from wherever the camera already is.
     this.renderHud();
+    for (const line of this.b.log) this.appendLog(line);
     this.banner(`Turn ${this.b.turn} · Your move`);
     await new Promise((r) => setTimeout(r, 500));
     const pts = this.b.units.filter((u) => this.shown(u)).map((u) => center(u));
+    // Show where the villains are at it, as well as where you're coming in from.
+    const sc = this.b.scene;
+    if (sc) pts.push(...(sc.building ? [{ x: sc.building.x0, y: sc.building.y0 }, { x: sc.building.x1, y: sc.building.y1 }] : [{ x: sc.x - 15, y: sc.y - 15 }, { x: sc.x + 16, y: sc.y + 16 }]));
     await this.view.flyTo(this.view.fitPoints(pts, 170, 1 / 30), { maxMs: 2600 });
     this.selectNext();
   }
@@ -205,6 +214,7 @@ export class BattleScreen implements Scene {
 
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
+    this.drawScene(ctx);
     if (this.canPlay() && this.selected && this.selected.team === 0 && !this.selected.down) this.drawOverlays(ctx);
 
     // Where enemies were last seen, if they've slipped out of sight.
@@ -233,7 +243,7 @@ export class BattleScreen implements Scene {
         const key = `${u.team}:${cx}:${cy}`;
         if (tinted.has(key)) continue;
         tinted.add(key);
-        ctx.fillStyle = u.team === 0 ? 'rgba(77,163,255,0.16)' : 'rgba(255,77,94,0.16)';
+        ctx.fillStyle = TEAM_TINTS[u.team];
         ctx.fillRect(cam.sx(cx * size), cam.sy(cy * size), size / cam.mpp, size / cam.mpp);
       }
     }
@@ -250,7 +260,7 @@ export class BattleScreen implements Scene {
     const zoomedIn = cam.mpp < 1 / 25;
     for (const c of [...clusters].reverse()) {
       if (c.members.length > 1) {
-        const counts: [number, number] = [0, 0];
+        const counts: [number, number, number] = [0, 0, 0];
         for (const m of c.members) counts[m.u.team]++;
         const sel = c.members.find((m) => m.u === this.selected);
         drawStack(ctx, c.sx, c.sy, counts, sel ? sel.u.name : undefined, now);
@@ -258,11 +268,10 @@ export class BattleScreen implements Scene {
       }
       const { u, sx, sy, r } = c.members[0];
       const d = this.disp(u)!;
-      const prim = primaryPower(u);
       const flags = [hasS(u, 'stun') ? '⚡' : '', hasS(u, 'burn') ? '🔥' : '', hasS(u, 'suppress') ? '−' : '', hasS(u, 'empower') ? '+' : '', hasS(u, 'exposed') ? '◎' : ''].join('');
       drawToken(ctx, sx, sy, {
         r,
-        fill: ELEMENT_INFO[prim.element].color,
+        fill: unitColor(u),
         ring: TEAM_COLORS[u.team],
         symbol: classSymbol(u),
         square: u.kind === 'turret',
@@ -308,6 +317,43 @@ export class BattleScreen implements Scene {
       ctx.fillStyle = stroke;
       ctx.fillText(label, Math.max(6, x0 + 4), Math.max(16, y0 - 4));
     }
+  }
+
+  /** Where the villains were caught in the act: the building they're in, or the spot in the open. */
+  private drawScene(ctx: CanvasRenderingContext2D): void {
+    const sc = this.b.scene;
+    if (!sc) return;
+    const cam = this.view.cam;
+    const bd = sc.building && !this.b.city.collapsed(sc.building) ? sc.building : null;
+    const [x0, y0, x1, y1] = bd
+      ? [cam.sx(bd.x0) - 3, cam.sy(bd.y0) - 3, cam.sx(bd.x1) + 3, cam.sy(bd.y1) + 3]
+      : [cam.sx(sc.x - 15), cam.sy(sc.y - 15), cam.sx(sc.x + 16), cam.sy(sc.y + 16)];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,110,120,0.85)';
+    ctx.lineWidth = 2;
+    if (bd) {
+      strokeClippedRect(ctx, x0, y0, x1, y1, cam.w, cam.h, [7, 5]);
+    } else {
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc((x0 + x1) / 2, (y0 + y1) / 2, Math.max(10, (x1 - x0) / 2), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    if (x1 > 0 && y1 > 0 && x0 < cam.w && y0 < cam.h) {
+      const label = capital(sc.label);
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      const lx = Math.max(6, Math.min(x0, (x0 + x1) / 2 - 30));
+      const ly = Math.max(16, y0 - 4);
+      ctx.strokeText(label, lx, ly);
+      ctx.fillStyle = '#ffb0b8';
+      ctx.fillText(label, lx, ly);
+    }
+    ctx.restore();
   }
 
   /** Damaged buildings, as of how far playback has got. */
@@ -415,8 +461,11 @@ export class BattleScreen implements Scene {
       ctx.fillText(text, cam.sx(to.x) + 10, cam.sy(to.y));
     } else if (a.kind === 'aoe') {
       const p = this.view.snap(this.hover.wx, this.hover.wy);
+      const R = a.radius ?? 1;
       const leaves = a.element ? ` · leaves ${FIELD_INFO[FIELD_OF[a.element]].name.toLowerCase()}` : '';
-      this.square(ctx, p, a.radius ?? 1, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * (a.radius ?? 1) + 1)}${leaves}`);
+      const caught = this.b.units.filter((o) => o.kind === 'civilian' && this.shown(o) && Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) <= R).length;
+      const warn = caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : '';
+      this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * R + 1)}${leaves}${warn}`);
     }
   }
 
@@ -500,7 +549,7 @@ export class BattleScreen implements Scene {
       return;
     }
     if (target) {
-      if (target.team === 0 || !mine) this.select(target);
+      if (!mine || !isFoe(u, target)) this.select(target);
       else this.autoAttack(target);
       return;
     }
@@ -925,9 +974,14 @@ export class BattleScreen implements Scene {
           const p = center(d);
           const show = this.seen(u, d);
           d.down = true;
-          if (show) {
+          if (show && e.safe) {
             this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
-            this.view.addEffect(floatText(p, u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : 'DOWN', '#ff9a9a', 15, 1400, 44));
+            this.view.addEffect(floatText(p, 'SAFE', '#8affb0', 15, 1400, 44));
+            await this.wait(250);
+          } else if (show) {
+            const what = u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : u.kind === 'civilian' ? 'HURT' : 'DOWN';
+            this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
+            this.view.addEffect(floatText(p, what, '#ff9a9a', 15, 1400, 44));
             await this.wait(250);
           }
           break;
@@ -936,7 +990,7 @@ export class BattleScreen implements Scene {
           const u = unitById(this.b, e.id);
           if (!u) break;
           snap.set(u.id, { x: u.x, y: u.y, health: u.health, down: false, hidden: false, vis: this.seen(u, undefined) });
-          this.view.addEffect(ring(center(u), 2, ELEMENT_INFO[primaryPower(u).element].color, 700));
+          this.view.addEffect(ring(center(u), 2, unitColor(u), 700));
           await this.wait(90);
           break;
         }
@@ -1040,7 +1094,7 @@ export class BattleScreen implements Scene {
       const row = h(
         'div',
         { class: `squad-row${u === this.selected ? ' sel' : ''}${u.acted && u.moveLeft < 1 ? ' spent' : ''}${u.kind === 'minion' || u.kind === 'turret' ? ' minor' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
-        h('span', { class: 'sym', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
+        h('span', { class: 'sym', style: { color: unitColor(u) } }, classSymbol(u)),
         h('span', { class: 'nm' }, u.name),
         hpBar(u.health),
         h('span', { class: 'flags', title: 'Move left / can act' }, u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●'),
@@ -1066,8 +1120,8 @@ export class BattleScreen implements Scene {
       h(
         'div',
         { class: 'unit-head' },
-        h('span', { class: 'sym big', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
-        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, mine ? 'yours' : 'enemy')), h('div', { class: 'muted small' }, unitSummary(u))),
+        h('span', { class: 'sym big', style: { color: unitColor(u) } }, classSymbol(u)),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, unitSummary(u))),
         h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
       ),
       h(
@@ -1079,6 +1133,10 @@ export class BattleScreen implements Scene {
         u.hidden ? h('span', { class: 'status s-hidden' }, 'Hidden') : null,
       ),
     );
+    if (u.kind === 'civilian') {
+      p.append(h('div', { class: 'muted small' }, this.civilianNote(u)));
+      return;
+    }
     if (!mine) {
       p.append(h('div', { class: 'muted small' }, `Threat assessment ≈ ${st.maxRating}. ${u.analyzed ? 'Fully analyzed.' : 'Analyze with a Thinker to reveal all powers.'}`));
       return;
@@ -1181,9 +1239,11 @@ export class BattleScreen implements Scene {
         const dmg = this.b.city.damageOn(bd);
         const a = this.mode.kind === 'action' ? this.mode.a : null;
         const state = cell.kind === 'rubble' ? 'Collapsed — rubble' : cell.kind === 'hole' ? 'Breached wall' : cell.kind === 'door' ? 'Door' : cell.kind === 'wall' ? 'Wall' : 'Inside';
+        const scene = this.b.scene?.building === bd ? capital(this.b.scene.label) : null;
+        const tall = bd.house ? '' : ` · ${bd.height} m tall`;
         clear(tip).append(
           ...[
-          h('div', { class: 'tip-name' }, bd.house ? 'House' : `Building · ${bd.height} m tall`),
+          h('div', { class: 'tip-name' }, scene ? `${scene}${tall}` : bd.house ? 'House' : `Building${tall}`),
           h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
           cell.kind !== 'rubble' ? h('div', { class: 'muted small' }, 'Walls block movement and sight. Capes inside are hidden, except from Thinkers and anyone close enough to hear.') : null,
           a && (a.kind === 'melee' || a.kind === 'ranged') && (cell.kind === 'wall' || cell.kind === 'door') ? h('div', { class: 'hint' }, `Click to hit this wall with ${a.label}`) : null,
@@ -1200,13 +1260,14 @@ export class BattleScreen implements Scene {
     const st = unitStats(u);
     const mine = u.team === 0;
     const lines: (HTMLElement | string)[] = [
-      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, mine ? 'yours' : 'enemy')),
+      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])),
       h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
     ];
     const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
-    lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
+    if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
+    else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
     const sel = this.selected;
-    if (!mine && sel && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
+    if (sel && isFoe(sel, u) && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
       const key = `${sel.id}:${u.id}:${this.b.version}:${sel.moveLeft}`;
       if (this.hintCache?.key !== key) {
         const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u));
@@ -1219,6 +1280,11 @@ export class BattleScreen implements Scene {
     for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
     clear(tip).append(...lines);
     place();
+  }
+
+  private civilianNote(u: Unit): string {
+    if (guarded(this.b, u)) return "Held hostage: there's a villain standing over them. Take the guard down or draw them off and they'll run for it.";
+    return 'Running for safety. Keep the fighting away from them: blasts, fire and falling buildings hurt civilians too.';
   }
 }
 

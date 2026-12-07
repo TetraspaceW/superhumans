@@ -5,9 +5,13 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { buildingsInRect } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
-import { castLine, findPath, flood, lineOfFire, lineOfSight, reachable, type Flood, type MoveProfile, type PathResult } from './nav';
+import {
+  castLine, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathResult,
+} from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
-import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from './types';
+import {
+  NEUTRAL, type ActionDef, type Battle, type BattleEvent, type Crater, type P, type Side, type Status, type Target, type Team, type Unit,
+} from './types';
 
 // ------------------------------------------------------------------ powers & stats
 
@@ -138,6 +142,9 @@ export const primaryPower = (u: Unit): Power =>
 
 export const dist = (a: P, b: P): number => S.cheb(a.x, a.y, b.x, b.y);
 export const alive = (b: Battle): Unit[] => b.units.filter((u) => !u.down);
+/** Are these two on opposite sides? Civilians are nobody's enemy. */
+export const isFoe = (a: Unit, o: Unit): boolean => a.team !== o.team && a.team !== NEUTRAL && o.team !== NEUTRAL;
+const sideOf = (u: Unit): Team | undefined => (u.team === NEUTRAL ? undefined : u.team);
 export const unitById = (b: Battle, id: string): Unit | undefined => b.units.find((u) => u.id === id);
 
 export function inBounds(x: number, y: number): boolean {
@@ -247,7 +254,7 @@ export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   return lineOfSight(b.city, o, t);
 }
 
-export function visibleTo(b: Battle, team: Team, u: Unit): boolean {
+export function visibleTo(b: Battle, team: Side, u: Unit): boolean {
   if (u.team === team) return true;
   if (u.down) return false;
   if (u.revealed > 0 || inGlare(b, u.x, u.y)) return true;
@@ -257,16 +264,29 @@ export function visibleTo(b: Battle, team: Team, u: Unit): boolean {
   return false;
 }
 
-export function updateSightings(b: Battle): void {
+export function updateSightings(b: Battle, ev?: BattleEvent[]): void {
   for (const team of [0, 1] as Team[]) {
     const seen = b.lastSeen[team];
     for (const u of b.units) {
-      if (u.team === team) continue;
+      if (u.team === team || u.team === NEUTRAL) continue;
       if (u.down) seen.delete(u.id);
       else if (visibleTo(b, team, u)) seen.set(u.id, { x: u.x, y: u.y, turn: b.turn });
     }
   }
+  if (b.lastSeen[1].size) raiseAlarm(b, ev);
 }
+
+/** The villains realise the heroes are here, and stop what they were doing. */
+function raiseAlarm(b: Battle, ev?: BattleEvent[]): void {
+  if (!b.scene || b.scene.alerted) return;
+  b.scene.alerted = true;
+  const text = "The villains know you're here.";
+  if (ev) log(b, ev, text);
+  else b.log.push(text);
+}
+
+/** Is this villain still busy with the job, not yet aware of the heroes? */
+export const onTheJob = (b: Battle, u: Unit): boolean => u.team === 1 && !!b.scene && !b.scene.alerted;
 
 // ------------------------------------------------------------------ actions
 
@@ -416,6 +436,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   }
   const v = t.unit;
   if (!v || v.down) return 'Pick a target';
+  if (v.kind === 'civilian') return 'Civilians are not part of this';
   if (a.target === 'enemy' && v.team === u.team) return 'Pick an enemy';
   if (a.target === 'ally' && v.team !== u.team) return 'Pick an ally';
   if (a.target === 'other' && v === u) return 'Pick someone else';
@@ -536,11 +557,13 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
   u.y = to.y;
   if (r.breaks.length) {
     const power = wallBreakPower(u);
+    b.actor = sideOf(u);
     for (const c of r.breaks) structural(b, ev, { x: c.x + 0.5, y: c.y + 0.5, r: 1, square: true, dmg: power });
+    b.actor = undefined;
     log(b, ev, `${u.name} smashes through ${r.breaks.length === 1 ? 'a wall' : `${r.breaks.length} walls`}.`, u.id);
   }
   b.version++;
-  updateSightings(b);
+  updateSightings(b, ev);
   return ev;
 }
 
@@ -608,8 +631,9 @@ function knockDown(b: Battle, u: Unit, ev: BattleEvent[]): void {
   if (u.down) return;
   u.down = true;
   u.health = 0;
+  if (u.kind === 'civilian') u.harmedBy = b.actor;
   ev.push({ t: 'down', id: u.id });
-  log(b, ev, `${u.name} is ${u.kind === 'minion' || u.kind === 'turret' ? 'destroyed' : 'down'}!`, u.id);
+  log(b, ev, `${u.name} is ${u.kind === 'minion' || u.kind === 'turret' ? 'destroyed' : u.kind === 'civilian' ? 'badly hurt' : 'down'}!`, u.id);
   for (const m of b.units) {
     if (m.ownerId === u.id && !m.down) {
       m.down = true;
@@ -718,7 +742,7 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
       break;
     case 'burn':
       if (!tgt.down) {
-        addStatus(tgt, { kind: 'burn', turns: 2, value: dmg * 0.25 });
+        addStatus(tgt, { kind: 'burn', turns: 2, value: dmg * 0.25, by: b.actor });
         say(tgt, 'Burning');
       }
       break;
@@ -783,7 +807,7 @@ function raiseField(b: Battle, u: Unit, a: ActionDef, at: P, ev: BattleEvent[]):
   const info = FIELD_INFO[kind];
   const f: Field = {
     kind, element: a.element!, x: at.x, y: at.y, r: a.radius ?? 1, rating: a.rating, seed: b.rng.int(0, 1 << 30),
-    until: info.turns ? b.turn + info.turns(a.rating) : undefined,
+    until: info.turns ? b.turn + info.turns(a.rating) : undefined, by: b.actor,
   };
   if (kind === 'flood' || kind === 'marsh') {
     for (const g of b.city.ground) {
@@ -830,7 +854,9 @@ function weatherRound(b: Battle, ev: BattleEvent[]): void {
       if (info.passes) log(b, ev, info.passes);
     } else if (info.burns) {
       const dmg = S.damageFor(f.rating) * SHAKE_MULT * STRUCT_MULT.aoe * info.burns;
+      b.actor = f.by;
       structural(b, ev, { x: f.x + 0.5, y: f.y + 0.5, r: f.r + 0.5, square: true, dmg });
+      b.actor = undefined;
     }
   }
 }
@@ -838,7 +864,8 @@ function weatherRound(b: Battle, ev: BattleEvent[]): void {
 /** What the ground does to `u` as its turn starts. */
 function groundTurn(b: Battle, u: Unit, ev: BattleEvent[]): void {
   for (const f of groundAt(b, u.x, u.y)) {
-    if (u.down) return;
+    if (u.down) break;
+    b.actor = f.by;
     const info = FIELD_INFO[f.kind];
     const color = ELEMENT_INFO[f.element].color;
     if (info.hazard) {
@@ -861,6 +888,7 @@ function groundTurn(b: Battle, u: Unit, ev: BattleEvent[]): void {
       ev.push({ t: 'state', id: u.id, text: 'Revealed', hidden: false });
     }
   }
+  b.actor = undefined;
 }
 
 function placeNear(b: Battle, u: Unit, owner: Unit): boolean {
@@ -875,6 +903,7 @@ function placeNear(b: Battle, u: Unit, owner: Unit): boolean {
 export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEvent[] {
   const err = targetError(b, u, a, t);
   if (err) throw new Error(err);
+  b.actor = sideOf(u);
   const ev: BattleEvent[] = [];
   const at: P = t.unit ? { x: t.unit.x, y: t.unit.y } : t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : { x: u.x, y: u.y };
   ev.push({ t: 'attack', id: u.id, targetId: t.unit?.id, from: { x: u.x, y: u.y }, at, kind: a.kind, rating: a.rating, element: a.element, radius: a.radius, label: a.label });
@@ -988,10 +1017,15 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     u.hidden = false;
     ev.push({ t: 'state', id: u.id, text: 'Revealed', hidden: false });
   }
-  if (a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe' || a.kind === 'suppress') u.revealed = 1;
+  if (a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe' || a.kind === 'suppress') {
+    u.revealed = 1;
+    // Fighting is loud: whoever is still on the job hears it.
+    if (u.team === 0 && alive(b).some((o) => o.team === 1)) raiseAlarm(b, ev);
+  }
+  b.actor = undefined;
   checkWinner(b, ev);
   b.version++;
-  updateSightings(b);
+  updateSightings(b, ev);
   return ev;
 }
 
@@ -1032,11 +1066,14 @@ export function beginTurn(b: Battle, team: Team): BattleEvent[] {
     weatherRound(b, ev);
   }
   for (const u of b.units) {
-    if (u.team !== team || u.down) continue;
+    // Civilians go at the top of each round.
+    if ((u.team !== team && !(team === 0 && u.team === NEUTRAL)) || u.down) continue;
     if (u.revealed > 0) u.revealed--;
     for (const s of u.statuses) {
       if (s.kind === 'burn' && !u.down) {
+        b.actor = s.by;
         applyDamage(b, u, s.value, ev, { element: '火' });
+        b.actor = undefined;
         log(b, ev, `${u.name} burns for ${S.formatNum(s.value)}.`, u.id);
       }
     }
@@ -1049,10 +1086,56 @@ export function beginTurn(b: Battle, team: Team): BattleEvent[] {
     for (const s of u.statuses) s.turns--;
     u.statuses = u.statuses.filter((s) => s.turns > 0);
   }
+  if (team === 0) civiliansRound(b, ev);
   checkWinner(b, ev);
   b.version++;
-  updateSightings(b);
+  updateSightings(b, ev);
   return ev;
+}
+
+// ------------------------------------------------------------------ civilians
+
+/** Hostages don't try anything with a villain this close. */
+export const GUARD_RANGE = 12;
+/** Outside, and this far from every villain still standing, a civilian has got clear. */
+const CLEAR_RANGE = 40;
+
+/** Is a villain standing over this hostage? */
+export function guarded(b: Battle, u: Unit): boolean {
+  return !!b.scene?.held && alive(b).some((o) => o.team === 1 && dist(o, u) <= GUARD_RANGE);
+}
+
+/** Hostages stay put while they're guarded; everyone else runs for safety, and drops out of the fight once clear. */
+function civiliansRound(b: Battle, ev: BattleEvent[]): void {
+  const sc = b.scene;
+  if (!sc) return;
+  for (const u of b.units) {
+    if (u.team !== NEUTRAL || u.down || u.acted || guarded(b, u)) continue;
+    flee(b, u, sc.safe, ev);
+    const villains = alive(b).filter((o) => o.team === 1);
+    if (b.city.inside(u.x, u.y) || villains.some((o) => dist(o, u) < CLEAR_RANGE)) continue;
+    u.down = true;
+    u.safe = true;
+    ev.push({ t: 'down', id: u.id, safe: true });
+    // The police at the cordon let you know, whether or not you saw it.
+    log(b, ev, `${u.name} gets clear.`);
+  }
+}
+
+/** Run as far as one turn allows toward `to`, out through the doors. */
+function flee(b: Battle, u: Unit, to: P, ev: BattleEvent[]): void {
+  if (u.moveLeft < 1) return;
+  const prof = moveProfile(u);
+  const route = findPath(b.city, prof, u, to, u.moveLeft * 4, { partial: true, nodeLimit: 10_000 });
+  if (!route) return;
+  const walked = walkPath(b.city, prof, route, u.moveLeft);
+  for (let i = walked.cells.length - 1; i > 0; i--) {
+    const c = walked.cells[i];
+    if (standError(b, u, c.x, c.y)) continue;
+    const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
+    ev.push(...moveUnit(b, u, c, r));
+    return;
+  }
 }
 
 export function endTurn(b: Battle): BattleEvent[] {
@@ -1086,6 +1169,20 @@ export const teamTier = (units: Unit[]): number => Math.max(1, ...units.map((u) 
 export const startSeparation = (tierA: number, tierB: number): number =>
   clamp(2.2 * S.moveRange(Math.max(1, (tierA + tierB) / 2 - 2)), 40, 60_000);
 
+/** The crime the villains are in the middle of when the heroes turn up, at the battle's centre. */
+export interface SceneSetup {
+  /** In the building at the centre, if it's still standing; otherwise out in the open. */
+  indoors: boolean;
+  /** What the map calls it: "the bank". */
+  label: string;
+  /** Who's caught up in it: "Bank teller", "Customer". */
+  civilians: string[];
+  /** Hostages, held where they are, rather than bystanders who run for it. */
+  held: boolean;
+  /** The opening line of the battle log. */
+  brief: string;
+}
+
 export interface BattleSetup {
   worldSeed: number;
   seed: number;
@@ -1094,6 +1191,8 @@ export interface BattleSetup {
   enemy: Combatant[];
   /** Damage the city still shows from earlier fights. */
   scars?: { hits: StructHit[]; craters: Crater[]; fields?: Field[] };
+  /** Catch the villains in the act: they start at the scene, and the heroes arrive from a distance. */
+  scene?: SceneSetup;
 }
 
 export function createBattle(opts: BattleSetup): Battle {
@@ -1108,15 +1207,10 @@ export function createBattle(opts: BattleSetup): Battle {
   const sep = startSeparation(teamTier(teams[0]), teamTier(teams[1]));
   const ang = rng.next() * Math.PI * 2;
   const dir = { x: Math.cos(ang), y: Math.sin(ang) };
-  teams.forEach((units, team) => {
-    const sgn = team === 0 ? 1 : -1;
-    const lim = S.REGION_HALF - 100;
-    const anchor = findLandNear(b, units[0], {
-      x: clamp(opts.center.x + dir.x * sgn * sep / 2, -lim, lim),
-      y: clamp(opts.center.y + dir.y * sgn * sep / 2, -lim, lim),
-    });
-    // Line up side by side, perpendicular to the axis between the squads, out in the open.
-    const outdoors = (x: number, y: number) => b.city.cell(x, y).kind === 'open';
+  const lim = S.REGION_HALF - 100;
+  const outdoors = (x: number, y: number) => b.city.cell(x, y).kind === 'open';
+  // Line up side by side, perpendicular to the axis between the squads, out in the open.
+  const lineUp = (units: Unit[], anchor: P) => {
     units.forEach((u, i) => {
       const off = (i - (units.length - 1) / 2) * 2;
       const at = { x: anchor.x - dir.y * off, y: anchor.y + dir.x * off };
@@ -1125,10 +1219,67 @@ export function createBattle(opts: BattleSetup): Battle {
       u.y = p.y;
       b.units.push(u);
     });
+  };
+  // Caught in the act, the villains are at the scene and the heroes arrive the whole separation away.
+  const reach = opts.scene ? sep : sep / 2;
+  teams.forEach((units, team) => {
+    if (team === 1 && opts.scene) {
+      // Civilians run back the way the heroes came.
+      stageScene(b, opts.scene, units, { x: Math.round(opts.center.x), y: Math.round(opts.center.y) }, { x: b.units[0].x, y: b.units[0].y });
+      return;
+    }
+    const sgn = team === 0 ? 1 : -1;
+    lineUp(units, findLandNear(b, units[0], {
+      x: clamp(opts.center.x + dir.x * sgn * reach, -lim, lim),
+      y: clamp(opts.center.y + dir.y * sgn * reach, -lim, lim),
+    }));
   });
   for (const u of b.units) u.acted = true;
   beginTurn(b, 0);
   return b;
 }
 
-export const classSymbol = (u: Unit): string => (u.kind === 'turret' ? '⌖' : CLASS_INFO[primaryPower(u).cls].symbol);
+/**
+ * Put the villains where they're pulling the job: inside the building if it's standing, the hostages huddled
+ * together with someone standing over them, the goons on the doors and the capes wherever the job has taken them.
+ * Out in the open they're gathered round the spot, with any bystanders scattered about.
+ */
+function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe: P): void {
+  const rng = b.rng;
+  const cell = b.city.cell(at.x, at.y);
+  const bd = setup.indoors && cell.kind === 'floor' ? cell.building : null;
+  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: false };
+  b.log.push(setup.brief);
+  const civilians = setup.civilians.map((name) => newUnit(b, { name, team: NEUTRAL, kind: 'civilian', x: 0, y: 0, powers: [] }));
+  const where = bd
+    ? (x: number, y: number) => x > bd.x0 && x < bd.x1 - 1 && y > bd.y0 && y < bd.y1 - 1 && b.city.cell(x, y).kind === 'floor'
+    : (x: number, y: number) => ['open', 'rubble'].includes(b.city.cell(x, y).kind);
+  const R = bd ? Math.max(bd.x1 - bd.x0, bd.y1 - bd.y0) : 40;
+  const somewhere = (): P => (bd ? { x: rng.int(bd.x0 + 1, bd.x1 - 2), y: rng.int(bd.y0 + 1, bd.y1 - 2) } : { x: at.x + rng.int(-12, 12), y: at.y + rng.int(-12, 12) });
+  const put = (u: Unit, p: P) => {
+    const q = findStandable(b, u, p.x, p.y, R, where) ?? findStandable(b, u, p.x, p.y, R) ?? findLandNear(b, u, p);
+    u.x = q.x;
+    u.y = q.y;
+    b.units.push(u);
+  };
+  const pen = bd ? somewhere() : at;
+  const goons = villains.filter((u) => u.kind === 'mook');
+  // A goon keeps an eye on the hostages if there is one; otherwise the boss does it personally.
+  const guard = setup.held && civilians.length ? (goons[0] ?? villains[0]) : null;
+  if (guard) put(guard, pen);
+  for (const u of civilians) put(u, setup.held ? pen : somewhere());
+  const doors = bd ? bd.doors.filter((_, i) => i % 2 === 0) : [];
+  let d = 0;
+  for (const u of villains) {
+    if (u === guard) continue;
+    if (u.kind === 'mook' && doors.length) {
+      const door = doors[d++ % doors.length];
+      put(u, { x: clamp(door.x, bd!.x0 + 1, bd!.x1 - 2), y: clamp(door.y, bd!.y0 + 1, bd!.y1 - 2) });
+    } else {
+      put(u, somewhere());
+    }
+  }
+}
+
+export const classSymbol = (u: Unit): string =>
+  u.kind === 'turret' ? '⌖' : u.kind === 'civilian' ? '☺' : CLASS_INFO[primaryPower(u).cls].symbol;

@@ -3,7 +3,8 @@
 // Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
 // underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
 // from street level out to the whole city, and along a river), hire (the hire board, the armoury, dragging kit between
-// people, and a hired badass and a cape in body armour in a fight).
+// people, and a hired badass and a cape in body armour in a fight), heist (a crew caught robbing a bank, with
+// hostages, played out on Auto).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -627,6 +628,82 @@ if (scenario === 'ruins') {
       await shot(`river-${mpp}`);
     }
   }
+}
+
+if (scenario === 'heist') {
+  await newGame();
+  const job = await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.length >= 2) ?? c.sightings.find((x) => x.kind === 'threat');
+    s.found = true;
+    const p = sh.stage(s, 'bank');
+    const squad = [sh.hero(5, 'Thinker'), sh.hero(5, 'Brute'), sh.hero(5, 'Blaster')];
+    sh.startBattle(s, squad);
+    return { at: p.at, desc: s.threat.desc, civilians: p.civilians, crew: s.threat.members.map((m) => m.name), squad: squad.map((h) => `${h.name}: ${h.powers.map((x) => `${x.cls} ${x.rating}`).join(', ')}`) };
+  });
+  console.log('job', job);
+  await sleep(4500);
+  await shot('opening');
+  const bank = await page.evaluate(() => {
+    const b = window.__sh.screen().b;
+    const bd = b.scene.building;
+    return bd && { x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1 };
+  });
+  console.log('bank', bank);
+  if (bank) {
+    await page.evaluate((bd) => window.__sh.view.flyTo(window.__sh.view.fitPoints([{ x: bd.x0, y: bd.y0 }, { x: bd.x1, y: bd.y1 }], 140, 1 / 40)), bank);
+    await sleep(2200);
+    await shot('bank-closeup');
+    // Hover a hostage if we can see one.
+    const pos = await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const u = scr.b.units.find((x) => x.kind === 'civilian' && scr.shown(x));
+      const cam = window.__sh.view.cam;
+      return u && { x: cam.sx(u.x + 0.5), y: cam.sy(u.y + 0.5), name: u.name };
+    });
+    console.log('hostage', pos);
+    if (pos) {
+      await page.mouse.move(pos.x, pos.y);
+      await sleep(400);
+      await shot('hostage-tip');
+    }
+  }
+  await page.evaluate(() => (window.__sh.view.speed = 4));
+  const idle = async () => {
+    for (let i = 0; i < 300; i++) {
+      const done = await page.evaluate(() => { const s = window.__sh.screen(); return !s || !s.busy; });
+      if (done) return;
+      await sleep(150);
+    }
+    console.log('!! timed out waiting for idle');
+  };
+  for (let turn = 0; turn < 10; turn++) {
+    const over = await page.evaluate(() => { const s = window.__sh.screen(); return !s || s.ended; });
+    if (over) break;
+    const ids = await page.evaluate(() => window.__sh.screen().b.units.filter((u) => u.team === 0 && !u.down).map((u) => u.id));
+    for (const id of ids) {
+      await page.evaluate((id) => {
+        const scr = window.__sh.screen();
+        const u = scr.b.units.find((x) => x.id === id);
+        if (!u || u.down || scr.ended) return;
+        scr.select(u);
+        [...document.querySelectorAll('button')].find((b) => b.textContent === 'Auto' && !b.disabled)?.click();
+      }, id);
+      await sleep(200);
+      await idle();
+    }
+    await page.evaluate(() => { const s = window.__sh.screen(); if (s && !s.ended) void s.endTurn(); });
+    await sleep(300);
+    await idle();
+    if (bank) await page.evaluate((bd) => window.__sh.view.flyTo(window.__sh.view.fitPoints([{ x: bd.x0 - 40, y: bd.y0 - 40 }, { x: bd.x1 + 40, y: bd.y1 + 40 }], 140, 1 / 40), { maxMs: 600 }), bank);
+    await sleep(900);
+    await shot(`turn${turn + 1}`);
+  }
+  await sleep(2000);
+  await shot('end');
+  console.log(await page.evaluate(() => [...document.querySelectorAll('.log > div')].map((d) => d.textContent).join('\n')));
+  console.log('modal:', await page.evaluate(() => document.querySelector('.modal')?.textContent?.slice(0, 500)));
 }
 
 await browser.close();

@@ -6,6 +6,8 @@ import { blastRange, damageFor, formatMeters, formatNum, hpFor, moveRange } from
 import { createBattle } from './battle/rules';
 import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
 import { liveCraters, liveFields, liveHits } from './campaign/damage';
+import { landPoint, placeName } from './campaign/places';
+import { battleScene, civilianNote, planCrime } from './campaign/scenes';
 import {
   advanceDay, clearSave, kitFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type ThreatSighting,
@@ -13,7 +15,7 @@ import {
 import { villainById } from './campaign/underworld';
 import { generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
 import { MapView } from './render/mapview';
-import { buildingsInBlock } from './world/city';
+import { buildingAt, buildingsInBlock } from './world/city';
 import { BattleScreen, type BattleOutcome } from './ui/battleScreen';
 import { heroCard } from './ui/cards';
 import { h, modal, toast } from './ui/dom';
@@ -101,6 +103,7 @@ function startBattle(s: ThreatSighting, squad: Hero[]): void {
     player: squad.map((hero) => ({ hero, kit: kitFor(c, hero.id) })),
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
     scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
+    scene: battleScene(s),
   });
   const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length };
   const bs = new BattleScreen(view, b, (o) => endBattle(s, o, base));
@@ -126,6 +129,13 @@ function endBattle(s: ThreatSighting, o: BattleOutcome, base: ScarBase): void {
     if (a.ongoing) lines.push(h('p', null, `${carried}The ${carried ? 'rest of the ' : ''}crew are still out there, wounds and all.`));
     else if (carried) lines.push(h('p', null, carried));
   }
+  const people = (n: number) => `${n} ${n === 1 ? 'civilian' : 'civilians'}`;
+  if (a.freed || a.harmed) {
+    const counts = [a.freed ? `${people(a.freed)} brought out safe` : '', a.harmed ? `${people(a.harmed)} hurt by your team` : ''].filter(Boolean).join(', ');
+    const sign = a.civilianRenown < 0 ? '−' : '+';
+    lines.push(h('p', { class: a.harmed > a.freed ? 'bad' : '' }, `${counts}: ${sign}◆ ${Math.abs(a.civilianRenown)} renown.`));
+  }
+  if (a.harmedByOthers) lines.push(h('p', { class: 'bad' }, `${people(a.harmedByOthers)} hurt by the villains.`));
   const laid = a.hurt.filter((x) => x.outUntil !== undefined);
   const wounded = a.hurt.filter((x) => x.outUntil === undefined);
   if (laid.length) lines.push(h('p', { class: 'bad' }, `Laid up until day ${Math.max(...laid.map((x) => x.outUntil!))}: ${names(laid)}.`));
@@ -195,6 +205,7 @@ function showHelp(): void {
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
       h('li', null, h('b', null, 'Buildings: '), 'walls block walking and sight. Movers fly over them; everyone else goes around or in through the doors. Brutes, and Breakers in breaker state, can crash straight through any wall they can break in one blow (toggle Smash walls or press B to go around walls instead). Duck inside to hide: only Thinkers, or enemies close enough to hear you, will notice. Blasters need a clear line of fire. Hit a wall with any melee or ranged attack to breach it (walls have HP). Shakers do ×6 damage to structures and can bring whole blocks down on whoever is inside.'),
       h('li', null, h('b', null, 'Underworld: '), "villains don't go away. Loners team up or found gangs, gangs recruit, split and fight over turf, and capes you put away come back when they're released or break out. Jobs nobody stops make the crew more notorious. You remember every power you've seen a villain use."),
+      h('li', null, h('b', null, 'Crime scenes: '), "go after a crew and you catch them in the act: robbing the bank they're inside, holding a family hostage in their house, tearing up the docks. They get on with the job until they spot you or hear a fight. Hostages stay put while a villain stands over them; take the guard down or draw the crew off and they run for it. Nobody can target civilians, but blasts, fire and falling buildings hurt them. Every civilian who gets out safe earns renown; every one your team hurts costs it."),
       h('li', null, h('b', null, 'Aftermath: '), 'nothing resets after a fight. Wounds carry over and heal a quarter a day; anyone who went down is laid up for a few days. Lose and the crew stays on the job, still hurt. Rubble and craters stay on the map, in later fights too, until the city has repaired them: days for a wall, weeks for a flattened district.'),
       h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · B toggle wall-smashing · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),
     ),
@@ -259,6 +270,16 @@ if (import.meta.env.DEV) {
     hero: (tier: number, cls?: PowerClass) => generateHero(rng, tier, { cls }),
     human: () => generateHuman(rng),
     threat: (tier: number) => generateThreat(rng, tier),
+    /** Move a job to a place for a given crime ('bank', 'docks', …) somewhere within 8 km of the centre. */
+    stage: (s: ThreatSighting, act: string) => {
+      const seed = campaign!.worldSeed;
+      const indoors = (p: ReturnType<typeof planCrime>) => !['open', 'shore'].includes(p.crime.venue);
+      let p = planCrime(seed, rng, landPoint(seed, rng, 8_000), act);
+      for (let i = 0; i < 30 && indoors(p) && !buildingAt(p.at.x, p.at.y, seed); i++) p = planCrime(seed, rng, landPoint(seed, rng, 8_000), act);
+      Object.assign(s, { x: p.at.x, y: p.at.y, act: p.crime.id, crime: p.crime.text, civilians: p.civilians });
+      s.threat.desc = `Reported ${p.crime.text} in ${placeName(p.at.x, p.at.y, seed)}${civilianNote(p.crime, p.civilians)}.`;
+      return p;
+    },
     buildingsInBlock,
   };
 }
