@@ -3,12 +3,9 @@ import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
 import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
-import {
-  actionsFor, approachAndAct, approachFor, beginTurn, canBreakWalls, classSymbol, doAction, effectivePowers, endTurn,
-  findStandable, groundAt, hpOf, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError, unitById,
-  unitStats, visibleTo,
-} from '../battle/rules';
-import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
+import type { Battle } from '../battle/battle';
+import type { ActionDef, BattleEvent, Crater, P, Status, Target, Team } from '../battle/types';
+import type { Unit } from '../battle/unit';
 import { easeInOut, type View } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
@@ -130,7 +127,7 @@ export class BattleScreen implements Scene {
     if (this.visCache.v !== this.b.version) this.visCache = { v: this.b.version, map: new Map() };
     let v = this.visCache.map.get(u.id);
     if (v === undefined) {
-      v = visibleTo(this.b, 0, u);
+      v = this.b.visibleTo(0, u);
       this.visCache.map.set(u.id, v);
     }
     return v;
@@ -209,7 +206,7 @@ export class BattleScreen implements Scene {
 
     // Where enemies were last seen, if they've slipped out of sight.
     for (const [id, s] of this.b.lastSeen[0]) {
-      const u = unitById(this.b, id);
+      const u = this.b.unitById(id);
       if (!u || this.shown(u)) continue;
       drawToken(ctx, cam.sx(s.x + 0.5), cam.sy(s.y + 0.5), {
         r: 12, fill: '#555b66', ring: TEAM_COLORS[1], symbol: '?', alpha: 0.5, dashed: true, label: `${u.name} (last seen)`,
@@ -258,13 +255,13 @@ export class BattleScreen implements Scene {
       }
       const { u, sx, sy, r } = c.members[0];
       const d = this.disp(u)!;
-      const prim = primaryPower(u);
+      const prim = u.primaryPower;
       const flags = [hasS(u, 'stun') ? '⚡' : '', hasS(u, 'burn') ? '🔥' : '', hasS(u, 'suppress') ? '−' : '', hasS(u, 'empower') ? '+' : '', hasS(u, 'exposed') ? '◎' : ''].join('');
       drawToken(ctx, sx, sy, {
         r,
         fill: ELEMENT_INFO[prim.element].color,
         ring: TEAM_COLORS[u.team],
-        symbol: classSymbol(u),
+        symbol: u.symbol,
         square: u.kind === 'turret',
         dashed: d.hidden,
         alpha: d.hidden ? 0.6 : 1,
@@ -318,7 +315,7 @@ export class BattleScreen implements Scene {
   /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */
   private reachImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; size: number } | null {
     if (u.moveLeft < 1) return null;
-    const prof = moveProfile(u);
+    const prof = u.moveProfile;
     if (prof.fly || u.moveLeft > 160) return null;
     const key = `${u.id}:${this.b.version}:${u.moveLeft}`;
     if (this.reachCache?.key !== key) {
@@ -349,14 +346,14 @@ export class BattleScreen implements Scene {
     if (!a) {
       if (u.moveLeft >= 1) {
         const reach = this.reachImage(u);
-        const wallNote = canBreakWalls(u) ? (u.avoidWalls ? ' · going around walls (B)' : ' · smashing walls (B)') : '';
+        const wallNote = u.canBreakWalls ? (u.avoidWalls ? ' · going around walls (B)' : ' · smashing walls (B)') : '';
         if (reach) {
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.size / cam.mpp, reach.size / cam.mpp);
           ctx.imageSmoothingEnabled = true;
           this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `move ${formatMeters(u.moveLeft)}${wallNote || ' · walls in the way'}`);
         } else {
-          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `move ${formatMeters(u.moveLeft)}${moveProfile(u).fly ? ' · flies over buildings' : wallNote}`);
+          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `move ${formatMeters(u.moveLeft)}${u.moveProfile.fly ? ' · flies over buildings' : wallNote}`);
         }
       }
     } else if (a.target !== 'self') {
@@ -430,11 +427,11 @@ export class BattleScreen implements Scene {
     if (dest.x === u.x && dest.y === u.y) return null;
     const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}`;
     if (this.moveCache?.key === key) return this.moveCache;
-    let err = standError(this.b, u, dest.x, dest.y);
+    let err = this.b.standError(u, dest.x, dest.y);
     let route: PathResult | null = null;
     if (!err) {
-      route = routeTo(this.b, u, dest);
-      if (!route) err = u.avoidWalls && canBreakWalls(u) ? 'No route around walls (press B to smash)' : 'No route this turn';
+      route = this.b.routeTo(u, dest);
+      if (!route) err = u.avoidWalls && u.canBreakWalls ? 'No route around walls (press B to smash)' : 'No route this turn';
     }
     this.moveCache = { key, dest, route, err };
     return this.moveCache;
@@ -509,18 +506,18 @@ export class BattleScreen implements Scene {
       if (!m) return;
       if (m.route) {
         const route = m.route;
-        void this.perform(() => moveUnit(this.b, u, m.dest, route));
+        void this.perform(() => this.b.moveUnit(u, m.dest, route));
         return;
       }
       // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
       const R = Math.floor(u.moveLeft);
-      const spot = m.err?.startsWith('No route') ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
-      const route = spot && routeTo(this.b, u, spot);
+      const spot = m.err?.startsWith('No route') ? null : this.b.findStandable(u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
+      const route = spot && this.b.routeTo(u, spot);
       if (!spot || !route) {
         toast(m.err ?? 'Nowhere to stand there', 'warn');
         return;
       }
-      void this.perform(() => moveUnit(this.b, u, spot, route));
+      void this.perform(() => this.b.moveUnit(u, spot, route));
     }
   }
 
@@ -530,7 +527,7 @@ export class BattleScreen implements Scene {
       toast(`${u.name} has already acted this turn`, 'warn');
       return;
     }
-    const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target));
+    const options = this.b.actionsFor(u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && this.b.approachFor(u, a, target));
     if (!options.length) {
       toast(`${target.name} is out of reach this turn${this.b.city.inside(target.x, target.y) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
       return;
@@ -542,12 +539,12 @@ export class BattleScreen implements Scene {
   private async tryAction(a: ActionDef, t: Target): Promise<void> {
     const u = this.selected!;
     const tp = t.unit ?? (t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null);
-    if (tp && !approachFor(this.b, u, a, tp)) {
+    if (tp && !this.b.approachFor(u, a, tp)) {
       toast(a.kind === 'ranged' ? 'No clear line of fire within reach this turn' : 'Out of reach this turn', 'warn');
       return;
     }
     this.mode = { kind: 'move' };
-    await this.perform(() => approachAndAct(this.b, u, a, t));
+    await this.perform(() => this.b.approachAndAct(u, a, t));
   }
 
   onKey(e: KeyboardEvent): boolean {
@@ -573,7 +570,7 @@ export class BattleScreen implements Scene {
       return true;
     }
     if (e.key === 'b' || e.key === 'B') {
-      if (this.selected && canBreakWalls(this.selected)) {
+      if (this.selected && this.selected.canBreakWalls) {
         this.toggleSmashWalls(this.selected);
         return true;
       }
@@ -653,7 +650,7 @@ export class BattleScreen implements Scene {
     this.updateTip();
     this.renderHud();
     this.banner('Enemy turn');
-    await this.run(() => endTurn(this.b));
+    await this.run(() => this.b.endTurn());
     const gen = aiTurn(this.b, 1);
     while (this.b.winner === null) {
       const snap = this.capture();
@@ -662,7 +659,7 @@ export class BattleScreen implements Scene {
       await this.play(step.value, snap);
     }
     if (this.b.winner === null) {
-      await this.run(() => beginTurn(this.b, 0));
+      await this.run(() => this.b.beginTurn(0));
       this.banner(`Turn ${this.b.turn} · Your move`);
     }
     this.busy = false;
@@ -732,7 +729,7 @@ export class BattleScreen implements Scene {
   /** Hide log lines about enemies the player can't see; anonymise unseen attackers. */
   private redact(text: string, ids: string[], snap: Map<string, Display>): string | null {
     if (!ids.length) return text;
-    const units = ids.map((id) => unitById(this.b, id)).filter((u): u is Unit => !!u);
+    const units = ids.map((id) => this.b.unitById(id)).filter((u): u is Unit => !!u);
     const visible = units.map((u) => this.seen(u, snap.get(u.id)));
     if (!visible.some(Boolean)) return null;
     if (!visible[0] && units[0]) return text.replace(units[0].name, 'Something unseen');
@@ -740,7 +737,7 @@ export class BattleScreen implements Scene {
   }
 
   private seen(u: Unit, d: Display | undefined): boolean {
-    return u.team === 0 || !!d?.vis || visibleTo(this.b, 0, u);
+    return u.team === 0 || !!d?.vis || this.b.visibleTo(0, u);
   }
 
   private async play(events: BattleEvent[], snap: Map<string, Display>): Promise<void> {
@@ -756,7 +753,7 @@ export class BattleScreen implements Scene {
         }
         case 'move':
         case 'knockback': {
-          const u = unitById(this.b, e.id);
+          const u = this.b.unitById(e.id);
           const d = snap.get(e.id);
           if (!u || !d) break;
           if (!this.seen(u, d)) {
@@ -787,8 +784,8 @@ export class BattleScreen implements Scene {
         }
         case 'attack': {
           rating = e.rating;
-          const u = unitById(this.b, e.id);
-          const tgt = e.targetId ? unitById(this.b, e.targetId) : undefined;
+          const u = this.b.unitById(e.id);
+          const tgt = e.targetId ? this.b.unitById(e.targetId) : undefined;
           if (!u) break;
           if (!this.seen(u, snap.get(u.id)) && !(tgt && tgt.team === 0)) break;
           const from = center(e.from);
@@ -847,7 +844,7 @@ export class BattleScreen implements Scene {
           break;
         }
         case 'damage': {
-          const u = unitById(this.b, e.id);
+          const u = this.b.unitById(e.id);
           const d = snap.get(e.id);
           if (!u || !d) break;
           d.health = e.health;
@@ -919,7 +916,7 @@ export class BattleScreen implements Scene {
           break;
         }
         case 'down': {
-          const u = unitById(this.b, e.id);
+          const u = this.b.unitById(e.id);
           const d = snap.get(e.id);
           if (!u || !d) break;
           const p = center(d);
@@ -933,10 +930,10 @@ export class BattleScreen implements Scene {
           break;
         }
         case 'spawn': {
-          const u = unitById(this.b, e.id);
+          const u = this.b.unitById(e.id);
           if (!u) break;
           snap.set(u.id, { x: u.x, y: u.y, health: u.health, down: false, hidden: false, vis: this.seen(u, undefined) });
-          this.view.addEffect(ring(center(u), 2, ELEMENT_INFO[primaryPower(u).element].color, 700));
+          this.view.addEffect(ring(center(u), 2, ELEMENT_INFO[u.primaryPower.element].color, 700));
           await this.wait(90);
           break;
         }
@@ -944,7 +941,7 @@ export class BattleScreen implements Scene {
           const d = snap.get(e.id);
           if (!d) break;
           if (e.hidden !== undefined) d.hidden = e.hidden;
-          const u = unitById(this.b, e.id);
+          const u = this.b.unitById(e.id);
           if (u && this.seen(u, d)) this.view.addEffect(floatText(center(d), e.text, '#e6d6ff', 14, 1300, 24));
           break;
         }
@@ -1040,7 +1037,7 @@ export class BattleScreen implements Scene {
       const row = h(
         'div',
         { class: `squad-row${u === this.selected ? ' sel' : ''}${u.acted && u.moveLeft < 1 ? ' spent' : ''}${u.kind === 'minion' || u.kind === 'turret' ? ' minor' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
-        h('span', { class: 'sym', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
+        h('span', { class: 'sym', style: { color: ELEMENT_INFO[u.primaryPower.element].color } }, u.symbol),
         h('span', { class: 'nm' }, u.name),
         hpBar(u.health),
         h('span', { class: 'flags', title: 'Move left / can act' }, u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●'),
@@ -1057,18 +1054,18 @@ export class BattleScreen implements Scene {
       p.append(h('div', { class: 'muted' }, 'Select a unit. Click ground to move, click an enemy to attack. Scroll to zoom through scales; 1–6 jump to a grid level.'));
       return;
     }
-    const st = unitStats(u);
+    const st = u.stats;
     const mine = u.team === 0;
     const known = (pid: string) => mine || u.analyzed || u.known.has(pid);
-    const powers = effectivePowers(u);
+    const powers = u.effectivePowers;
     const unknown = powers.some((x) => !known(x.id));
     p.append(
       h(
         'div',
         { class: 'unit-head' },
-        h('span', { class: 'sym big', style: { color: ELEMENT_INFO[primaryPower(u).element].color } }, classSymbol(u)),
+        h('span', { class: 'sym big', style: { color: ELEMENT_INFO[u.primaryPower.element].color } }, u.symbol),
         h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, mine ? 'yours' : 'enemy')), h('div', { class: 'muted small' }, unitSummary(u))),
-        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
+        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(u.hp)} / ${formatNum(st.maxHp)} HP`)),
       ),
       h(
         'div',
@@ -1087,7 +1084,7 @@ export class BattleScreen implements Scene {
       h('div', { class: 'small stats' }, `Move ${formatMeters(u.moveLeft)} / ${formatMeters(st.move)} · Vision ${formatMeters(st.vision)} · Dodge ${Math.round(st.dodge * 100)}% · Crit ${Math.round(st.crit * 100)}%`),
     );
     const actions = h('div', { class: 'actions' });
-    for (const a of actionsFor(this.b, u)) {
+    for (const a of this.b.actionsFor(u)) {
       const active = this.mode.kind === 'action' && this.mode.a.id === a.id;
       actions.append(
         h(
@@ -1106,7 +1103,7 @@ export class BattleScreen implements Scene {
         ),
       );
     }
-    if (canBreakWalls(u)) {
+    if (u.canBreakWalls) {
       const smashing = !u.avoidWalls;
       actions.append(
         h(
@@ -1131,8 +1128,8 @@ export class BattleScreen implements Scene {
   }
 
   private toggleSmashWalls(u: Unit): void {
-    if (!this.canPlay() || u.team !== 0 || u.down || !canBreakWalls(u)) return;
-    setAvoidWalls(this.b, u, !u.avoidWalls);
+    if (!this.canPlay() || u.team !== 0 || u.down || !u.canBreakWalls) return;
+    this.b.setAvoidWalls(u, !u.avoidWalls);
     this.renderHud();
     this.updateTip();
     this.view.requestRender();
@@ -1140,7 +1137,7 @@ export class BattleScreen implements Scene {
 
   private chooseAction(u: Unit, a: ActionDef): void {
     if (a.target === 'self') {
-      void this.perform(() => doAction(this.b, u, a, {}));
+      void this.perform(() => this.b.doAction(u, a, {}));
       return;
     }
     this.mode = this.mode.kind === 'action' && this.mode.a.id === a.id ? { kind: 'move' } : { kind: 'action', a };
@@ -1197,26 +1194,26 @@ export class BattleScreen implements Scene {
       tip.style.display = 'none';
       return;
     }
-    const st = unitStats(u);
+    const st = u.stats;
     const mine = u.team === 0;
     const lines: (HTMLElement | string)[] = [
       h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, mine ? 'yours' : 'enemy')),
-      h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
+      h('div', { class: 'small' }, `${formatNum(u.hp)} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
     ];
-    const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
+    const known = u.effectivePowers.filter((p) => mine || u.analyzed || u.known.has(p.id));
     lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
     const sel = this.selected;
     if (!mine && sel && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
       const key = `${sel.id}:${u.id}:${this.b.version}:${sel.moveLeft}`;
       if (this.hintCache?.key !== key) {
-        const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u));
+        const options = this.b.actionsFor(sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && this.b.approachFor(sel, a, u));
         const sheltered = this.b.city.inside(u.x, u.y);
         this.hintCache = { key, text: options.length ? `Click: ${options.map((a) => a.label).join(' / ')}` : `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}` };
       }
       lines.push(h('div', { class: 'hint' }, this.hintCache.text));
     }
     if (this.b.city.inside(u.x, u.y)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
-    for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
+    for (const f of this.b.groundAt(u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
     clear(tip).append(...lines);
     place();
   }

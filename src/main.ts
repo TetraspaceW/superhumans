@@ -3,7 +3,7 @@ import { ELEMENTS, ELEMENT_INFO } from './core/elements';
 import { CLASSES, CLASS_INFO, RATING_LABELS, type PowerClass } from './core/powers';
 import { hashStr, makeRng } from './core/rng';
 import { blastRange, damageFor, formatMeters, formatNum, hpFor, moveRange } from './core/scale';
-import { createBattle } from './battle/rules';
+import { Battle } from './battle/battle';
 import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
 import { liveCraters, liveFields, liveHits } from './campaign/damage';
 import {
@@ -94,7 +94,7 @@ function startNew(): void {
 function startBattle(s: ThreatSighting, squad: Hero[]): void {
   const c = campaign!;
   screen?.destroy();
-  const b = createBattle({
+  const b = new Battle({
     worldSeed: c.worldSeed,
     seed: hashStr(`${s.id}:${c.day}:${c.nonce++}`),
     center: { x: s.x, y: s.y },

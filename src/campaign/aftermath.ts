@@ -1,7 +1,7 @@
 // What a fight leaves behind. Nothing resets afterwards, win or lose: wounds,
 // captures, rubble and reputations all carry on into the campaign.
 
-import type { Battle } from '../battle/types';
+import type { Battle } from '../battle/battle';
 import { heroTier, type Hero } from '../core/generate';
 import { recordDamage, repairEstimate } from './damage';
 import { placeName } from './places';

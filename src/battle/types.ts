@@ -1,8 +1,7 @@
 import type { Element } from '../core/elements';
 import type { Power } from '../core/powers';
-import type { Rng } from '../core/rng';
 import type { Field } from './fields';
-import type { CityState } from './structures';
+import type { Unit } from './unit';
 
 export type Team = 0 | 1;
 export interface P {
@@ -20,37 +19,6 @@ export interface Status {
 
 export type UnitKind = 'hero' | 'mook' | 'minion' | 'turret';
 
-export interface Unit {
-  id: string;
-  name: string;
-  team: Team;
-  kind: UnitKind;
-  heroId?: string;
-  /** Minions and turrets belong to the unit that created them. */
-  ownerId?: string;
-  powers: Power[];
-  mimic?: Power;
-  /** Position of the unit's 1 m cell (integers, metres). */
-  x: number;
-  y: number;
-  /** Fraction of max HP remaining. Max HP depends on current (possibly suppressed) powers. */
-  health: number;
-  breaker: boolean;
-  changed: boolean;
-  statuses: Status[];
-  moveLeft: number;
-  acted: boolean;
-  hidden: boolean;
-  /** Turns during which the unit is visible regardless of stealth (after attacking). */
-  revealed: number;
-  down: boolean;
-  /** Ids of this unit's powers that the opposing team has seen in action. */
-  known: Set<string>;
-  analyzed: boolean;
-  /** When set, a Brute (or Breaker in breaker state) paths around walls instead of crashing through them. */
-  avoidWalls?: boolean;
-}
-
 export interface Crater {
   x: number;
   y: number;
@@ -65,27 +33,6 @@ export interface Sighting {
   x: number;
   y: number;
   turn: number;
-}
-
-export interface Battle {
-  worldSeed: number;
-  rng: Rng;
-  units: Unit[];
-  turn: number;
-  active: Team;
-  craters: Crater[];
-  log: string[];
-  winner: Team | null;
-  center: P;
-  /** lastSeen[team] maps enemy unit id → where that team last saw it. */
-  lastSeen: [Map<string, Sighting>, Map<string, Sighting>];
-  nextId: number;
-  /** Buildings and the damage done to them. */
-  city: CityState;
-  /** Buildings brought down during this battle. */
-  toppled: number;
-  /** Bumped on every state change, for caches. */
-  version: number;
 }
 
 export type ActionKind =

@@ -3,7 +3,7 @@
 import { makeRng, hashStr } from '../src/core/rng';
 import { generateHero, generateThreat } from '../src/core/generate';
 import { aiTurn } from '../src/battle/ai';
-import { beginTurn, createBattle } from '../src/battle/rules';
+import { Battle } from '../src/battle/battle';
 
 const N = Number(process.argv[2] ?? 40);
 const first = Number(process.argv[3] ?? 1);
@@ -17,11 +17,11 @@ for (let seed = first; seed < first + N; seed++) {
   const tier = 1 + (seed % 10);
   const player = Array.from({ length: rng.int(2, 4) }, () => ({ hero: generateHero(rng, tier) }));
   const enemy = generateThreat(rng, tier).members.map((hero) => ({ hero }));
-  const b = createBattle({ worldSeed: 1234, seed, center: { x: 1000, y: 500 }, player, enemy });
+  const b = new Battle({ worldSeed: 1234, seed, center: { x: 1000, y: 500 }, player, enemy });
   while (b.winner === null && b.turn < 80) {
     for (const _ of aiTurn(b, b.active)) { /* drain */ }
     if (b.winner !== null) break;
-    beginTurn(b, b.active === 0 ? 1 : 0);
+    b.beginTurn(b.active === 0 ? 1 : 0);
   }
   const ms = performance.now() - s0;
   if (ms > worst) [worst, worstSeed] = [ms, seed];

@@ -1,10 +1,8 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
-import {
-  actionsFor, alive, approachFor, approachAndAct, dist, hasStatus, hazardAt, hpOf, moveProfile, moveUnit, standError,
-  unitStats, visibleTo,
-} from './rules';
-import type { ActionDef, Battle, BattleEvent, P, Target, Team, Unit } from './types';
+import { dist, type Battle } from './battle';
+import type { ActionDef, BattleEvent, P, Target, Team } from './types';
+import type { Unit } from './unit';
 
 export interface Plan {
   action?: ActionDef;
@@ -16,25 +14,25 @@ export interface Plan {
 const VALIDATE = 8;
 
 function expectedDamage(u: Unit, t: Unit, a: ActionDef): number {
-  const dodge = Math.max(0, unitStats(t).dodge - 0.03 * unitStats(u).best.Thinker);
-  const exposed = hasStatus(t, 'exposed');
+  const dodge = Math.max(0, t.stats.dodge - 0.03 * u.stats.best.Thinker);
+  const exposed = t.status('exposed');
   return S.damageFor(a.rating) * (a.mult ?? 1) * (1 - dodge) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
 }
 
 /** How much the AI wants to deal `exp` damage to `t`. */
 function hitValue(t: Unit, exp: number): number {
-  const hp = Math.max(1, hpOf(t));
+  const hp = Math.max(1, t.hp);
   const frac = Math.min(1, exp / hp);
   const kill = exp >= hp ? 4 : 0;
-  const threat = unitStats(t).maxRating * 0.15;
+  const threat = t.stats.maxRating * 0.15;
   const fodder = t.kind === 'minion' || t.kind === 'turret' ? 0.6 : 1;
   return (frac * 10 + kill + threat) * fodder;
 }
 
 export function planFor(b: Battle, u: Unit): Plan | null {
   if (u.acted) return null;
-  const enemies = alive(b).filter((o) => o.team !== u.team && visibleTo(b, u.team, o));
-  const allies = alive(b).filter((o) => o.team === u.team);
+  const enemies = b.alive().filter((o) => o.team !== u.team && b.visibleTo(u.team, o));
+  const allies = b.alive().filter((o) => o.team === u.team);
   const plans: Plan[] = [];
   const consider = (p: Plan) => {
     plans.push(p);
@@ -42,7 +40,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   // Cheap optimistic test first; the best plans are checked properly below.
   const reach = (a: ActionDef, t: P) => dist(u, t) - a.range <= u.moveLeft;
 
-  for (const a of actionsFor(b, u)) {
+  for (const a of b.actionsFor(u)) {
     switch (a.kind) {
       case 'melee':
       case 'ranged':
@@ -54,12 +52,12 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         for (const c of enemies) {
           if (!reach(a, c)) continue;
           let score = 0;
-          for (const o of alive(b)) {
+          for (const o of b.alive()) {
             if (o === u || S.cheb(o.x, o.y, c.x, c.y) > (a.radius ?? 1)) continue;
             const exp = expectedDamage(u, o, a);
             const v = hitValue(o, exp);
             // Friendly fire is acceptable only when the payoff is much larger.
-            score += o.team === u.team ? -2 * v - (exp >= hpOf(o) ? 12 : 0) : v;
+            score += o.team === u.team ? -2 * v - (exp >= o.hp ? 12 : 0) : v;
           }
           consider({ action: a, target: { x: c.x, y: c.y }, score });
         }
@@ -72,22 +70,22 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       case 'analyze':
         for (const t of enemies) {
-          if (!t.analyzed && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2.5 + unitStats(t).maxRating * 0.25 });
+          if (!t.analyzed && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2.5 + t.stats.maxRating * 0.25 });
         }
         break;
       case 'suppress':
         for (const t of enemies) {
-          if (!hasStatus(t, 'suppress') && reach(a, t)) consider({ action: a, target: { unit: t }, score: unitStats(t).maxRating * 0.9 });
+          if (!t.status('suppress') && reach(a, t)) consider({ action: a, target: { unit: t }, score: t.stats.maxRating * 0.9 });
         }
         break;
       case 'empower':
         for (const t of allies) {
-          if (!hasStatus(t, 'empower') && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2 + unitStats(t).maxRating * 0.3 });
+          if (!t.status('empower') && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2 + t.stats.maxRating * 0.3 });
         }
         break;
       case 'mimic':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: 3 + unitStats(t).maxRating * 0.4 });
+          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: 3 + t.stats.maxRating * 0.4 });
         }
         break;
       case 'vanish':
@@ -104,7 +102,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   for (const p of plans) {
     const tp = p.target?.unit ?? (p.target?.x !== undefined ? { x: p.target.x, y: p.target.y! } : null);
     if (!tp || p.action!.target === 'self') return p;
-    if (approachFor(b, u, p.action!, tp)) return p;
+    if (b.approachFor(u, p.action!, tp)) return p;
     if (++checked >= VALIDATE) break;
   }
   return null;
@@ -112,9 +110,9 @@ export function planFor(b: Battle, u: Unit): Plan | null {
 
 /** Where the unit should head when it has nothing to do in range, and whether an enemy is actually there. */
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
-  const enemies = alive(b).filter((o) => o.team !== u.team && visibleTo(b, u.team, o));
+  const enemies = b.alive().filter((o) => o.team !== u.team && b.visibleTo(u.team, o));
   if (enemies.length) {
-    const t = enemies.reduce((a, c) => (dist(u, c) / (1 + unitStats(c).maxRating) < dist(u, a) / (1 + unitStats(a).maxRating) ? c : a));
+    const t = enemies.reduce((a, c) => (dist(u, c) / (1 + c.stats.maxRating) < dist(u, a) / (1 + a.stats.maxRating) ? c : a));
     return { x: t.x, y: t.y, visible: true };
   }
   // Last known positions; once we're standing there and they're gone, forget them.
@@ -123,7 +121,7 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
   const seen = [...memory.values()];
   if (seen.length) return seen.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Nobody in sight: head toward where the enemy came from.
-  const others = alive(b).filter((o) => o.team !== u.team);
+  const others = b.alive().filter((o) => o.team !== u.team);
   if (!others.length) return null;
   return {
     x: others.reduce((s, o) => s + o.x, 0) / others.length,
@@ -132,7 +130,7 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
 }
 
 function bestAttack(b: Battle, u: Unit): ActionDef | null {
-  const attacks = actionsFor(b, u).filter((a) => a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe');
+  const attacks = b.actionsFor(u).filter((a) => a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe');
   return attacks.length ? attacks.reduce((x, y) => (y.range > x.range ? y : x)) : null;
 }
 
@@ -151,7 +149,7 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const range = a && goal.visible ? a.range : 1;
   const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g));
   if (inPosition(u)) return [];
-  const prof = moveProfile(u);
+  const prof = u.moveProfile;
   // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
   const route = findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), { partial: true, nodeLimit: 25_000 });
   if (!route) return [];
@@ -160,9 +158,9 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   for (const careful of [true, false]) {
     for (let i = walked.cells.length - 1; i > 0; i--) {
       const c = walked.cells[i];
-      if (standError(b, u, c.x, c.y) || (careful && hazardAt(b, c.x, c.y))) continue;
+      if (b.standError(u, c.x, c.y) || (careful && b.hazardAt(c.x, c.y))) continue;
       const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
-      return moveUnit(b, u, c, r);
+      return b.moveUnit(u, c, r);
     }
   }
   return [];
@@ -172,7 +170,7 @@ function tryAct(b: Battle, u: Unit): BattleEvent[] | null {
   const plan = planFor(b, u);
   if (!plan?.action || plan.score <= 1) return null;
   try {
-    return approachAndAct(b, u, plan.action, plan.target ?? {});
+    return b.approachAndAct(u, plan.action, plan.target ?? {});
   } catch {
     return null; // plan went stale (e.g. target knocked away)
   }

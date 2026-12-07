@@ -4,16 +4,15 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, buildingsInBlock, elevation, isDoor, onRing, riverValue, type Building } from '../src/world/city';
 import { findPath, lineOfSight } from '../src/battle/nav';
-import {
-  actionsFor, approachFor, canBreakWalls, canSee, createBattle, doAction, moveProfile, moveUnit, routeTo,
-  setAvoidWalls, standError, targetError,
-} from '../src/battle/rules';
-import type { Battle, Unit } from '../src/battle/types';
+import { Battle } from '../src/battle/battle';
+import { Unit } from '../src/battle/unit';
 
 const SEED = 1234;
 let n = 0;
 const P = (cls: PowerClass, rating: number, element: Element = '山', extra: Partial<Power> = {}): Power => ({ id: `p${n++}`, cls, rating, element, desc: '', ...extra });
 const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
+/** A unit outside any battle, for checking what its powers add up to. */
+const unit = (...powers: Power[]): Unit => new Unit(`u${n++}`, { name: 'Test', team: 0, kind: 'hero', powers, x: 0, y: 0 });
 
 /** A decent-sized office building with open ground on its west and east sides. */
 function findBuilding(b: Battle): Building {
@@ -30,7 +29,7 @@ function findBuilding(b: Battle): Building {
 }
 
 function setup(me: Hero, foe: Hero): { b: Battle; u: Unit; v: Unit; bd: Building; my: number } {
-  const b = createBattle({ worldSeed: SEED, seed: 7, center: { x: 3_000, y: 3_000 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
+  const b = new Battle({ worldSeed: SEED, seed: 7, center: { x: 3_000, y: 3_000 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
   const bd = findBuilding(b);
   const my = Math.floor((bd.y0 + bd.y1) / 2);
   const [u, v] = b.units;
@@ -86,16 +85,16 @@ describe('buildings in battle', () => {
     const from = { x: bd.x0 - 2, y: my };
     const to = { x: bd.x1 + 1, y: my };
     const straightCost = to.x - from.x;
-    const walk = findPath(b.city, moveProfile(u), from, to, 2_000)!;
+    const walk = findPath(b.city, u.moveProfile, from, to, 2_000)!;
     expect(walk).not.toBeNull();
     expect(walk.breaks.length).toBe(0);
     // Around the building, or in one door and out another: never a straight line through two walls.
     expect(walk.path.length).toBeGreaterThan(2);
-    const brute = { ...u, powers: [P('Brute', 8)] };
-    const smash = findPath(b.city, moveProfile(brute), from, to, 2_000)!;
+    const brute = unit(P('Brute', 8));
+    const smash = findPath(b.city, brute.moveProfile, from, to, 2_000)!;
     expect(smash.breaks.length).toBe(2);
     expect(smash.cost).toBe(straightCost + 2 * 2);
-    expect(standError(b, u, bd.x0, bd.y0 + 1)).toBe('Wall');
+    expect(b.standError(u, bd.x0, bd.y0 + 1)).toBe('Wall');
   });
 
   it('Brutes and Breakers can be told to path around walls instead of smashing through them', () => {
@@ -105,39 +104,39 @@ describe('buildings in battle', () => {
     place(u, from.x, from.y);
     place(v, to.x + 1, to.y);
     u.moveLeft = 2_000;
-    expect(canBreakWalls(u)).toBe(true);
-    expect(canBreakWalls(v)).toBe(false);
+    expect(u.canBreakWalls).toBe(true);
+    expect(v.canBreakWalls).toBe(false);
     // Movers fly over buildings so the wall-smashing toggle does not apply to them.
-    expect(canBreakWalls({ ...u, powers: [P('Brute', 8), P('Mover', 3)] })).toBe(false);
+    expect(unit(P('Brute', 8), P('Mover', 3)).canBreakWalls).toBe(false);
     // Breakers only break walls while in breaker state.
-    const brk = { ...u, powers: [P('Breaker', 8)], breaker: false };
-    expect(canBreakWalls(brk)).toBe(false);
+    const brk = unit(P('Breaker', 8));
+    expect(brk.canBreakWalls).toBe(false);
     brk.breaker = true;
-    expect(canBreakWalls(brk)).toBe(true);
+    expect(brk.canBreakWalls).toBe(true);
 
-    const through = routeTo(b, u, to)!;
+    const through = b.routeTo(u, to)!;
     expect(through.breaks.length).toBe(2);
 
     const ver = b.version;
-    setAvoidWalls(b, u, true);
+    b.setAvoidWalls(u, true);
     expect(b.version).toBe(ver + 1);
-    const around = routeTo(b, u, to)!;
+    const around = b.routeTo(u, to)!;
     expect(around.breaks.length).toBe(0);
     expect(around.path.length).toBeGreaterThan(2);
 
     // Auto-approach for attacks also respects avoidWalls.
-    const melee = actionsFor(b, u).find((a) => a.kind === 'melee')!;
-    const app = approachFor(b, u, melee, v)!;
+    const melee = b.actionsFor(u).find((a) => a.kind === 'melee')!;
+    const app = b.approachFor(u, melee, v)!;
     expect(app.path?.breaks.length).toBe(0);
 
     // Moving with avoidWalls leaves the building untouched.
-    moveUnit(b, u, to, around);
+    b.moveUnit(u, to, around);
     expect(b.city.hits.length).toBe(0);
     expect(b.city.cell(bd.x0, my).kind).toBe('wall');
 
     // Deliberately attacking a wall still works even with avoidWalls enabled.
     place(u, bd.x0 - 1, my);
-    doAction(b, u, melee, { x: bd.x0, y: my });
+    b.doAction(u, melee, { x: bd.x0, y: my });
     expect(['hole', 'rubble']).toContain(b.city.cell(bd.x0, my).kind);
   });
 
@@ -145,28 +144,28 @@ describe('buildings in battle', () => {
     const { b, u, v, bd, my } = setup(H('Watcher', P('Blaster', 4)), H('Hider', P('Striker', 4)));
     place(v, bd.x0 + 4, my);
     place(u, bd.x0 - 30, my);
-    expect(canSee(b, u, v)).toBe(false);
+    expect(b.canSee(u, v)).toBe(false);
     place(u, bd.x0 - 1, my); // right outside the wall: close enough to hear
-    expect(canSee(b, u, v)).toBe(true);
+    expect(b.canSee(u, v)).toBe(true);
     place(u, bd.x0 - 30, my);
     u.powers = [P('Thinker', 3)];
-    expect(canSee(b, u, v)).toBe(true);
+    expect(b.canSee(u, v)).toBe(true);
   });
 
   it('Blasters need a clear line of fire', () => {
     const { b, u, v, bd, my } = setup(H('Gunner', P('Blaster', 6)), H('Hider', P('Striker', 4)));
     place(v, bd.x0 + 4, my);
     place(u, bd.x0 - 3, my); // can hear them, can't shoot them
-    const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
-    expect(targetError(b, u, blast, { unit: v })).toBe('No line of sight');
+    const blast = b.actionsFor(u).find((a) => a.kind === 'ranged')!;
+    expect(b.targetError(u, blast, { unit: v })).toBe('No line of sight');
   });
 
   it('Brutes punch holes in walls', () => {
     const { b, u, bd, my } = setup(H('Wrecker', P('Brute', 6)), H('B', P('Blaster', 3)));
     place(u, bd.x0 - 1, my);
-    const smash = actionsFor(b, u).find((a) => a.kind === 'melee')!;
+    const smash = b.actionsFor(u).find((a) => a.kind === 'melee')!;
     expect(b.city.cell(bd.x0, my).kind).toBe('wall');
-    doAction(b, u, smash, { x: bd.x0, y: my });
+    b.doAction(u, smash, { x: bd.x0, y: my });
     expect(['hole', 'rubble']).toContain(b.city.cell(bd.x0, my).kind);
   });
 
@@ -176,8 +175,8 @@ describe('buildings in battle', () => {
     place(v, mx, my);
     place(u, bd.x0 - 200, my);
     const hpBefore = v.health;
-    const shake = actionsFor(b, u).find((a) => a.kind === 'aoe')!;
-    const ev = doAction(b, u, shake, { x: mx, y: my });
+    const shake = b.actionsFor(u).find((a) => a.kind === 'aoe')!;
+    const ev = b.doAction(u, shake, { x: mx, y: my });
     expect(b.city.collapsed(bd)).toBe(true);
     expect(ev.some((e) => e.t === 'collapse')).toBe(true);
     expect(b.log.some((l) => l.includes('caught in the collapse'))).toBe(true);

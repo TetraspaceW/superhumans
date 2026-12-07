@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBattle } from '../src/battle/rules';
-import type { Battle } from '../src/battle/types';
+import { Battle } from '../src/battle/battle';
 import { makeRng } from '../src/core/rng';
 import { generateHero, generatePower, generateThreat, heroTier, type Hero } from '../src/core/generate';
 import { acceptDefector, resolveBattle, type ScarBase } from '../src/campaign/aftermath';
@@ -30,7 +29,7 @@ function capeThreat(c: Campaign): ThreatSighting {
 }
 
 function fight(c: Campaign, s: ThreatSighting): { b: Battle; base: ScarBase } {
-  const b = createBattle({
+  const b = new Battle({
     worldSeed: c.worldSeed, seed: 3, center: s, player: c.roster.map((hero) => ({ hero })),
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
     scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },

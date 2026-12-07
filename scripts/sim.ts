@@ -4,7 +4,7 @@ import { makeRng } from '../src/core/rng';
 import { generateHero, generateThreat } from '../src/core/generate';
 import { powerTitle } from '../src/core/powers';
 import { aiTurn } from '../src/battle/ai';
-import { beginTurn, createBattle, dist } from '../src/battle/rules';
+import { Battle, dist } from '../src/battle/battle';
 
 const N = Number(process.argv[2] ?? 200);
 const show = Number(process.argv[3] ?? 5);
@@ -15,12 +15,12 @@ for (let seed = 1; seed <= N; seed++) {
   const tier = 1 + (seed % 10);
   const player = Array.from({ length: rng.int(2, 4) }, () => ({ hero: generateHero(rng, tier) }));
   const enemy = generateThreat(rng, tier).members.map((hero) => ({ hero }));
-  const b = createBattle({ worldSeed: 1234, seed, center: { x: 1000, y: 500 }, player, enemy });
+  const b = new Battle({ worldSeed: 1234, seed, center: { x: 1000, y: 500 }, player, enemy });
   const startD = dist(b.units[0], b.units[b.units.length - 1]);
   while (b.winner === null && b.turn < 80) {
     for (const _ of aiTurn(b, b.active)) { /* drain */ }
     if (b.winner !== null) break;
-    beginTurn(b, b.active === 0 ? 1 : 0);
+    b.beginTurn(b.active === 0 ? 1 : 0);
   }
   turns.push(b.turn);
   if (b.winner === 0) wins++;

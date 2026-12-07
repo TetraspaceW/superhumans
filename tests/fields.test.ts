@@ -4,10 +4,9 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { FIELD_OF, blockedAt, groundCost, inField, riftCracks, type Field, type FieldKind } from '../src/battle/fields';
 import { findPath, flood, lineOfSight } from '../src/battle/nav';
-import {
-  actionsFor, beginTurn, canSee, createBattle, doAction, moveProfile, standError, targetError, visibleTo,
-} from '../src/battle/rules';
-import type { Battle, P, Unit } from '../src/battle/types';
+import { Battle } from '../src/battle/battle';
+import type { P } from '../src/battle/types';
+import type { Unit } from '../src/battle/unit';
 import { emptyDamage, liveFields, recordDamage, repairCity } from '../src/campaign/damage';
 import { buildingsInBlock, type Building } from '../src/world/city';
 
@@ -17,7 +16,7 @@ const P = (cls: PowerClass, rating: number, element: Element = '山', extra: Par
 const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
 
 function battle(me: Hero, foe: Hero): { b: Battle; u: Unit; v: Unit } {
-  const b = createBattle({ worldSeed: SEED, seed: 5, center: { x: 3_000, y: 3_000 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
+  const b = new Battle({ worldSeed: SEED, seed: 5, center: { x: 3_000, y: 3_000 }, player: [{ hero: me }], enemy: [{ hero: foe }] });
   return { b, u: b.units[0], v: b.units[1] };
 }
 
@@ -53,9 +52,9 @@ describe('Shakers change the ground', () => {
       const o = openGround(b, 120);
       place(u, o);
       place(v, { x: o.x + 400, y: o.y });
-      const shake = actionsFor(b, u).find((a) => a.kind === 'aoe')!;
+      const shake = b.actionsFor(u).find((a) => a.kind === 'aoe')!;
       const at = { x: o.x + 60, y: o.y + 60 };
-      doAction(b, u, shake, at);
+      b.doAction(u, shake, at);
       const f = b.city.fields.at(-1)!;
       expect(f.kind).toBe(FIELD_OF[el]);
       expect(f.r).toBe(shake.radius);
@@ -76,17 +75,17 @@ describe('Shakers change the ground', () => {
     b.city.addField(field('flood', c.x, c.y, 30));
     const from = { x: o.x + 2, y: c.y };
     const to = { x: c.x + 10, y: c.y };
-    const walk = findPath(b.city, moveProfile(u), from, to, 500)!;
-    const swim = findPath(b.city, moveProfile(v), from, to, 500)!;
+    const walk = findPath(b.city, u.moveProfile, from, to, 500)!;
+    const swim = findPath(b.city, v.moveProfile, from, to, 500)!;
     expect(swim.cost).toBe(to.x - from.x);
     expect(walk.cost).toBeGreaterThan(swim.cost * 1.8);
-    expect(standError(b, u, c.x, c.y)).toBeNull();
+    expect(b.standError(u, c.x, c.y)).toBeNull();
     // The pathfinder's shortcut through slow ground must never miss a cheaper route.
-    const reach = flood(b.city, moveProfile(u), from, 140);
+    const reach = flood(b.city, u.moveProfile, from, 140);
     for (let i = 0; i < 60; i++) {
       const g = { x: o.x + ((i * 37) % 88) + 1, y: o.y + ((i * 53) % 88) + 1 };
       const exact = reach.cost[(g.y - reach.y0) * reach.size + (g.x - reach.x0)];
-      const found = findPath(b.city, moveProfile(u), from, g, 140);
+      const found = findPath(b.city, u.moveProfile, from, g, 140);
       if (exact < 0) expect(found).toBeNull();
       else expect(found?.cost).toBe(exact);
     }
@@ -96,7 +95,7 @@ describe('Shakers change the ground', () => {
     // Shake where the target stands until a crag comes up right under them.
     let thrown = 0;
     for (let seed = 1; seed <= 30 && !thrown; seed++) {
-      const b = createBattle({
+      const b = new Battle({
         worldSeed: SEED, seed, center: { x: 3_000, y: 3_000 },
         player: [{ hero: H('Mountain', P('Shaker', 4, '山')) }], enemy: [{ hero: H('Target', P('Brute', 6)) }],
       });
@@ -104,7 +103,7 @@ describe('Shakers change the ground', () => {
       const o = openGround(b, 160);
       place(u, { x: o.x + 2, y: o.y + 2 });
       place(v, { x: o.x + 80, y: o.y + 80 });
-      const ev = doAction(b, u, actionsFor(b, u).find((a) => a.kind === 'aoe')!, { x: v.x, y: v.y });
+      const ev = b.doAction(u, b.actionsFor(u).find((a) => a.kind === 'aoe')!, { x: v.x, y: v.y });
       if (ev.some((e) => e.t === 'status' && e.id === v.id && e.text === 'Thrown clear')) {
         thrown++;
         expect(ev.some((e) => e.t === 'knockback' && e.id === v.id)).toBe(true);
@@ -117,22 +116,22 @@ describe('Shakers change the ground', () => {
     const o = openGround(b, 160);
     place(u, { x: o.x + 2, y: o.y + 2 });
     place(v, { x: o.x + 150, y: o.y + 150 });
-    doAction(b, u, actionsFor(b, u).find((a) => a.kind === 'aoe')!, { x: o.x + 80, y: o.y + 80 });
+    b.doAction(u, b.actionsFor(u).find((a) => a.kind === 'aoe')!, { x: o.x + 80, y: o.y + 80 });
     const f = b.city.fields.at(-1)!;
     expect(f.kind).toBe('crags');
     const rocks: P[] = [];
     for (let x = f.x - f.r; x <= f.x + f.r; x++) for (let y = f.y - f.r; y <= f.y + f.r; y++) if (blockedAt([f], x, y)) rocks.push({ x, y });
     expect(rocks.length).toBeGreaterThan(100);
     const rock = rocks[0];
-    expect(standError(b, u, rock.x, rock.y)).toBe('Rock');
-    expect(standError(b, v, rock.x, rock.y)).toBe('Rock');
+    expect(b.standError(u, rock.x, rock.y)).toBe('Rock');
+    expect(b.standError(v, rock.x, rock.y)).toBe('Rock');
     // Sight across a crag is blocked; a walker goes round; a flyer goes over.
     const west = { x: f.x - f.r - 3, y: rock.y };
     const east = { x: f.x + f.r + 3, y: rock.y };
     expect(lineOfSight(b.city, west, east)).toBe(false);
-    const walk = findPath(b.city, moveProfile(u), west, east, 2_000)!;
+    const walk = findPath(b.city, u.moveProfile, west, east, 2_000)!;
     expect(walk.path.length).toBeGreaterThan(2);
-    const fly = findPath(b.city, moveProfile(v), west, east, 2_000)!;
+    const fly = findPath(b.city, v.moveProfile, west, east, 2_000)!;
     expect(fly.path.length).toBe(2);
   });
 
@@ -144,13 +143,13 @@ describe('Shakers change the ground', () => {
     expect(riftCracks(f).cracks.length).toBeGreaterThanOrEqual(5);
     let fissures = 0;
     let ground = 0;
-    const reach = flood(b.city, moveProfile(u), { x: o.x + 2, y: o.y + 2 }, 600);
+    const reach = flood(b.city, u.moveProfile, { x: o.x + 2, y: o.y + 2 }, 600);
     for (let x = f.x - f.r; x <= f.x + f.r; x++) {
       for (let y = f.y - f.r; y <= f.y + f.r; y++) {
         if (blockedAt([f], x, y)) {
           fissures++;
           expect(groundCost([f], x, y, false)).toBe(-1);
-          expect(standError(b, u, x, y)).toBe('Fissure');
+          expect(b.standError(u, x, y)).toBe('Fissure');
         } else {
           ground++;
           expect(groundCost([f], x, y, false)).toBeGreaterThanOrEqual(0);
@@ -167,9 +166,9 @@ describe('Shakers change the ground', () => {
     const o = openGround(b, 120);
     place(u, { x: o.x + 5, y: o.y + 60 });
     place(v, { x: o.x + 115, y: o.y + 60 });
-    expect(canSee(b, u, v)).toBe(true);
+    expect(b.canSee(u, v)).toBe(true);
     b.city.addField(field('marsh', o.x + 60, o.y + 60, 30));
-    expect(canSee(b, u, v)).toBe(false);
+    expect(b.canSee(u, v)).toBe(false);
     expect(lineOfSight(b.city, u, { x: o.x + 32, y: o.y + 60 })).toBe(true);
   });
 
@@ -178,11 +177,11 @@ describe('Shakers change the ground', () => {
     const o = openGround(b, 120);
     place(u, { x: o.x + 5, y: o.y + 60 });
     place(v, { x: o.x + 100, y: o.y + 60 });
-    const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
-    expect(targetError(b, u, blast, { unit: v })).toBeNull();
+    const blast = b.actionsFor(u).find((a) => a.kind === 'ranged')!;
+    expect(b.targetError(u, blast, { unit: v })).toBeNull();
     b.city.addField(field('gale', o.x + 55, o.y + 60, 20, { until: 99 }));
-    expect(canSee(b, u, v)).toBe(true);
-    expect(targetError(b, u, blast, { unit: v })).toMatch(/gale/);
+    expect(b.canSee(u, v)).toBe(true);
+    expect(b.targetError(u, blast, { unit: v })).toMatch(/gale/);
   });
 
   it('fire burns whoever starts their turn in it, then burns out and leaves scorched ground', () => {
@@ -190,16 +189,16 @@ describe('Shakers change the ground', () => {
     const o = openGround(b, 200);
     place(u, { x: o.x + 2, y: o.y + 2 });
     place(v, { x: o.x + 100, y: o.y + 100 });
-    doAction(b, u, actionsFor(b, u).find((a) => a.kind === 'aoe')!, { x: v.x, y: v.y });
+    b.doAction(u, b.actionsFor(u).find((a) => a.kind === 'aoe')!, { x: v.x, y: v.y });
     const f = b.city.fields.at(-1)!;
     expect(f.kind).toBe('fire');
     const before = v.health;
-    beginTurn(b, 1);
+    b.beginTurn(1);
     expect(v.health).toBeLessThan(before);
     expect(b.log.some((l) => l.includes('caught in the fire'))).toBe(true);
     for (let i = 0; i < 10; i++) {
-      beginTurn(b, 0);
-      beginTurn(b, 1);
+      b.beginTurn(0);
+      b.beginTurn(1);
     }
     expect(f.ended).toBe(true);
     expect(b.city.ground).not.toContain(f);
@@ -216,7 +215,7 @@ describe('Shakers change the ground', () => {
     b.city.addField(field('storm', bd.x0, my, 40, { until: 99 }));
     const hu = u.health;
     const hv = v.health;
-    beginTurn(b, 1);
+    b.beginTurn(1);
     expect(u.health).toBeLessThan(hu);
     expect(v.health).toBe(hv);
   });
@@ -227,9 +226,9 @@ describe('Shakers change the ground', () => {
     place(u, { x: o.x + 5, y: o.y + 5 });
     place(v, { x: o.x + 100, y: o.y + 100 });
     v.hidden = true;
-    expect(visibleTo(b, 0, v)).toBe(false);
+    expect(b.visibleTo(0, v)).toBe(false);
     b.city.addField(field('glare', v.x, v.y, 10, { until: 99 }));
-    expect(visibleTo(b, 0, v)).toBe(true);
+    expect(b.visibleTo(0, v)).toBe(true);
   });
 });
 
@@ -261,7 +260,7 @@ describe('changed ground outlasts the fight', () => {
     const d = emptyDamage();
     recordDamage(d, 0, [], [], [field('crags', 2_000, -4_000, 120, { seed: 9 })]);
     const count = (day: number) => {
-      const b = createBattle({
+      const b = new Battle({
         worldSeed: SEED, seed: 1, center: { x: 3_000, y: 3_000 }, player: [{ hero: H('A', P('Blaster', 3)) }], enemy: [{ hero: H('B', P('Blaster', 3)) }],
         scars: { hits: [], craters: [], fields: liveFields(d, day) },
       });
