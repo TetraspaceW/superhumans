@@ -191,6 +191,16 @@ export function findPath(
   const gx = goal.x;
   const gy = goal.y;
   const partial = !!opts.partial;
+  /** Is (x, y) in the node table yet? */
+  const found = (x: number, y: number): boolean => {
+    let s = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) & MASK;
+    while (tstamp[s] === gen) {
+      if (tx[s] === x && ty[s] === y) return true;
+      s = (s + 1) & MASK;
+    }
+    return false;
+  };
+  let full = false;
 
   heap.clear();
   let count = 1;
@@ -240,7 +250,14 @@ export function findPath(
       while (tstamp[s] === gen && (tx[s] !== nx || ty[s] !== ny)) s = (s + 1) & MASK;
       let j: number;
       if (tstamp[s] !== gen) {
-        if (count >= limit) continue;
+        if (count >= limit) {
+          if (!full) {
+            full = true;
+            // No new cell can be reached from now on, so without the goal among those found there's no route.
+            if (!partial && !found(gx, gy)) return null;
+          }
+          continue;
+        }
         j = count++;
         tstamp[s] = gen;
         tx[s] = nx;

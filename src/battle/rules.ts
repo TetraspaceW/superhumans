@@ -19,13 +19,45 @@ function ratingDelta(u: Unit): number {
   return d;
 }
 
+/** A unit's effective powers and stats, kept until anything they're worked out from changes. */
+interface StatsMemo {
+  powers: Power[];
+  count: number;
+  mimic: Power | undefined;
+  breaker: boolean;
+  changed: boolean;
+  kind: Unit['kind'];
+  delta: number;
+  effective: Power[];
+  stats: Stats | null;
+}
+const statsMemo = new WeakMap<Unit, StatsMemo>();
+
+// The AI and visibility rules ask for these thousands of times a turn.
+function memoFor(u: Unit): StatsMemo {
+  const delta = ratingDelta(u);
+  let m = statsMemo.get(u);
+  if (
+    !m || m.powers !== u.powers || m.count !== u.powers.length || m.mimic !== u.mimic || m.breaker !== u.breaker ||
+    m.changed !== u.changed || m.kind !== u.kind || m.delta !== delta
+  ) {
+    m = {
+      powers: u.powers, count: u.powers.length, mimic: u.mimic, breaker: u.breaker, changed: u.changed, kind: u.kind, delta,
+      effective: computeEffectivePowers(u, delta), stats: null,
+    };
+    statsMemo.set(u, m);
+  }
+  return m;
+}
+
 /**
  * The powers a unit can use right now: base powers, plus anything appended by
  * breaker state / changed form / mimicry, with Trump modifiers applied.
- * Powers pushed below rating 1 stop working entirely.
+ * Powers pushed below rating 1 stop working entirely. Don't modify the result.
  */
-export function effectivePowers(u: Unit): Power[] {
-  const delta = ratingDelta(u);
+export const effectivePowers = (u: Unit): Power[] => memoFor(u).effective;
+
+function computeEffectivePowers(u: Unit, delta: number): Power[] {
   const out: Power[] = [];
   const add = (p: Power): boolean => {
     const r = Math.min(10, p.rating + delta);
@@ -57,8 +89,13 @@ export interface Stats {
   aquatic: boolean;
 }
 
+/** Don't modify the result. */
 export function unitStats(u: Unit): Stats {
-  const ps = effectivePowers(u);
+  const m = memoFor(u);
+  return (m.stats ??= computeStats(u, m.effective));
+}
+
+function computeStats(u: Unit, ps: Power[]): Stats {
   const best = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<PowerClass, number>;
   let maxRating = 0;
   let aquatic = false;
