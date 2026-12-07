@@ -745,6 +745,7 @@ if (scenario === 'convoy') {
     await page.evaluate((p, pad, mpp) => window.__sh.view.flyTo(window.__sh.view.fitPoints(p, pad, mpp), { maxMs: 600 }), pts, pad, mpp);
     await sleep(900);
   };
+  await sleep(2500);
   const scene = await page.evaluate(() => { const b = window.__sh.screen().b; const v = b.units.find((u) => u.id === b.scene.prize); return { x: v.x, y: v.y, health: v.health }; });
   console.log('armoured car at the start', scene);
   await fit([{ x: scene.x - 14, y: scene.y - 14 }, { x: scene.x + 14, y: scene.y + 14 }], 120, 1 / 40);
@@ -785,9 +786,8 @@ if (scenario === 'convoy') {
     const scr = window.__sh.screen();
     const car = scr.b.units.find((u) => u.kind === 'vehicle' && u.team === 0 && u.model === 'car');
     scr.select(car);
-    const sc = scr.b.scene;
-    const d = Math.hypot(sc.x - car.x, sc.y - car.y);
-    const to = { x: car.x + ((sc.x - car.x) / d) * 70, y: car.y + ((sc.y - car.y) / d) * 70 };
+    // Up the street it's parked on.
+    const to = { x: car.x + Math.cos(car.facing ?? 0) * 45, y: car.y + Math.sin(car.facing ?? 0) * 45 };
     const cam = window.__sh.view.cam;
     return { car, to };
   });

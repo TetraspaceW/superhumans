@@ -150,8 +150,8 @@ export function setAvoidWalls(b: Battle, u: Unit, avoid: boolean): void {
 
 export function moveProfile(u: Unit): MoveProfile {
   if (u.kind === 'vehicle') {
-    const air = vehicleKind(u).air;
-    return { fly: air, aquatic: air, breakPower: 0, wheels: !air };
+    const k = vehicleKind(u);
+    return { fly: k.air, aquatic: k.air, breakPower: 0, wheels: !k.air, clearance: k.air ? 0 : Math.floor(k.width / 2 + BODY_PAD) };
   }
   const st = unitStats(u);
   return { fly: st.best.Mover > 0, aquatic: st.aquatic, breakPower: u.avoidWalls ? 0 : wallBreakPower(u) };
@@ -180,14 +180,120 @@ export function inBounds(x: number, y: number): boolean {
   return Math.abs(x) < S.REGION_HALF && Math.abs(y) < S.REGION_HALF;
 }
 
+/** Who is in the way at (x, y): someone standing there, or a vehicle (or what's left of one) over it. */
 export function occupant(b: Battle, x: number, y: number): Unit | undefined {
-  return b.units.find((u) => !u.down && !u.aboard && u.x === x && u.y === y);
+  return b.units.find((u) => (u.kind === 'vehicle' ? !u.safe && covers(u, x, y) : !u.down && !u.aboard && u.x === x && u.y === y));
 }
 
 // ------------------------------------------------------------------ vehicles
 
-/** How far a rider can step out of a vehicle that has already moved this turn. */
+/** How far a rider can step away from a vehicle that has already moved this turn. */
 export const EXIT_STEP = 2;
+/**
+ * A vehicle covers every cell its body is over by a fair part: a car facing along the street is 5 cells long and
+ * 3 across, a helicopter's rotor 13 either way. Its position is the cell in the middle.
+ */
+const BODY_PAD = 0.3;
+const bodyCache = new Map<string, P[]>();
+
+/** Offsets from the middle cell to every cell a vehicle of this kind covers, facing `facing`. */
+function bodyCells(k: VehicleKind, facing: number): P[] {
+  const key = `${k.model}:${facing.toFixed(3)}`;
+  let cells = bodyCache.get(key);
+  if (!cells) {
+    if (bodyCache.size > 500) bodyCache.clear();
+    cells = [];
+    const hl = k.length / 2 + BODY_PAD;
+    const hw = k.width / 2 + BODY_PAD;
+    const R = Math.ceil(Math.hypot(hl, hw));
+    const c = Math.cos(facing);
+    const sn = Math.sin(facing);
+    for (let dy = -R; dy <= R; dy++) {
+      for (let dx = -R; dx <= R; dx++) if (Math.abs(dx * c + dy * sn) <= hl && Math.abs(dy * c - dx * sn) <= hw) cells.push({ x: dx, y: dy });
+    }
+    bodyCache.set(key, cells);
+  }
+  return cells;
+}
+
+/** Does vehicle `v` cover cell (x, y)? */
+function covers(v: Unit, x: number, y: number): boolean {
+  const k = vehicleKind(v);
+  const f = v.facing ?? 0;
+  const dx = x - v.x;
+  const dy = y - v.y;
+  return Math.abs(dx * Math.cos(f) + dy * Math.sin(f)) <= k.length / 2 + BODY_PAD && Math.abs(dy * Math.cos(f) - dx * Math.sin(f)) <= k.width / 2 + BODY_PAD;
+}
+
+/** Every cell `v` covers, where it is (or would be, at `at` facing `facing`). */
+export const bodyOf = (v: Unit, at: P = v, facing = v.facing ?? 0): P[] =>
+  bodyCells(vehicleKind(v), facing).map((c) => ({ x: at.x + c.x, y: at.y + c.y }));
+
+/** How far `v`'s body reaches from its middle cell, in grid steps. */
+export const bodyReach = (v: Unit): number => bodyCells(vehicleKind(v), v.facing ?? 0).reduce((m, c) => Math.max(m, Math.abs(c.x), Math.abs(c.y)), 0);
+
+/** How far `p` is from the nearest part of `u`. For a vehicle that's the edge of its body, not its middle. */
+export function reachDist(p: P, u: Unit): number {
+  if (u.kind !== 'vehicle') return dist(p, u);
+  let best = Infinity;
+  for (const c of bodyCells(vehicleKind(u), u.facing ?? 0)) best = Math.min(best, S.cheb(p.x, p.y, u.x + c.x, u.y + c.y));
+  return best;
+}
+
+/** `p` itself, if it's a vehicle. */
+const vehicleAt = (p: P): Unit | null => ((p as Unit).kind === 'vehicle' ? (p as Unit) : null);
+
+/**
+ * Why vehicle `v` can't be left at (x, y) facing `facing`: its whole body needs open ground (dry, unless it's an
+ * aircraft hovering), clear of buildings, rough ground and everyone else.
+ */
+function parkError(b: Battle, v: Unit, x: number, y: number, facing: number): string | null {
+  const k = vehicleKind(v);
+  const cells = bodyCells(k, facing);
+  for (const c of cells) {
+    const cx = x + c.x;
+    const cy = y + c.y;
+    if (!inBounds(cx, cy)) return 'Out of bounds';
+    if (b.city.cell(cx, cy).kind !== 'open') return `No room for ${theVehicle(v)}`;
+    if (!k.air && b.city.isWater(cx, cy)) return 'Water';
+    const rough = b.city.ground.length ? blockedAt(b.city.ground, cx, cy) : null;
+    if (rough) return rough;
+  }
+  const reach = cells.reduce((m, c) => Math.max(m, Math.abs(c.x), Math.abs(c.y)), 0);
+  const hl = k.length / 2 + BODY_PAD;
+  const hw = k.width / 2 + BODY_PAD;
+  for (const o of b.units) {
+    if (o === v || o.aboard) continue;
+    if (o.kind === 'vehicle') {
+      if (o.safe || S.cheb(x, y, o.x, o.y) > reach + bodyReach(o)) continue;
+      if (cells.some((c) => covers(o, x + c.x, y + c.y))) return 'Occupied';
+    } else if (!o.down) {
+      const dx = o.x - x;
+      const dy = o.y - y;
+      if (Math.abs(dx * Math.cos(facing) + dy * Math.sin(facing)) <= hl && Math.abs(dy * Math.cos(facing) - dx * Math.sin(facing)) <= hw) return 'Occupied';
+    }
+  }
+  return null;
+}
+
+/**
+ * Which way `v` ends up facing at `to` after taking `route`, or null if there's no room for it there. Cars face the
+ * way they drove in; aircraft can turn on the spot to set down.
+ */
+export function parkingFacing(b: Battle, v: Unit, to: P, route?: PathResult | null): number | null {
+  const n = route?.path.length ?? 0;
+  const heading = n > 1 ? Math.atan2(route!.path[n - 1].y - route!.path[n - 2].y, route!.path[n - 1].x - route!.path[n - 2].x) : (v.facing ?? 0);
+  const tries = vehicleKind(v).air ? [heading, ...Array.from({ length: 8 }, (_, i) => heading + ((i + 1) * Math.PI) / 4)] : [heading];
+  return tries.find((f) => !parkError(b, v, to.x, to.y, f)) ?? null;
+}
+
+/** Why `u` can't end a move at `to` by `route`. For a vehicle that depends on the way it's facing when it gets there. */
+export function arrivalError(b: Battle, u: Unit, to: P, route?: PathResult | null): string | null {
+  if (u.kind !== 'vehicle') return standError(b, u, to.x, to.y);
+  const n = route?.path.length ?? 0;
+  const heading = n > 1 ? Math.atan2(route!.path[n - 1].y - route!.path[n - 2].y, route!.path[n - 1].x - route!.path[n - 2].x) : (u.facing ?? 0);
+  return parkingFacing(b, u, to, route) === null ? (parkError(b, u, to.x, to.y, heading) ?? 'No room') : null;
+}
 
 export const vehicleKind = (v: Unit): VehicleKind => VEHICLES[v.model ?? 'car'];
 /** "the car": what the battle log calls a vehicle. */
@@ -200,9 +306,12 @@ export const vehicleOf = (b: Battle, u: Unit): Unit | undefined => (u.aboard ? u
 
 /**
  * How far `u` can still go this turn. Riders ride rather than run, so once their vehicle has moved they've no
- * movement of their own left; they can always step out of it, though.
+ * movement of their own left; they can always step out of it, though, and getting to its edge costs nothing.
  */
-export const moveBudget = (u: Unit): number => (u.aboard ? Math.max(u.moveLeft, EXIT_STEP) : u.moveLeft);
+export function moveBudget(b: Battle, u: Unit): number {
+  const v = vehicleOf(b, u);
+  return v ? bodyReach(v) + Math.max(u.moveLeft, EXIT_STEP) : u.moveLeft;
+}
 
 /** Put `u` somewhere, taking anyone riding in it along. */
 function setPos(b: Battle, u: Unit, p: P): void {
@@ -218,14 +327,12 @@ function setPos(b: Battle, u: Unit, p: P): void {
 /** Can `u` end a move at (x, y)? Returns an error message or null. */
 export function standError(b: Battle, u: Unit, x: number, y: number): string | null {
   if (!inBounds(x, y)) return 'Out of bounds';
+  if (u.kind === 'vehicle') return parkError(b, u, x, y, u.facing ?? 0);
   const o = occupant(b, x, y);
   if (o && o !== u) return 'Occupied';
   const kind = b.city.cell(x, y).kind;
   if (kind === 'wall') return 'Wall';
-  if (u.kind === 'vehicle' && kind !== 'open') return 'No room for a vehicle';
-  if (kind === 'open' && b.city.isWater(x, y) && !unitStats(u).aquatic) {
-    return u.kind === 'vehicle' ? 'Water' : 'Water — needs a Mover or a 水/澤 power';
-  }
+  if (kind === 'open' && b.city.isWater(x, y) && !unitStats(u).aquatic) return 'Water — needs a Mover or a 水/澤 power';
   return b.city.ground.length ? blockedAt(b.city.ground, x, y) : null;
 }
 
@@ -515,7 +622,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
     return 'Unaffected by Trump powers';
   }
   if (v.team !== u.team && !visibleTo(b, u.team, v)) return 'Cannot see target';
-  if (dist(u, v) > a.range) return 'Out of range';
+  if (reachDist(u, v) > a.range) return 'Out of range';
   return a.kind === 'ranged' ? shotError(b, u, v) : null;
 }
 
@@ -544,11 +651,14 @@ const APPROACH_FLOOD = 150;
  */
 export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach | null {
   const los = a.kind === 'ranged';
-  const fits = (x: number, y: number) => S.cheb(x, y, tp.x, tp.y) <= a.range && (!los || lineOfFire(b.city, { x, y }, tp));
+  // A vehicle can be reached anywhere along its body.
+  const body = vehicleAt(tp);
+  const near = (x: number, y: number) => (body ? reachDist({ x, y }, body) : S.cheb(x, y, tp.x, tp.y)) <= a.range;
+  const fits = (x: number, y: number) => near(x, y) && (!los || lineOfFire(b.city, { x, y }, tp));
   // Riders get out first: nobody fights from inside a vehicle.
   if (!u.aboard && fits(u.x, u.y)) return { x: u.x, y: u.y, path: null };
-  const budget = moveBudget(u);
-  const d = dist(u, tp);
+  const budget = moveBudget(b, u);
+  const d = body ? reachDist(u, body) : dist(u, tp);
   if (d - a.range > budget) return null;
   const prof = moveProfile(u);
   let tries = 0;
@@ -571,7 +681,21 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach |
   let tried: Uint8Array | undefined;
   const fresh = (c: P) => S.cheb(c.x, c.y, u.x, u.y) > searched || !tried![(c.y - u.y + searched) * (2 * searched + 1) + c.x - u.x + searched];
   const candidates: P[] = [];
-  if (a.range <= 1) {
+  if (a.range <= 1 && body) {
+    // All the way round it.
+    const seen = new Set<string>();
+    for (const c of bodyOf(body)) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const q = { x: c.x + dx, y: c.y + dy };
+          const key = `${q.x},${q.y}`;
+          if (seen.has(key) || covers(body, q.x, q.y)) continue;
+          seen.add(key);
+          candidates.push(q);
+        }
+      }
+    }
+  } else if (a.range <= 1) {
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (dx || dy) candidates.push({ x: tp.x + dx, y: tp.y + dy });
   } else {
     // Every spot a short move reaches, cheapest first, so a step round a corner for a clear shot isn't missed.
@@ -579,7 +703,7 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach |
     tried = new Uint8Array((2 * searched + 1) ** 2);
     for (const c of reachable(b.city, prof, u, searched)) {
       tried[(c.y - u.y + searched) * (2 * searched + 1) + c.x - u.x + searched] = 1;
-      if (S.cheb(c.x, c.y, tp.x, tp.y) > a.range) continue;
+      if (!near(c.x, c.y)) continue;
       const at = route(c, true);
       if (at) return at;
       if (tries >= 6) return null;
@@ -587,7 +711,7 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach |
     if (budget < searched + 1) return null;
     // Further than that, try a grid over the ground that's both within reach and within range.
     const m = Math.floor(budget);
-    const r = Math.floor(a.range);
+    const r = Math.floor(a.range) + (body ? bodyReach(body) : 0);
     const x0 = Math.max(u.x - m, tp.x - r);
     const x1 = Math.min(u.x + m, tp.x + r);
     const y0 = Math.max(u.y - m, tp.y - r);
@@ -616,31 +740,35 @@ function log(b: Battle, ev: BattleEvent[], text: string, ...ids: string[]): void
 
 /** Route `u` would take to `to` this turn, or null if it can't get there. */
 export function routeTo(b: Battle, u: Unit, to: P): PathResult | null {
-  return findPath(b.city, moveProfile(u), u, to, moveBudget(u));
+  return findPath(b.city, moveProfile(u), u, to, moveBudget(b, u));
 }
 
 /** Move `u` to `to`. A vehicle takes its riders with it; a rider moving gets out of their vehicle. */
 export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): BattleEvent[] {
-  const err = standError(b, u, to.x, to.y);
+  const vehicle = u.kind === 'vehicle';
+  const err = vehicle ? null : standError(b, u, to.x, to.y);
   if (err) throw new Error(err);
-  if (u.kind === 'vehicle' && !riders(b, u).length) throw new Error(`Nobody is in ${theVehicle(u)} to drive it`);
+  if (vehicle && !riders(b, u).length) throw new Error(`Nobody is in ${theVehicle(u)} to drive it`);
   const r = route ?? routeTo(b, u, to);
-  if (!r) throw new Error(dist(u, to) > moveBudget(u) ? 'Too far this turn' : 'No way through');
+  if (!r) throw new Error(dist(u, to) > moveBudget(b, u) ? 'Too far this turn' : 'No way through');
+  // A vehicle ends up facing the way it came in, or for an aircraft whichever way it can set down.
+  const facing = vehicle ? parkingFacing(b, u, to, r) : null;
+  if (vehicle && facing === null) throw new Error(arrivalError(b, u, to, r) ?? 'No room');
   const from = { x: u.x, y: u.y };
   const path = r.path.length > 2 ? r.path.map((p) => ({ x: p.x, y: p.y })) : undefined;
   const v = vehicleOf(b, u);
   const ev: BattleEvent[] = [
     v ? { t: 'alight', id: u.id, vehicleId: v.id, from, to: { x: to.x, y: to.y }, path } : { t: 'move', id: u.id, from, to: { x: to.x, y: to.y }, path },
   ];
-  u.moveLeft = Math.max(0, u.moveLeft - r.cost);
+  // Getting from the middle of a vehicle to its edge costs nothing.
+  u.moveLeft = Math.max(0, u.moveLeft - Math.max(0, r.cost - (v ? bodyReach(v) : 0)));
   if (v) {
     u.aboard = undefined;
     log(b, ev, `${u.name} gets out of ${theVehicle(v)}.`, u.id);
   }
   setPos(b, u, to);
-  if (u.kind === 'vehicle') {
-    const n = r.path.length;
-    if (n > 1) u.facing = Math.atan2(r.path[n - 1].y - r.path[n - 2].y, r.path[n - 1].x - r.path[n - 2].x);
+  if (vehicle) {
+    u.facing = facing!;
     // Everyone inside rode rather than ran: they can still step out, but that's all.
     for (const o of riders(b, u)) o.moveLeft = 0;
   }
@@ -745,7 +873,7 @@ function wreck(b: Battle, v: Unit, ev: BattleEvent[]): void {
   for (const r of riders(b, v)) {
     r.aboard = undefined;
     const from = { x: v.x, y: v.y };
-    const to = findStandable(b, r, v.x, v.y, 8) ?? from;
+    const to = findStandable(b, r, v.x, v.y, bodyReach(v) + 6) ?? from;
     ev.push({ t: 'alight', id: r.id, vehicleId: v.id, from, to });
     setPos(b, r, to);
     log(b, ev, `${r.name} is thrown from the wreck.`, r.id);
@@ -882,7 +1010,7 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
       say(tgt, 'Quake!');
       for (const o of alive(b)) {
         if (o === att || o === tgt) continue;
-        if (dist(o, tgt) <= radius) strike(b, att, o, a, ev, { mult: (a.mult ?? 1) * 0.3, splash: true });
+        if (reachDist(tgt, o) <= radius) strike(b, att, o, a, ev, { mult: (a.mult ?? 1) * 0.3, splash: true });
       }
       break;
     }
@@ -932,15 +1060,16 @@ function raiseField(b: Battle, u: Unit, a: ActionDef, at: P, ev: BattleEvent[]):
   log(b, ev, info.rises, u.id);
   const reach = kind === 'crags' ? cragSize(f) + 4 : kind === 'rift' ? Math.ceil(riftCracks(f).half) + 4 : 0;
   for (const o of alive(b)) {
-    if (S.cheb(o.x, o.y, f.x, f.y) > f.r) continue;
-    if (reach && blockedAt([f], o.x, o.y)) {
+    if (reachDist(f, o) > f.r) continue;
+    const stuck = o.kind === 'vehicle' ? bodyOf(o).some((c) => blockedAt([f], c.x, c.y)) : blockedAt([f], o.x, o.y);
+    if (reach && stuck) {
       if (kind === 'rift') {
         log(b, ev, `${o.name} falls into the rift.`, o.id);
         applyDamage(b, o, S.damageFor(a.rating) * SHAKE_MULT * 0.4 * (0.85 + 0.3 * b.rng.next()), ev, { element: a.element });
         if (o.down) continue;
       }
       const from = { x: o.x, y: o.y };
-      const to = findStandable(b, o, o.x, o.y, reach);
+      const to = findStandable(b, o, o.x, o.y, reach + (o.kind === 'vehicle' ? bodyReach(o) : 0));
       if (to) {
         ev.push({ t: 'knockback', id: o.id, from, to });
         setPos(b, o, to);
@@ -1030,7 +1159,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       const r = a.radius ?? 1;
       for (const o of alive(b)) {
         if (o === u) continue;
-        if (S.cheb(o.x, o.y, at.x, at.y) <= r) strike(b, u, o, a, ev);
+        if (reachDist(at, o) <= r) strike(b, u, o, a, ev);
       }
       structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: r + 0.5, square: true, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a) });
       if (a.element) raiseField(b, u, a, at, ev);
@@ -1199,7 +1328,8 @@ export function board(b: Battle, u: Unit, v: Unit): BattleEvent[] {
 
 /** The nearest spot a rider can step out onto, or null if there's nowhere (a helicopter hovering over the river). */
 export function exitSpot(b: Battle, u: Unit): P | null {
-  for (const c of reachable(b.city, moveProfile(u), u, EXIT_STEP)) if (!standError(b, u, c.x, c.y)) return c;
+  const v = vehicleOf(b, u);
+  for (const c of reachable(b.city, moveProfile(u), u, (v ? bodyReach(v) : 0) + EXIT_STEP)) if (!standError(b, u, c.x, c.y)) return c;
   return null;
 }
 
@@ -1273,7 +1403,7 @@ const CLEAR_RANGE = 40;
 
 /** Is a villain standing over this hostage? */
 export function guarded(b: Battle, u: Unit): boolean {
-  return !!b.scene?.held && alive(b).some((o) => o.team === 1 && dist(o, u) <= GUARD_RANGE);
+  return !!b.scene?.held && alive(b).some((o) => o.team === 1 && reachDist(o, u) <= GUARD_RANGE);
 }
 
 /**
@@ -1289,7 +1419,7 @@ function civiliansRound(b: Battle, ev: BattleEvent[]): void {
     if (!crew.length) continue;
     flee(b, u, sc.safe, ev);
     const villains = alive(b).filter((o) => o.team === 1);
-    if (b.city.inside(u.x, u.y) || villains.some((o) => dist(o, u) < CLEAR_RANGE)) continue;
+    if (b.city.inside(u.x, u.y) || villains.some((o) => reachDist(o, u) < CLEAR_RANGE)) continue;
     for (const o of new Set([u, ...crew])) {
       o.down = true;
       o.safe = true;
@@ -1309,8 +1439,9 @@ function flee(b: Battle, u: Unit, to: P, ev: BattleEvent[]): void {
   const walked = walkPath(b.city, prof, route, u.moveLeft);
   for (let i = walked.cells.length - 1; i > 0; i--) {
     const c = walked.cells[i];
-    if (standError(b, u, c.x, c.y)) continue;
+    if (u.kind !== 'vehicle' && standError(b, u, c.x, c.y)) continue;
     const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
+    if (u.kind === 'vehicle' && arrivalError(b, u, c, r)) continue;
     ev.push(...moveUnit(b, u, c, r));
     return;
   }
@@ -1420,19 +1551,16 @@ export function createBattle(opts: BattleSetup): Battle {
   // The vehicles pull up side by side, facing the fight, with everyone who fits inside and the rest on foot beside them.
   const drive = (units: Unit[], anchor: P) => {
     const gap = (v: Unit) => vehicleKind(v).width + 3;
-    const room = (v: Unit) => Math.max(vehicleKind(v).length, vehicleKind(v).width);
-    const parked: Unit[] = [];
+    // Facing the fight: aircraft straight at it, cars along whichever way the street runs.
+    const toward = Math.atan2(-dir.y, -dir.x);
+    const axis = Math.round(toward / (Math.PI / 2)) * (Math.PI / 2);
     let off = -rides.reduce((sum, v) => sum + gap(v), 0) / 2;
     for (const v of rides) {
       off += gap(v) / 2;
       const at = { x: anchor.x - dir.y * off, y: anchor.y + dir.x * off };
-      // Not on top of each other: a helicopter needs room for its rotor.
-      const clear = (x: number, y: number) => parked.every((o) => S.cheb(x, y, o.x, o.y) >= (room(o) + room(v)) / 2 + 1);
-      const p = parkingNear(b, v, at, clear) ?? findLandNear(b, v, at);
-      parked.push(v);
+      const p = park(b, v, at, vehicleKind(v).air ? [toward] : [axis, axis + Math.PI / 2]);
       v.x = p.x;
       v.y = p.y;
-      v.facing = Math.atan2(-dir.y, -dir.x);
       b.units.push(v);
       off += gap(v) / 2;
     }
@@ -1471,11 +1599,47 @@ export function createBattle(opts: BattleSetup): Battle {
   return b;
 }
 
-/** Somewhere on the street near `p` to leave a vehicle: on a road for a car, any open ground for an aircraft. */
-function parkingNear(b: Battle, v: Unit, p: P, clear: (x: number, y: number) => boolean = () => true): P | null {
-  const seed = b.city.seed;
-  const road = (x: number, y: number) => clear(x, y) && b.city.cell(x, y).kind === 'open' && onStreet(x, y, seed);
-  return (!vehicleKind(v).air && findStandable(b, v, p.x, p.y, 60, road)) || findStandable(b, v, p.x, p.y, 60, clear);
+/**
+ * Somewhere near `p` to leave a vehicle, facing `v.facing`: on a road for a car; on dry land for an aircraft, which
+ * could hover over the river, but then nobody could get out.
+ */
+function parkingNear(b: Battle, v: Unit, p: P): P | null {
+  const road = (x: number, y: number) => b.city.cell(x, y).kind === 'open' && onRoad(b, v, { x, y });
+  const dry = (x: number, y: number) => !b.city.isWater(x, y) && bodyOf(v, { x, y }).every((c) => !b.city.isWater(c.x, c.y));
+  return findStandable(b, v, p.x, p.y, 60, vehicleKind(v).air ? dry : road) || findStandable(b, v, p.x, p.y, 60);
+}
+
+/** Is all of `v` on the street, parked at `p` facing `facing`? */
+const onRoad = (b: Battle, v: Unit, p: P, facing = v.facing ?? 0): boolean => bodyOf(v, p, facing).every((c) => onStreet(c.x, c.y, b.city.seed));
+
+/** Which way the street runs at `p`: along x (0) or along y (π/2). */
+function streetAxis(b: Battle, p: P): number {
+  let along = 0;
+  for (let d = -20; d <= 20; d++) along += (onStreet(p.x + d, p.y, b.city.seed) ? 1 : 0) - (onStreet(p.x, p.y + d, b.city.seed) ? 1 : 0);
+  return along >= 0 ? 0 : Math.PI / 2;
+}
+
+/**
+ * Leave `v` near `p`, facing the first of `facings` there's room for. A car then straightens up to run along the
+ * street, nose the way it was facing, if there's room.
+ */
+function park(b: Battle, v: Unit, p: P, facings: number[]): P {
+  let at: P | null = null;
+  for (const f of facings) {
+    v.facing = f;
+    at = parkingNear(b, v, p);
+    if (at) break;
+  }
+  if (!at) {
+    v.facing = facings[0];
+    return findLandNear(b, v, p);
+  }
+  if (!vehicleKind(v).air) {
+    const axis = streetAxis(b, at);
+    const nose = Math.cos(facings[0] - axis) >= 0 ? axis : axis + Math.PI;
+    if (!parkError(b, v, at.x, at.y, nose) && onRoad(b, v, at, nose)) v.facing = nose;
+  }
+  return at;
 }
 
 /**
@@ -1494,10 +1658,13 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
   let prize: Unit | null = null;
   if (setup.vehicle) {
     prize = newUnit(b, { name: VEHICLES[setup.vehicle].name, team: NEUTRAL, kind: 'vehicle', model: setup.vehicle, x: 0, y: 0, powers: [] });
-    const p = parkingNear(b, prize, at) ?? findLandNear(b, prize, at);
+    // Stopped along the street, a little askew.
+    const along = rng.int(0, 3) * (Math.PI / 2);
+    const p = park(b, prize, at, [along, along + Math.PI / 2]);
     prize.x = p.x;
     prize.y = p.y;
-    prize.facing = rng.next() * Math.PI * 2;
+    const askew = (prize.facing ?? 0) + (rng.next() - 0.5) * 0.3;
+    if (!parkError(b, prize, p.x, p.y, askew)) prize.facing = askew;
     prize.health = 0.55 + 0.2 * rng.next();
     b.units.push(prize);
     b.scene.prize = prize.id;

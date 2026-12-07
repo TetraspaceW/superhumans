@@ -74,8 +74,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   the time it takes an ordinary human to run 25 m flat out, so vehicles go at their real speeds: a car does 100 m a round
   (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so capes with real
   movement powers soon leave them behind. You start with a car and buy the rest in the Garage (motorbike, interceptor,
-  helicopter, VTOL jet), and the squad arrives in whichever you take. Cars keep out of buildings and go at half speed off
-  the road; aircraft fly over everything, but everyone hears them coming. Nobody can be hit inside a vehicle, or fight
+  helicopter, VTOL jet), and the squad arrives in whichever you take. Vehicles take up their real size on the grid: a
+  car covers 5 × 3 cells, an armoured car 7 × 3, a helicopter's rotor about 13 across, turned whichever way it faces.
+  Nobody can stand under one, it can be hit anywhere along its body, and it only parks where all of it fits. Cars keep
+  out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over everything, but
+  everyone hears them coming. Nobody can be hit inside a vehicle, or fight
   from one: attacking gets you out first, and once the vehicle has moved you can only step out. A wrecked vehicle
   throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day. In an armoured-car hijacking the
   guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once

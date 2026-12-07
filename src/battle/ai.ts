@@ -1,8 +1,8 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile,
-  moveUnit, onTheJob, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
+  actionsFor, alive, approachFor, approachAndAct, arrivalError, dist, effectivePowers, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
+  moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
 
@@ -43,8 +43,8 @@ export function planFor(b: Battle, u: Unit): Plan | null {
     plans.push(p);
   };
   // Cheap optimistic test first; the best plans are checked properly below.
-  const budget = moveBudget(u);
-  const reach = (a: ActionDef, t: P) => dist(u, t) - a.range <= budget;
+  const budget = moveBudget(b, u);
+  const reach = (a: ActionDef, t: Unit) => reachDist(u, t) - a.range <= budget;
 
   for (const a of actionsFor(b, u)) {
     // Nobody gets out of a vehicle just to power up: they wait until there's something to hit.
@@ -61,7 +61,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           if (!reach(a, c)) continue;
           let score = 0;
           for (const o of alive(b)) {
-            if (o === u || S.cheb(o.x, o.y, c.x, c.y) > (a.radius ?? 1)) continue;
+            if (o === u || reachDist(c, o) > (a.radius ?? 1)) continue;
             const exp = expectedDamage(u, o, a);
             const v = hitValue(o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
@@ -167,11 +167,14 @@ function advance(b: Battle, u: Unit, a = bestAttack(b, u)): BattleEvent[] {
   if (!route) return [];
   const walked = walkPath(b.city, prof, route, u.moveLeft, inPosition);
   // Back up along the walk until there's somewhere free to stand, out of the fire if we can help it.
+  // A vehicle needs room for all of it, facing the way it came in.
+  const vehicle = u.kind === 'vehicle';
   for (const careful of [true, false]) {
     for (let i = walked.cells.length - 1; i > 0; i--) {
       const c = walked.cells[i];
-      if (standError(b, u, c.x, c.y) || (careful && hazardAt(b, c.x, c.y))) continue;
+      if ((!vehicle && standError(b, u, c.x, c.y)) || (careful && hazardAt(b, c.x, c.y))) continue;
       const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
+      if (vehicle && arrivalError(b, u, c, r)) continue;
       return moveUnit(b, u, c, r);
     }
   }

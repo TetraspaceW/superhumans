@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { aiTurn, runUnit } from '../src/battle/ai';
-import { findPath } from '../src/battle/nav';
+import { findPath, stepCost } from '../src/battle/nav';
 import {
-  EXIT_STEP, actionsFor, approachAndAct, beginTurn, board, boardError, createBattle, dist, doAction, endTurn, findStandable,
-  getOut, guarded, hearingRange, moveProfile, moveUnit, occupant, riders, routeTo, standError, targetError, unitStats, visibleTo,
+  EXIT_STEP, actionsFor, approachAndAct, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction, endTurn,
+  findStandable, getOut, guarded, hearingRange, moveProfile, moveUnit, occupant, reachDist, riders, routeTo, standError, targetError,
+  unitStats, visibleTo,
   type Ride,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type P, type Unit } from '../src/battle/types';
@@ -74,6 +75,9 @@ describe('vehicles', () => {
     for (const v of [bike, car]) {
       expect(b.city.cell(v.x, v.y).kind).toBe('open');
       expect(onStreet(v.x, v.y, b.worldSeed)).toBe(true);
+      // Square on the street, all of it.
+      expect(Math.abs(Math.sin(2 * v.facing!))).toBeLessThan(1e-9);
+      for (const c of bodyOf(v)) expect(onStreet(c.x, c.y, b.worldSeed)).toBe(true);
       expect(unitStats(v).move).toBe(vehicleSpeed(VEHICLES[v.model!]));
       expect(actionsFor(b, v)).toEqual([]);
     }
@@ -85,16 +89,21 @@ describe('vehicles', () => {
       expect(occupant(b, u.x, u.y)).toBe(v);
       expect(visibleTo(b, 1, u)).toBe(false);
     }
-    // Parked with room to spare: a helicopter's rotor doesn't overhang the car.
+    // Parked clear of each other and of everyone else: a helicopter's rotor doesn't overhang the car.
     const air = convoy([ride('helicopter'), ride('car'), ride('vtol')]);
     const parked = vehicles(air);
+    const taken = new Map<string, string>();
     for (const v of parked) {
-      for (const o of parked) {
-        if (o === v) continue;
-        const room = (x: Unit) => Math.max(VEHICLES[x.model!].length, VEHICLES[x.model!].width);
-        expect(dist(v, o)).toBeGreaterThanOrEqual((room(v) + room(o)) / 2);
+      for (const c of bodyOf(v)) {
+        const key = `${c.x},${c.y}`;
+        expect(taken.get(key)).toBeUndefined();
+        taken.set(key, v.id);
+        expect(air.city.cell(c.x, c.y).kind).toBe('open');
+        // Set down on dry land, so the squad can get out.
+        expect(air.city.isWater(c.x, c.y)).toBe(false);
       }
     }
+    for (const u of air.units) if (!u.aboard && u.kind !== 'vehicle') expect(taken.has(`${u.x},${u.y}`)).toBe(false);
     // Everyone hears a helicopter coming, through walls and all; a car, not so much.
     const foe = air.units.find((u) => u.team === 1)!;
     const [heli, saloon] = parked;
@@ -123,7 +132,8 @@ describe('vehicles', () => {
     const ev = getOut(b, spark);
     expect(ev[0].t).toBe('alight');
     expect(spark.aboard).toBeUndefined();
-    expect(dist(spark, car)).toBeLessThanOrEqual(EXIT_STEP);
+    expect(reachDist(spark, car)).toBeLessThanOrEqual(EXIT_STEP);
+    expect(reachDist(spark, car)).toBeGreaterThan(0);
     expect(standError(b, spark, spark.x, spark.y)).toBeNull();
     expect(spark.acted).toBe(false);
     expect(riders(b, car).length).toBe(2);
@@ -159,6 +169,70 @@ describe('vehicles', () => {
     const walker = riders(b, car)[0];
     expect(findPath(b.city, { fly: false, aquatic: false, breakPower: 0 }, car, door, 5_000, { nodeLimit: 60_000 })).not.toBeNull();
     expect(walker).toBeDefined();
+  });
+
+  it('takes up as much room as it really does', () => {
+    const b = convoy([ride('car'), ride('helicopter')]);
+    const [car, heli] = vehicles(b);
+    // Facing along an axis, a 4.6 × 1.9 m car covers 5 cells by 3.
+    expect(bodyOf(car).length).toBe(15);
+    expect(bodyReach(car)).toBe(2);
+    expect(bodyOf({ ...car, facing: Math.PI / 2 }).length).toBe(15);
+    expect(bodyOf(heli).length).toBeGreaterThan(100);
+    // Nobody can stand anywhere under it, and you can reach it from anywhere along its side.
+    const walker = b.units.find((u) => u.kind !== 'vehicle' && !u.aboard) ?? riders(b, car)[0];
+    for (const c of bodyOf(car)) {
+      expect(occupant(b, c.x, c.y)).toBe(car);
+      expect(standError(b, walker, c.x, c.y)).toBe('Occupied');
+    }
+    const tail = bodyOf(car).reduce((a, c) => (Math.abs(c.x - car.x) + Math.abs(c.y - car.y) > Math.abs(a.x - car.x) + Math.abs(a.y - car.y) ? c : a));
+    const behind = { x: tail.x + Math.sign(tail.x - car.x), y: tail.y + Math.sign(tail.y - car.y) };
+    expect(reachDist(behind, car)).toBe(1);
+    expect(dist(behind, car)).toBeGreaterThan(1);
+  });
+
+  it("won't park with its body over a building, and needs a road as wide as it is", () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const bd = buildingsInRect(car.x - 300, car.y - 300, car.x + 300, car.y + 300, b.worldSeed).find((x) => x.x1 - x.x0 > 8 && b.city.cell(x.x0 - 2, Math.floor((x.y0 + x.y1) / 2)).kind === 'open')!;
+    // Its middle just outside the wall, but its body across it.
+    car.facing = 0;
+    const y = Math.floor((bd.y0 + bd.y1) / 2);
+    expect(standError(b, car, bd.x0 - 2, y)).toMatch(/No room/);
+    // A car can't drive along right up against a wall; someone on foot can.
+    const prof = moveProfile(car);
+    expect(prof.clearance).toBe(1);
+    expect(stepCost(b.city, prof, bd.x0 - 1, y)).toBe(0);
+    expect(stepCost(b.city, { fly: false, aquatic: false, breakPower: 0 }, bd.x0 - 1, y)).toBeGreaterThan(0);
+  });
+
+  it('can be hit anywhere along its body: a punch to the tail lands', () => {
+    const b = convoy([ride('car')], undefined, [person('Anvil', [['Brute', 4, '山']])]);
+    const [car] = vehicles(b);
+    const foe = b.units.find((u) => u.team === 1)!;
+    const tail = bodyOf(car).reduce((a, c) => (dist(c, car) > dist(a, car) ? c : a));
+    const spot = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ x: tail.x + dx, y: tail.y + dy })))
+      .find((p) => !standError(b, foe, p.x, p.y) && dist(p, car) > 1)!;
+    foe.x = spot.x;
+    foe.y = spot.y;
+    foe.acted = false;
+    const smash = actionsFor(b, foe).find((a) => a.kind === 'melee')!;
+    expect(targetError(b, foe, smash, { unit: car })).toBeNull();
+    const before = car.health;
+    doAction(b, foe, smash, { unit: car });
+    expect(car.health).toBeLessThan(before);
+  });
+
+  it('riders getting out of a helicopter step out from under the rotor, and that costs them nothing', () => {
+    const b = convoy([ride('helicopter')]);
+    const [heli] = vehicles(b);
+    for (const u of riders(b, heli)) {
+      getOut(b, u);
+      expect(occupant(b, u.x, u.y)).toBe(u);
+      expect(reachDist(u, heli)).toBeGreaterThan(0);
+      expect(reachDist(u, heli)).toBeLessThanOrEqual(EXIT_STEP);
+      expect(u.moveLeft).toBeGreaterThanOrEqual(unitStats(u).move - EXIT_STEP * 1.25);
+    }
   });
 
   it('gets people in: up to its seats, and not into one somebody else is driving', () => {

@@ -5,9 +5,9 @@ import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
-  EXIT_STEP, actionsFor, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
+  EXIT_STEP, actionsFor, approachAndAct, approachFor, arrivalError, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
-  riders, routeTo, setAvoidWalls, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  parkingFacing, riders, routeTo, setAvoidWalls, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
@@ -99,7 +99,7 @@ export class BattleScreen implements Scene {
   /** When fresh fields started spreading. */
   private fieldBorn = new Map<Field, number>();
   private visCache = { v: -1, map: new Map<string, boolean>() };
-  private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null } | null = null;
+  private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null; facing?: number } | null = null;
   private reachCache: { key: string; img: HTMLCanvasElement | null; x0: number; y0: number; size: number } | null = null;
   private hintCache: { key: string; text: string } | null = null;
   private boardCache: { key: string; ok: boolean } | null = null;
@@ -310,11 +310,11 @@ export class BattleScreen implements Scene {
     }
   }
 
-  /** How a vehicle looks on screen at this zoom: its real size, but never too small to see or click. */
+  /** How a vehicle looks on screen at this zoom: its real size, the way it's facing. */
   private vehicleStyle(u: Unit, d: Display): VehicleStyle {
     const k = vehicleKind(u);
-    const len = Math.min(900, Math.max(k.air ? 38 : 30, k.length / this.view.cam.mpp));
-    return { shape: k.shape, len, wid: Math.max(10, (len * k.width) / k.length), angle: d.facing ?? 0, ring: TEAM_COLORS[u.team] };
+    const mpp = this.view.cam.mpp;
+    return { shape: k.shape, len: k.length / mpp, wid: k.width / mpp, angle: d.facing ?? 0, ring: TEAM_COLORS[u.team] };
   }
 
   /** Vehicles go under everyone's tokens: wrecks where they were wrecked, the rest with a badge for who's inside. */
@@ -327,8 +327,9 @@ export class BattleScreen implements Scene {
       const d = this.disp(u)!;
       const sx = cam.sx(d.x + 0.5);
       const sy = cam.sy(d.y + 0.5);
-      if (sx < -400 || sy < -400 || sx > cam.w + 400 || sy > cam.h + 400) continue;
       const style = this.vehicleStyle(u, d);
+      const m = 100 + Math.max(style.len, style.wid) / 2;
+      if (sx < -m || sy < -m || sx > cam.w + m || sy > cam.h + m) continue;
       if (d.down) {
         if (!u.safe) drawVehicle(ctx, sx, sy, { ...style, wreck: true });
         continue;
@@ -415,7 +416,7 @@ export class BattleScreen implements Scene {
 
   /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */
   private reachImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; size: number } | null {
-    const budget = moveBudget(u);
+    const budget = moveBudget(this.b, u);
     if (budget < 1) return null;
     const prof = moveProfile(u);
     if (prof.fly || budget > 160) return null;
@@ -445,22 +446,24 @@ export class BattleScreen implements Scene {
     const u = this.selected!;
     const cam = this.view.cam;
     const a = this.mode.kind === 'action' ? this.mode.a : this.previewAction;
-    const budget = moveBudget(u);
+    const budget = moveBudget(this.b, u);
     const empty = u.kind === 'vehicle' && !riders(this.b, u).length;
     if (!a) {
       if (budget >= 1 && !empty) {
         const reach = this.reachImage(u);
         const wallNote = canBreakWalls(u) ? (u.avoidWalls ? ' · going around walls (B)' : ' · smashing walls (B)') : '';
         const verb = u.kind === 'vehicle' ? (vehicleKind(u).air ? 'fly' : 'drive') : u.aboard && u.moveLeft < 1 ? 'get out' : 'move';
+        // A rider's square reaches from the middle of the vehicle, but getting to its edge is free.
+        const far = u.aboard ? Math.max(u.moveLeft, EXIT_STEP) : budget;
         const note = u.kind === 'vehicle' ? (vehicleKind(u).air ? ' · over buildings' : ' · keeps out of buildings, slow off-road') : moveProfile(u).fly ? ' · flies over buildings' : wallNote;
         if (reach) {
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.size / cam.mpp, reach.size / cam.mpp);
           ctx.imageSmoothingEnabled = true;
           const why = u.kind === 'vehicle' ? note : verb === 'get out' ? '' : wallNote || ' · walls in the way';
-          this.square(ctx, u, Math.floor(budget), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `${verb} ${formatMeters(budget)}${why}`);
+          this.square(ctx, u, Math.floor(budget), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `${verb} ${formatMeters(far)}${why}`);
         } else {
-          this.square(ctx, u, Math.floor(budget), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${verb} ${formatMeters(budget)}${note}`);
+          this.square(ctx, u, Math.floor(budget), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${verb} ${formatMeters(far)}${note}`);
         }
       }
     } else if (a.target !== 'self') {
@@ -478,6 +481,10 @@ export class BattleScreen implements Scene {
       ctx.fillStyle = ok ? 'rgba(130,195,255,0.18)' : 'rgba(255,90,90,0.15)';
       ctx.fillRect(cam.sx(cx), cam.sy(cy), size / cam.mpp, size / cam.mpp);
       const to = center(m.dest);
+      // Where the vehicle would end up, all of it.
+      if (u.kind === 'vehicle' && m.facing !== undefined) {
+        drawVehicle(ctx, cam.sx(to.x), cam.sy(to.y), { ...this.vehicleStyle(u, { ...this.disp(u)!, facing: m.facing }), alpha: 0.5 });
+      }
       const pts = m.route ? m.route.path.map(center) : [center(u), to];
       ctx.strokeStyle = ok ? 'rgba(200,230,255,0.9)' : 'rgba(255,120,120,0.9)';
       ctx.lineWidth = 2;
@@ -532,22 +539,32 @@ export class BattleScreen implements Scene {
   }
 
   /** Where clicking here would send the selected unit, and by what route. */
-  private moveInfo(p: PointerInfo): { dest: P; route: PathResult | null; err: string | null } | null {
+  private moveInfo(p: PointerInfo): { dest: P; route: PathResult | null; err: string | null; facing?: number } | null {
     const u = this.selected;
-    if (!u || moveBudget(u) < 1) return null;
-    const R = Math.floor(moveBudget(u));
+    if (!u || moveBudget(this.b, u) < 1) return null;
+    const R = Math.floor(moveBudget(this.b, u));
     const s = this.view.snap(p.wx, p.wy);
     const dest = { x: Math.max(u.x - R, Math.min(u.x + R, s.x)), y: Math.max(u.y - R, Math.min(u.y + R, s.y)) };
     if (dest.x === u.x && dest.y === u.y) return null;
     const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}`;
     if (this.moveCache?.key === key) return this.moveCache;
-    let err = u.kind === 'vehicle' && !riders(this.b, u).length ? 'Nobody aboard to drive it' : standError(this.b, u, dest.x, dest.y);
+    const vehicle = u.kind === 'vehicle';
+    let err = vehicle ? (riders(this.b, u).length ? null : 'Nobody aboard to drive it') : standError(this.b, u, dest.x, dest.y);
     let route: PathResult | null = null;
+    let facing: number | undefined;
     if (!err) {
       route = routeTo(this.b, u, dest);
       if (!route) err = u.avoidWalls && canBreakWalls(u) ? 'No route around walls (press B to smash)' : 'No route this turn';
     }
-    this.moveCache = { key, dest, route, err };
+    // Whether there's room to leave the whole vehicle there, facing the way it'll come in.
+    if (vehicle && route) {
+      facing = parkingFacing(this.b, u, dest, route) ?? undefined;
+      if (facing === undefined) {
+        err = arrivalError(this.b, u, dest, route);
+        route = null;
+      }
+    }
+    this.moveCache = { key, dest, route, err, facing };
     return this.moveCache;
   }
 
@@ -560,7 +577,7 @@ export class BattleScreen implements Scene {
     }
     // Vehicles are under everyone else.
     for (const v of [...this.vehicles].reverse()) {
-      if (onVehicle(sx, sy, v.sx, v.sy, v.style)) return { sx: v.sx, sy: v.sy, members: [{ u: v.u, sx: v.sx, sy: v.sy, r: v.style.len / 2 }] };
+      if (onVehicle(sx, sy, v.sx, v.sy, v.style)) return { sx: v.sx, sy: v.sy, members: [{ u: v.u, sx: v.sx, sy: v.sy, r: Math.max(12, v.style.len / 2) }] };
     }
     return null;
   }
@@ -653,7 +670,7 @@ export class BattleScreen implements Scene {
         return;
       }
       // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
-      const R = Math.floor(moveBudget(u));
+      const R = Math.floor(moveBudget(this.b, u));
       const spot = m.err?.startsWith('No route') ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
       const route = spot && routeTo(this.b, u, spot);
       if (!spot || !route) {
@@ -747,7 +764,7 @@ export class BattleScreen implements Scene {
     const sy = cam.sy(u.y);
     const onScreen = sx > 60 && sy > 60 && sx < cam.w - 60 && sy < cam.h - 60;
     // Frame the unit with its movement square visible.
-    const R = Math.max(4, moveBudget(u));
+    const R = Math.max(4, moveBudget(this.b, u));
     const want = this.view.fitPoints([{ x: u.x - R, y: u.y - R }, { x: u.x + R, y: u.y + R }], 120, 1 / 40);
     if (onScreen && cam.mpp < want.mpp * 3 && cam.mpp > want.mpp / 6) return;
     await this.view.flyTo(want, { maxMs: 1300 });
@@ -1203,7 +1220,7 @@ export class BattleScreen implements Scene {
     clear(this.els.squad).append(h('div', { class: 'panel-title' }, 'Squad'));
     const row = (u: Unit, rider: boolean) => {
       const vehicle = u.kind === 'vehicle';
-      const spent = vehicle ? u.moveLeft < 1 || !riders(b, u).length : u.acted && moveBudget(u) < 1;
+      const spent = vehicle ? u.moveLeft < 1 || !riders(b, u).length : u.acted && moveBudget(b, u) < 1;
       return h(
         'div',
         { class: `squad-row${u === this.selected ? ' sel' : ''}${spent ? ' spent' : ''}${u.kind === 'minion' || u.kind === 'turret' ? ' minor' : ''}${rider ? ' rider' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
@@ -1318,7 +1335,7 @@ export class BattleScreen implements Scene {
         actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: `Get into ${theVehicle(o)} (uses the rest of this turn's movement)`, onclick: () => void this.perform(() => board(this.b, u, o)) }, h('span', null, `Get in ${o.name}`)));
       }
     }
-    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && moveBudget(u) < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
+    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && moveBudget(this.b, u) < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
     p.append(actions);
     if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
     else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
