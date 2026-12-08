@@ -1,5 +1,7 @@
 // Canvas drawing for unit tokens and map markers, in CSS-pixel space.
 
+import type { VehicleShape } from '../core/vehicles';
+
 /** Your side, the villains, and civilians caught in the middle. */
 export const TEAM_COLORS = ['#4da3ff', '#ff4d5e', '#f2d36b'] as const;
 /** What a civilian's token is filled with, since they have no powers to colour it. */
@@ -173,4 +175,295 @@ export function shadeHex(hex: string, f: number): string {
   const n = parseInt(hex.slice(1), 16);
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * f)));
   return `rgb(${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+
+export interface VehicleStyle {
+  shape: VehicleShape;
+  /** Its real length and width on screen, in pixels: the body, or for aircraft the rotor or wingspan. */
+  len: number;
+  wid: number;
+  /** Which way it's pointing, in radians. */
+  angle: number;
+  /** Whose it is. */
+  ring: string;
+  alpha?: number;
+  selected?: boolean;
+  hp?: number;
+  label?: string;
+  /** How many people are inside. */
+  riders?: number;
+  dim?: boolean;
+  /** Burnt out: drawn dark, where it was wrecked. */
+  wreck?: boolean;
+  /** Up in the air: its shadow falls on the ground below. */
+  lifted?: boolean;
+  now?: number;
+}
+
+/** Paintwork, by what it is. */
+const PAINT: Record<VehicleShape, string> = {
+  car: '#4a5568', bike: '#30353f', interceptor: '#22252c', armoured: '#8a919c', heli: '#55633f', jet: '#46505f',
+};
+const GLASS = 'rgba(150,200,240,0.75)';
+
+/** A vehicle seen from above, nose along +x, before it's turned to face its way. */
+function vehiclePath(ctx: CanvasRenderingContext2D, kind: VehicleShape, L: number, W: number): void {
+  ctx.beginPath();
+  switch (kind) {
+    case 'bike':
+      ctx.ellipse(0, 0, L / 2, W / 2, 0, 0, Math.PI * 2);
+      break;
+    case 'interceptor':
+      ctx.moveTo(L / 2, 0);
+      ctx.lineTo(L * 0.3, -W * 0.38);
+      ctx.lineTo(-L * 0.42, -W / 2);
+      ctx.lineTo(-L / 2, -W * 0.3);
+      ctx.lineTo(-L / 2, W * 0.3);
+      ctx.lineTo(-L * 0.42, W / 2);
+      ctx.lineTo(L * 0.3, W * 0.38);
+      ctx.closePath();
+      break;
+    case 'heli':
+      // Fuselage and tail boom; the rotor goes over the top.
+      ctx.ellipse(L * 0.08, 0, L * 0.26, L * 0.11, 0, 0, Math.PI * 2);
+      ctx.rect(-L * 0.48, -L * 0.025, L * 0.32, L * 0.05);
+      break;
+    case 'jet':
+      ctx.moveTo(L / 2, 0);
+      ctx.lineTo(L * 0.18, -W * 0.08);
+      ctx.lineTo(-L * 0.2, -W / 2);
+      ctx.lineTo(-L * 0.34, -W / 2);
+      ctx.lineTo(-L * 0.3, -W * 0.12);
+      ctx.lineTo(-L / 2, -W * 0.2);
+      ctx.lineTo(-L / 2, W * 0.2);
+      ctx.lineTo(-L * 0.3, W * 0.12);
+      ctx.lineTo(-L * 0.34, W / 2);
+      ctx.lineTo(-L * 0.2, W / 2);
+      ctx.lineTo(L * 0.18, W * 0.08);
+      ctx.closePath();
+      break;
+    default:
+      ctx.roundRect(-L / 2, -W / 2, L, W, W * (kind === 'armoured' ? 0.12 : 0.3));
+  }
+}
+
+/** The details on top of the paintwork: windows, the cab, the rotor, the lift fans. */
+function vehicleDetail(ctx: CanvasRenderingContext2D, s: VehicleStyle): void {
+  const L = s.len;
+  const W = s.wid;
+  ctx.fillStyle = GLASS;
+  switch (s.shape) {
+    case 'car':
+      ctx.fillRect(L * 0.08, -W * 0.38, L * 0.16, W * 0.76);
+      ctx.fillRect(-L * 0.36, -W * 0.34, L * 0.1, W * 0.68);
+      break;
+    case 'interceptor':
+      ctx.beginPath();
+      ctx.ellipse(-L * 0.02, 0, L * 0.16, W * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'armoured':
+      ctx.fillStyle = shadeHex(PAINT.armoured, 0.75);
+      ctx.fillRect(L * 0.2, -W * 0.46, L * 0.28, W * 0.92);
+      ctx.fillStyle = GLASS;
+      ctx.fillRect(L * 0.38, -W * 0.36, L * 0.07, W * 0.72);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 1;
+      for (const f of [-0.3, -0.05]) {
+        ctx.beginPath();
+        ctx.moveTo(L * f, -W * 0.42);
+        ctx.lineTo(L * f, W * 0.42);
+        ctx.stroke();
+      }
+      break;
+    case 'bike':
+      ctx.fillStyle = s.ring;
+      ctx.beginPath();
+      ctx.arc(-L * 0.05, 0, W * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'heli': {
+      ctx.beginPath();
+      ctx.ellipse(L * 0.22, 0, L * 0.1, L * 0.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // The rotor: a blur of a disc, and two blades going round.
+      ctx.fillStyle = 'rgba(220,230,240,0.10)';
+      ctx.beginPath();
+      ctx.arc(L * 0.06, 0, L * 0.47, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(30,34,40,0.85)';
+      ctx.lineWidth = Math.max(1.5, L * 0.025);
+      const spin = (s.now ?? 0) / 90;
+      for (const k of [0, Math.PI / 2]) {
+        const dx = Math.cos(spin + k) * L * 0.46;
+        const dy = Math.sin(spin + k) * L * 0.46;
+        ctx.beginPath();
+        ctx.moveTo(L * 0.06 + dx, dy);
+        ctx.lineTo(L * 0.06 - dx, -dy);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'jet':
+      ctx.beginPath();
+      ctx.ellipse(L * 0.22, 0, L * 0.12, W * 0.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20,24,30,0.8)';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(-L * 0.18, side * W * 0.26, Math.min(L, W) * 0.08, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+  }
+}
+
+/** Below this length on screen a vehicle gets a marker to find it by, the way people get tokens. */
+const MARKER_BELOW = 26;
+const MARKER_R = 12;
+
+/** Is it drawn too small to make out (or click) at this zoom? */
+const needsMarker = (s: Pick<VehicleStyle, 'len'>): boolean => s.len < MARKER_BELOW;
+
+export function drawVehicle(ctx: CanvasRenderingContext2D, x: number, y: number, s: VehicleStyle): void {
+  const marker = needsMarker(s) && !s.wreck;
+  // Always its real size; zoomed out that's tiny, so a marker goes over it.
+  drawBody(ctx, x, y, { ...s, selected: s.selected && !marker });
+  if (marker) drawMarker(ctx, x, y, s);
+
+  // What doesn't turn with it: its health, its name, and how many are inside.
+  ctx.save();
+  ctx.globalAlpha = s.alpha ?? 1;
+  const half = marker ? MARKER_R : vehicleHalfHeight(s);
+  let by = y + half + 5;
+  if (s.hp !== undefined && !s.wreck) {
+    const w = Math.max(28, Math.min(80, s.len));
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(x - w / 2 - 1, by - 1, w + 2, 6);
+    ctx.fillStyle = s.hp > 0.5 ? '#5de08a' : s.hp > 0.25 ? '#f0c04a' : '#ff5a5a';
+    ctx.fillRect(x - w / 2, by, w * Math.max(0, Math.min(1, s.hp)), 4);
+    by += 8;
+  }
+  if (s.label) {
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeText(s.label, x, by);
+    ctx.fillStyle = s.wreck ? '#a9a39b' : '#e8eef7';
+    ctx.fillText(s.label, x, by);
+  }
+  if (s.riders) {
+    const k = Math.min(half, 40) * 0.75 + 4;
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    ctx.beginPath();
+    ctx.arc(x + k, y - k, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = s.ring;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(s.riders), x + k, y - k + 0.5);
+  }
+  ctx.restore();
+}
+
+/** A token over a vehicle too small to see: a little picture of it, the right way round, in its side's colour. */
+function drawMarker(ctx: CanvasRenderingContext2D, x: number, y: number, s: VehicleStyle): void {
+  ctx.save();
+  ctx.globalAlpha = s.alpha ?? 1;
+  if (s.selected) {
+    const pulse = 0.5 + 0.5 * Math.sin((s.now ?? 0) / 220);
+    ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, MARKER_R + 5 + pulse * 2, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#141820';
+  ctx.beginPath();
+  ctx.arc(x, y, MARKER_R, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = s.ring;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  const k = (MARKER_R * 1.5) / Math.max(s.len, s.wid);
+  ctx.translate(x, y);
+  ctx.rotate(s.angle);
+  vehiclePath(ctx, s.shape, s.len * k, s.wid * k);
+  ctx.fillStyle = shadeHex(PAINT[s.shape], 1.6);
+  ctx.fill();
+  if (s.dim) {
+    ctx.fillStyle = 'rgba(10,12,16,0.45)';
+    ctx.beginPath();
+    ctx.arc(0, 0, MARKER_R, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** The vehicle itself, its real size and the right way round. */
+function drawBody(ctx: CanvasRenderingContext2D, x: number, y: number, s: VehicleStyle): void {
+  const L = s.len;
+  const W = s.wid;
+  if (Math.max(L, W) < 1) return;
+  if (s.lifted) {
+    ctx.save();
+    ctx.globalAlpha = (s.alpha ?? 1) * 0.35;
+    ctx.translate(x + Math.max(4, L * 0.25), y + Math.max(6, L * 0.35));
+    ctx.rotate(s.angle);
+    vehiclePath(ctx, s.shape, L, W);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.globalAlpha = (s.alpha ?? 1) * (s.wreck ? 0.75 : 1);
+  ctx.translate(x, y);
+  ctx.rotate(s.angle);
+  if (s.selected) {
+    const pulse = 0.5 + 0.5 * Math.sin((s.now ?? 0) / 220);
+    vehiclePath(ctx, s.shape, L, W);
+    ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
+    ctx.lineWidth = 7 + pulse * 2;
+    ctx.stroke();
+  }
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 8;
+  vehiclePath(ctx, s.shape, L, W);
+  ctx.fillStyle = s.wreck ? '#2a2724' : PAINT[s.shape];
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = s.wreck ? '#14110f' : s.ring;
+  ctx.lineWidth = Math.max(1.5, Math.min(3, Math.min(L, W) * 0.08));
+  ctx.stroke();
+  if (!s.wreck) vehicleDetail(ctx, s);
+  if (s.dim) {
+    vehiclePath(ctx, s.shape, L, W);
+    ctx.fillStyle = 'rgba(10,12,16,0.45)';
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** How far a turned vehicle reaches up and down the screen from its middle. */
+function vehicleHalfHeight(s: Pick<VehicleStyle, 'len' | 'wid' | 'angle'>): number {
+  return (Math.abs(Math.sin(s.angle)) * s.len + Math.abs(Math.cos(s.angle)) * s.wid) / 2;
+}
+
+/** Is the screen point (px, py) on a vehicle drawn at (x, y), or the marker over it? A little slack either way. */
+export function onVehicle(px: number, py: number, x: number, y: number, s: Pick<VehicleStyle, 'len' | 'wid' | 'angle'>): boolean {
+  const dx = px - x;
+  const dy = py - y;
+  if (needsMarker(s)) return Math.hypot(dx, dy) <= MARKER_R + 3;
+  const along = dx * Math.cos(s.angle) + dy * Math.sin(s.angle);
+  const across = -dx * Math.sin(s.angle) + dy * Math.cos(s.angle);
+  return Math.abs(along) <= s.len / 2 + 4 && Math.abs(across) <= Math.max(s.wid / 2, 8) + 4;
 }

@@ -31,6 +31,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   uses vision + the target's signature (loud powers are seen from far off; Thinkers see further, Strangers hide).
   Enemy powers stay unknown until used or Analyzed. The cinematic camera (van Wijk smooth zoom) follows actions
   across scales and pulls back to show craters, which scale with the hit (a rating-10 punch leaves ~800 m).
+  Movers dodge 6% of attacks a rating and Thinkers 3% (up to 60%). A shot fired from half its range or more gives
+  the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
+  what is, for it, close quarters (within a seventieth of its range) never misses.
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m wall ring, doors and a walkable interior, generated from the same functions the renderer
   draws. Walkers path around walls (A* on the 1 m grid) or in through doors; Movers fly over; Brutes and Breakers in
@@ -70,6 +73,38 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   bring their own. Anyone can carry equipment, capes included. It is rated like a power (a shock-rifle is a Thunder
   Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries up to
   two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
+- **Vehicles** (`VEHICLES` in `src/core/vehicles.ts`, the garage in `src/campaign/state.ts`): a round lasts about 4 s,
+  the time it takes an ordinary human to run 25 m flat out, so vehicles go at their real speeds: a car does 100 m a round
+  (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so capes with real
+  movement powers soon leave them behind. You start with a car and buy the rest in the Garage (motorbike, interceptor,
+  helicopter, VTOL jet), and the squad arrives in whichever you take. Vehicles take up their real size on the grid: a
+  car covers 5 × 3 cells, an armoured car 7 × 3, a helicopter's rotor about 13 across, turned whichever way it faces.
+  Nobody can stand under one, it can be hit anywhere along its body, and it only parks where all of it fits. Cars keep
+  out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over everything, but
+  everyone hears them coming. Nobody can be hit inside a vehicle, or fight
+  from one: attacking gets you out first, and once the vehicle has moved you can only step out. A wrecked vehicle
+  throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day.
+- **Momentum** (`src/battle/drive.ts`): vehicles keep their speed and heading from one round to the next, and in a
+  4 s round they can only speed up, brake and turn so much: a car covers about 32 m in its first round from a
+  standstill, 90 m in the next, then 100; a jet takes five rounds to reach 900 km/h and two kilometres to stop.
+  Where a vehicle can be when the round ends is simulated: every combination of brake, hold or accelerate and
+  steer left, straight or right is followed in half-second steps, limited by its acceleration, braking, grip and
+  steering lock, merging those that end up in the same place, heading and speed, and dropping any that hit a
+  building. The movement overlay shows the result, bright where it can come to a stop; a drive arrives as slowly or
+  as fast as it can (V to switch). A vehicle you don't drive carries straight on at its speed, and crashes into
+  whatever is in the way; with nobody aboard a car rolls to a stop and an aircraft comes down. Nobody can get in or
+  step out above 11 km/h: jumping out throws you along the road and hurts in proportion to the speed squared, about
+  125 damage at 90 km/h, enough to put down anyone ordinary, though a tough enough Brute can bail out of a jet.
+  A moving vehicle is hard to hit: a shot has to be aimed where it'll be when the shot gets there, which takes
+  about a second at the end of a weapon's range, so it misses as often as the vehicle moves next to a 15 m margin
+  in that time (45% of shots from half a rifle's range at a car doing 90 km/h, fewer from closer in). v/(v + 10)
+  of blows miss, since that means stepping into its path. A Thinker cuts both by 8% a rating; Heaven attacks never
+  miss. Small arms riddle a vehicle rather than wreck it: a hit takes structure off in proportion to how big it is
+  next to the whole vehicle (a rifle round ~6% of a car's, a Blaster 6 wrecks it outright), and the rest shoots up
+  its engine, tyres and steering, cutting its top speed, acceleration and grip (to 46% of its top speed at worst).
+  A goon emptying a clip into the squad's car leaves it limping along; the garage fixes it a quarter a day. In an armoured-car hijacking the
+  guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once
+  nobody is standing over it, the driver gets it out of there.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
   Capes keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
   you beat go into custody; lose or retreat and the ones who went down are carried off to recover while the rest stay
@@ -86,5 +121,5 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
 - `bun scripts/bench-paths.ts 60` — time route previews for someone with a 3 km move; `REF=1` also counts routes
   missed and how much dearer they are than the cheapest (slow).
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

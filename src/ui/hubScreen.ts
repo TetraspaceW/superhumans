@@ -1,16 +1,18 @@
 import { ELEMENT_INFO } from '../core/elements';
 import { CLASS_INFO, RATING_LABELS, type Power } from '../core/powers';
 import { GEAR, GEAR_TYPES, gearCost, gearKind, gearPower, heroTier, type Hero } from '../core/generate';
-import { GRID_LEVELS, formatMeters } from '../core/scale';
+import { GRID_LEVELS, ROUND_SECONDS, formatMeters, moveRange } from '../core/scale';
+import { FOR_SALE, VEHICLES, vehicleSpeed, type VehicleKind } from '../core/vehicles';
+import { runningAt } from '../battle/rules';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { assignedLead } from '../campaign/arcs';
 import { cityToday, liveCraters } from '../campaign/damage';
 import {
-  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, canCarry, dailyUpkeep, dismissMember,
-  fitToFight, gearCountsByName, gearCountsByType, hireHuman, kitFor, rosterThinker, save,
+  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, buyVehicle, canCarry, dailyUpkeep, defaultRides, dismissMember,
+  fitToFight, gearCountsByName, gearCountsByType, hireHuman, kitFor, rosterThinker, save, seatsIn,
   sightingSignature, spotBoost, totalUpkeep, unequippedKit,
-  type Campaign, type CitySighting, type GearCount, type Hire, type KitRef, type RecruitSighting, type ThreatSighting,
+  type Campaign, type CitySighting, type GearCount, type Hire, type KitRef, type OwnedVehicle, type RecruitSighting, type ThreatSighting,
 } from '../campaign/state';
 import {
   factionById, isLeader, turfRadius, villainById, type NewsItem,
@@ -29,7 +31,7 @@ import { clear, h, modal, toast } from './dom';
 const PRESENCE_PX = 9;
 
 export interface HubHooks {
-  startBattle(s: ThreatSighting, squad: Hero[]): void;
+  startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[]): void;
   showHelp(): void;
   newGame(): void;
 }
@@ -42,6 +44,16 @@ function condition(c: Campaign, hero: Hero): HTMLElement | null {
   if (hero.health !== undefined) return h('span', { class: 'cond hurt' }, `wounded · ${Math.round(hero.health * 100)}% HP`);
   return null;
 }
+
+/** "100 m a round (90 km/h) · 4 seats · armour 3" */
+const vehicleStats = (k: VehicleKind): string =>
+  `${formatMeters(vehicleSpeed(k))} a round (${k.kmh} km/h) · ${k.seats} seats · armour ${k.armour}${k.air ? ' · flies' : ''}`;
+
+/** A vehicle's condition, or null if it's good as new. */
+const dents = (v: OwnedVehicle): HTMLElement | null => {
+  const notes = [v.health !== undefined ? `damaged · ${Math.round(v.health * 100)}%` : '', v.wear ? `running at ${Math.round(runningAt(v.wear) * 100)}%` : ''];
+  return v.health === undefined && !v.wear ? null : h('span', { class: 'cond hurt' }, notes.filter(Boolean).join(' · '));
+};
 
 const formatTypeCount = (n: GearCount): string =>
   n.total === 0 ? '0 owned' : n.unequipped ? `${n.total} owned · ${n.unequipped} unequipped` : `${n.total} owned · all equipped`;
@@ -272,6 +284,7 @@ export class HubScreen implements Scene {
         h('button', { onclick: () => this.openRoster() }, 'Roster'),
         h('button', { onclick: () => this.openHire(), title: 'People looking for work' }, 'Hire'),
         h('button', { onclick: () => this.openArmoury(), title: "Buy and manage equipment" }, 'Armoury'),
+        h('button', { onclick: () => this.openGarage(), title: 'Vehicles to get the squad to the fight' }, 'Garage'),
         h('button', { onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
         h('button', { class: 'ghost', onclick: () => this.hooks.newGame() }, 'New game'),
@@ -506,9 +519,16 @@ export class HubScreen implements Scene {
   private chooseSquad(s: ThreatSighting): void {
     const fit = this.c.roster.filter((x) => fitToFight(this.c, x));
     const picked = new Set<string>(fit.slice().sort((a, b) => heroTier(b) - heroTier(a)).slice(0, MAX_SQUAD).map((x) => x.id));
+    // Until you choose for yourself, the squad takes the fastest vehicles that seat everyone.
+    let rides = new Set(defaultRides(this.c, picked.size).map((v) => v.id));
+    let ridesChosen = false;
     const body = h('div');
     const dlg = modal(body, { wide: true });
     const draw = () => {
+      if (!ridesChosen) rides = new Set(defaultRides(this.c, picked.size).map((v) => v.id));
+      // The fastest fill up first.
+      const taking = this.c.vehicles.filter((v) => rides.has(v.id)).sort((a, b) => VEHICLES[b.model].kmh - VEHICLES[a.model].kmh);
+      const seats = seatsIn(taking);
       const kit = allKit(this.c);
       clear(body).append(
         h('h2', null, `Deploy against ${s.threat.name}`),
@@ -542,10 +562,35 @@ export class HubScreen implements Scene {
           }),
         ),
         this.unequippedTray(kit, draw),
+        h('div', { class: 'list-head' }, 'Vehicles'),
+        h('div', { class: `small${picked.size > seats ? ' bad' : ' muted'}` }, `${seats} seat${seats === 1 ? '' : 's'} for ${picked.size}.${picked.size > seats ? ` ${picked.size - seats} will go on foot: ${formatMeters(moveRange(0))} a round, unless they have powers.` : ''}`),
+        this.c.vehicles.length
+          ? h(
+              'div',
+              { class: 'squad-pick' },
+              this.c.vehicles.map((v) => {
+                const k = VEHICLES[v.model];
+                return h(
+                  'div',
+                  {
+                    class: `pick${rides.has(v.id) ? ' on' : ''}`,
+                    onclick: () => {
+                      ridesChosen = true;
+                      if (rides.has(v.id)) rides.delete(v.id);
+                      else rides.add(v.id);
+                      draw();
+                    },
+                  },
+                  h('div', { class: 'pick-head' }, h('span', { class: 'vicon' }, k.icon), h('b', null, v.name), dents(v)),
+                  h('div', { class: 'muted small' }, vehicleStats(k)),
+                );
+              }),
+            )
+          : h('div', { class: 'hint' }, 'No vehicles: everyone goes on foot. Buy one in the Garage.'),
         h(
           'div',
           { class: 'card-foot' },
-          h('button', { class: 'primary', disabled: picked.size === 0, onclick: () => { dlg.close(); this.hooks.startBattle(s, this.c.roster.filter((x) => picked.has(x.id))); } }, `Deploy ${picked.size}`),
+          h('button', { class: 'primary', disabled: picked.size === 0, onclick: () => { dlg.close(); this.hooks.startBattle(s, this.c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
           h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
         ),
       );
@@ -785,6 +830,59 @@ export class HubScreen implements Scene {
                 ),
               )
             : h('div', { class: 'hint' }, 'Nothing yet. Buy equipment above, hire people who bring their own, or recruit a Tinker.'),
+        ),
+        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+      );
+    };
+    draw();
+  }
+
+  /** The vehicles you have, and the ones you could buy. */
+  openGarage(): void {
+    const body = h('div');
+    const dlg = modal(body, { wide: true });
+    const draw = () => {
+      clear(body).append(
+        h('div', { class: 'armoury-top' }, h('h2', null, 'Garage'), h('span', { class: 'renown' }, `◆ ${this.c.renown} renown`)),
+        h(
+          'div',
+          { class: 'muted' },
+          `A round is about ${ROUND_SECONDS} seconds: long enough to run ${formatMeters(moveRange(0))} flat out. Vehicles get the squad to the fight far faster than that `
+            + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Capes with real movement powers soon outpace all of them. Shot up, a vehicle runs slower; the garage patches up the damage a quarter a day. A wrecked one is gone.",
+        ),
+        h('div', { class: 'list-head' }, `Your vehicles (${this.c.vehicles.length})`),
+        this.c.vehicles.length
+          ? h(
+              'div',
+              { class: 'armoury-group' },
+              this.c.vehicles.map((v) => {
+                const k = VEHICLES[v.model];
+                return h('div', { class: 'subrow garage-row' }, h('span', { class: 'vicon' }, k.icon), h('b', null, v.name), h('span', { class: 'muted small' }, vehicleStats(k)), dents(v));
+              }),
+            )
+          : h('div', { class: 'hint' }, 'Nothing in the garage: your squad goes on foot.'),
+        h('div', { class: 'list-head' }, 'For sale'),
+        h(
+          'div',
+          { class: 'armoury-group' },
+          FOR_SALE.map((k) => {
+            const buy = () => {
+              const v = buyVehicle(this.c, k.model);
+              if (!v) return;
+              save(this.c);
+              toast(`Bought: ${v.name}`, 'good');
+              this.render();
+              draw();
+            };
+            return h(
+              'div',
+              { class: 'subrow armoury-row garage-shop' },
+              h('span', null, h('span', { class: 'vicon' }, k.icon), ' ', h('b', null, k.name)),
+              h('span', { class: 'small' }, h('div', null, vehicleStats(k)), h('div', { class: 'muted' }, k.desc)),
+              h('span', { class: 'gear-count small muted' }, `${this.c.vehicles.filter((v) => v.model === k.model).length} owned`),
+              h('button', { class: 'small', disabled: this.c.renown < k.cost, onclick: buy }, `Buy · ◆ ${k.cost}`),
+            );
+          }),
         ),
         h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
       );

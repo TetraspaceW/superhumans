@@ -7,6 +7,9 @@
 //  - Sight is blocked by intact walls (doors count as closed).
 //  - Terrain left by Shakers costs walkers extra (wading a flood, slogging
 //    through marsh) or stops them (crags, fissures), and can block sight.
+//  - Cars and bikes drive: they keep out of buildings altogether, doors and
+//    breaches included, need room either side for how wide they are, and go
+//    at half speed off the road.
 
 import { cheb } from '../core/scale';
 import { BLOCK, buildingsInBlock, isPaved, onRing } from '../world/city';
@@ -19,6 +22,10 @@ export interface MoveProfile {
   aquatic: boolean;
   /** Structural damage the unit deals when it barrels into a wall; 0 if it can't. */
   breakPower: number;
+  /** On wheels: keeps out of buildings, and off the road it's slow going. */
+  wheels?: boolean;
+  /** Cells either side that have to be clear of buildings (and water, if it can't float): room for how wide it is. */
+  clearance?: number;
 }
 
 export interface PathResult {
@@ -32,16 +39,33 @@ export interface PathResult {
 const WALL_BREAK_COST = 3;
 /** Movement cost per metre on unpaved ground (grass, yards, parks, countryside); sidewalks and roads cost 1. */
 export const GRASS_COST = 1.25;
+/** The same for anything on wheels: across lawns, parks and fields at half speed. */
+export const OFFROAD_COST = 2;
 /** Fixed-point resolution for bucketed flood fill (1/4 m, exact for 1 and 1.25). */
 const COST_Q = 4;
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const DX = Int32Array.from(DIRS, (d) => d[0]);
 const DY = Int32Array.from(DIRS, (d) => d[1]);
 
+/** Is there room round cell (x, y) for something `prof.clearance` cells either side of it? */
+function roomAround(city: CityState, prof: MoveProfile, x: number, y: number): boolean {
+  const c = prof.clearance!;
+  for (let dy = -c; dy <= c; dy++) {
+    for (let dx = -c; dx <= c; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!city.inBounds(nx, ny) || city.layout(nx, ny) || (!prof.aquatic && city.isWater(nx, ny))) return false;
+    }
+  }
+  return true;
+}
+
 /** Cost of stepping onto (x, y): 0 means impassable. */
 export function stepCost(city: CityState, prof: MoveProfile, x: number, y: number): number {
   if (!city.inBounds(x, y)) return 0;
   if ((x | 0) !== x || (y | 0) !== y) return stepCostAt(city, prof, x, y);
+  if (prof.clearance && !roomAround(city, prof, x, y)) return 0;
   const code = city.layout(x, y);
   let cost = 1;
   if (!code) {
@@ -50,8 +74,10 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
     if (s === Surface.Water) {
       if (!prof.aquatic) return 0;
     } else if (s === Surface.Grass) {
-      cost = GRASS_COST;
+      cost = prof.wheels ? OFFROAD_COST : GRASS_COST;
     }
+  } else if (prof.wheels) {
+    return 0;
   } else if ((code & 3) === WALL) {
     // Floors and doorways stay passable whatever happens to the building.
     if (!city.hits.length) {
@@ -77,6 +103,8 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
 function stepCostAt(city: CityState, prof: MoveProfile, x: number, y: number): number {
   const c = city.cell(x, y);
   let cost = 1;
+  if (prof.wheels && c.kind !== 'open') return 0;
+  if (prof.clearance && !roomAround(city, prof, Math.floor(x), Math.floor(y))) return 0;
   if (c.kind === 'wall') {
     if (!(prof.breakPower > 0 && prof.breakPower >= city.wallLeft(c.building!, x, y))) return 0;
     cost = WALL_BREAK_COST;
@@ -85,7 +113,7 @@ function stepCostAt(city: CityState, prof: MoveProfile, x: number, y: number): n
     if (city.isWater(x, y)) {
       if (!prof.aquatic) return 0;
     } else if (!isPaved(Math.floor(x), Math.floor(y), city.seed)) {
-      cost = GRASS_COST;
+      cost = prof.wheels ? OFFROAD_COST : GRASS_COST;
     }
   }
   if (!city.ground.length) return cost;

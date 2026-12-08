@@ -6,7 +6,7 @@ import { heroTier, type Hero } from '../core/generate';
 import { onBattleResolved, orgDefectionMultiplier, type Lead } from './arcs';
 import { recordDamage, repairEstimate } from './damage';
 import { placeName } from './places';
-import { MAX_ROSTER, campaignRng, type Campaign, type ThreatSighting } from './state';
+import { MAX_ROSTER, campaignRng, type Campaign, type OwnedVehicle, type ThreatSighting } from './state';
 import { DOWN_DAYS, factionById, isLeader, learnPowers, news, refreshThreat, villainById, type Villain } from './underworld';
 
 export interface Aftermath {
@@ -19,6 +19,10 @@ export interface Aftermath {
   carriedOff: Hero[];
   /** Your capes who got hurt: laid up if they went down, otherwise just wounded. */
   hurt: Hero[];
+  /** Your vehicles that came back damaged. */
+  dented: OwnedVehicle[];
+  /** Your vehicles that were wrecked, and are gone. */
+  wrecked: OwnedVehicle[];
   /** Buildings brought down. */
   toppled: number;
   /** Days until the worst of the new damage is repaired (0 if there was none). */
@@ -71,7 +75,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   const hits = b.city.hits.slice(base.hits);
   recordDamage(c.damage, c.day, hits, b.craters.slice(base.craters), b.city.fields.slice(base.fields));
   const out: Aftermath = {
-    won, retreated, reward: 0, captured: [], carriedOff: [], hurt: [], toppled: b.toppled, repair: hits.length ? repairEstimate(hits) : 0,
+    won, retreated, reward: 0, captured: [], carriedOff: [], hurt: [], dented: [], wrecked: [], toppled: b.toppled, repair: hits.length ? repairEstimate(hits) : 0,
     offer: null, ongoing: false, freed: 0, harmed: 0, harmedByOthers: 0, civilianRenown: 0,
   };
 
@@ -97,6 +101,22 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     if (!hero) continue;
     injure(c, hero, u.health, u.down);
     if (hero.health !== undefined) out.hurt.push(hero);
+  }
+
+  // Vehicles come home with their dents and bullet holes, win or lose; one that was wrecked doesn't come home at all.
+  for (const u of b.units) {
+    const v = u.garageId ? c.vehicles.find((x) => x.id === u.garageId) : undefined;
+    if (!v) continue;
+    if (u.health <= 1e-9) {
+      c.vehicles = c.vehicles.filter((x) => x !== v);
+      out.wrecked.push(v);
+      continue;
+    }
+    if (u.health < 0.995) v.health = u.health;
+    else delete v.health;
+    if ((u.wear ?? 0) > 0.005) v.wear = u.wear;
+    else delete v.wear;
+    if (v.health !== undefined || v.wear !== undefined) out.dented.push(v);
   }
 
   const f = factionById(c, s.factionId);

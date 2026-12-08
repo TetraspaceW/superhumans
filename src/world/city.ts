@@ -149,6 +149,24 @@ export function isPaved(x: number, y: number, seed: number): boolean {
   return hash2(bx, by, seed + 11) >= 0.06;
 }
 
+/**
+ * Is cell (x, y) on a road or a street, rather than a plaza, a car park or a yard inside a block? Where a car can
+ * be left and still drive off.
+ */
+export function onStreet(x: number, y: number, seed: number): boolean {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const bx = Math.floor(px / BLOCK);
+  const by = Math.floor(py / BLOCK);
+  const zone = blockZone(bx, by, seed);
+  if (majorRoadAt(px, py, zone, 1) !== Road.None) return true;
+  if (zone === Zone.Rural || (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed))) return false;
+  const edge = zone === Zone.Core ? CORE_IN : SUBURB_IN;
+  const lx = px - bx * BLOCK;
+  const ly = py - by * BLOCK;
+  return lx < edge || lx >= BLOCK - edge || ly < edge || ly >= BLOCK - edge;
+}
+
 // ------------------------------------------------------------------ buildings
 
 export interface Building {

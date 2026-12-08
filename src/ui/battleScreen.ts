@@ -1,20 +1,23 @@
 import { ELEMENT_INFO } from '../core/elements';
 import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
+import { vehicleSpeed } from '../core/vehicles';
+import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
-  actionsFor, approachAndAct, approachFor, beginTurn, canBreakWalls, classSymbol, doAction, effectivePowers, endTurn,
-  findStandable, groundAt, guarded, hpOf, moveProfile, moveUnit, primaryPower, routeTo, setAvoidWalls, standError,
-  unitById, unitStats, visibleTo,
+  EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
+  effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
+  driveOptions, evasion, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
 } from '../battle/rules';
+import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
 import { FieldLayer, fieldTip } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
-import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken } from '../render/tokens';
+import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
 
@@ -26,6 +29,10 @@ interface Display {
   hidden: boolean;
   /** Whether the player could see this unit when the action began. */
   vis: boolean;
+  /** Riding in a vehicle: drawn as part of it. */
+  aboard: boolean;
+  /** Which way a vehicle is pointing. */
+  facing?: number;
 }
 
 type Mode = { kind: 'move' } | { kind: 'action'; a: ActionDef };
@@ -47,6 +54,13 @@ interface Cluster {
   sx: number;
   sy: number;
   members: Placed[];
+}
+
+interface PlacedVehicle {
+  u: Unit;
+  sx: number;
+  sy: number;
+  style: VehicleStyle;
 }
 
 const STATUS_NAMES: Record<Status['kind'], string> = {
@@ -86,6 +100,7 @@ export class BattleScreen implements Scene {
   private display: Map<string, Display> | null = null;
   private craterCount: number;
   private clusters: Cluster[] = [];
+  private vehicles: PlacedVehicle[] = [];
   private craterBorn = new Map<Crater, number>();
   /** During playback, how many structural hits and fields the map shows so far. */
   private structShown = 0;
@@ -93,11 +108,14 @@ export class BattleScreen implements Scene {
   /** When fresh fields started spreading. */
   private fieldBorn = new Map<Field, number>();
   private visCache = { v: -1, map: new Map<string, boolean>() };
-  private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null } | null = null;
+  private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null; facing?: number; speed?: number } | null = null;
   /** The spot a long move's preview is waiting to settle on, and since when. */
   private previewWait: { key: string; since: number } | null = null;
-  private reachCache: { key: string; img: HTMLCanvasElement | null; x0: number; y0: number; size: number } | null = null;
+  private reachCache: { key: string; img: HTMLCanvasElement; x0: number; y0: number; w: number; h: number } | null = null;
+  /** Where a drive could end up either way, whether to get there as slowly or as fast as it can. */
+  private arrival: Arrival = 'slow';
   private hintCache: { key: string; text: string } | null = null;
+  private boardCache: { key: string; ok: boolean } | null = null;
   private damage = new DamageLayer();
   private ground = new FieldLayer();
   cinematic = true;
@@ -140,7 +158,7 @@ export class BattleScreen implements Scene {
 
   private disp(u: Unit): Display | undefined {
     if (this.display) return this.display.get(u.id);
-    return { x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: true };
+    return { x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: true, aboard: !!u.aboard, facing: u.facing };
   }
 
   /** Can the player see this unit right now? Cached until the battle state changes. */
@@ -156,7 +174,7 @@ export class BattleScreen implements Scene {
 
   private shown(u: Unit): boolean {
     const d = this.disp(u);
-    if (!d || d.down) return false;
+    if (!d || d.down || d.aboard) return false;
     if (u.team === 0) return true;
     return (this.display ? d.vis : false) || this.visible(u);
   }
@@ -164,7 +182,9 @@ export class BattleScreen implements Scene {
   private capture(): Map<string, Display> {
     const m = new Map<string, Display>();
     for (const u of this.b.units) {
-      m.set(u.id, { x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: u.team === 0 || this.visible(u) });
+      m.set(u.id, {
+        x: u.x, y: u.y, health: u.health, down: u.down, hidden: u.hidden, vis: u.team === 0 || this.visible(u), aboard: !!u.aboard, facing: u.facing,
+      });
     }
     this.structShown = this.b.city.hits.length;
     this.fieldsShown = this.b.city.fields.length;
@@ -235,9 +255,10 @@ export class BattleScreen implements Scene {
       });
     }
 
+    this.drawVehicles(ctx, now);
     const placed: Placed[] = [];
     for (const u of this.b.units) {
-      if (!this.shown(u)) continue;
+      if (u.kind === 'vehicle' || !this.shown(u)) continue;
       const d = this.disp(u)!;
       placed.push({ u, sx: cam.sx(d.x + 0.5), sy: cam.sy(d.y + 0.5), r: this.tokenRadius(u) });
     }
@@ -299,6 +320,42 @@ export class BattleScreen implements Scene {
         ctx.textAlign = 'center';
         ctx.fillText(flags, sx, sy - r - 9);
       }
+    }
+  }
+
+  /** How a vehicle looks on screen at this zoom: its real size, the way it's facing. */
+  private vehicleStyle(u: Unit, d: Display): VehicleStyle {
+    const k = vehicleKind(u);
+    const mpp = this.view.cam.mpp;
+    return { shape: k.shape, len: k.length / mpp, wid: k.width / mpp, angle: d.facing ?? 0, ring: TEAM_COLORS[u.team] };
+  }
+
+  /** Vehicles go under everyone's tokens: wrecks where they were wrecked, the rest with a badge for who's inside. */
+  private drawVehicles(ctx: CanvasRenderingContext2D, now: number): void {
+    const cam = this.view.cam;
+    this.vehicles = [];
+    const zoomedIn = cam.mpp < 1 / 25;
+    for (const u of this.b.units) {
+      if (u.kind !== 'vehicle') continue;
+      const d = this.disp(u)!;
+      const sx = cam.sx(d.x + 0.5);
+      const sy = cam.sy(d.y + 0.5);
+      const style = this.vehicleStyle(u, d);
+      const m = 100 + Math.max(style.len, style.wid) / 2;
+      if (sx < -m || sy < -m || sx > cam.w + m || sy > cam.h + m) continue;
+      if (d.down) {
+        if (!u.safe) drawVehicle(ctx, sx, sy, { ...style, wreck: true });
+        continue;
+      }
+      if (!this.shown(u)) continue;
+      const inside = this.b.units.filter((o) => o.aboard === u.id && !o.down && (u.team !== 1 || u.analyzed)).length;
+      const full = {
+        ...style, now, hp: d.health, selected: u === this.selected, riders: inside || undefined, lifted: airborne(u),
+        label: zoomedIn || u === this.selected || this.hoverUnit() === u ? u.name : undefined,
+        dim: u.team === 0 && (u.moveLeft < 1 || !inside),
+      };
+      drawVehicle(ctx, sx, sy, full);
+      this.vehicles.push({ u, sx, sy, style: full });
     }
   }
 
@@ -371,13 +428,15 @@ export class BattleScreen implements Scene {
   }
 
   /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */
-  private reachImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; size: number } | null {
-    if (u.moveLeft < 1) return null;
+  private reachImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; w: number; h: number } | null {
+    const budget = moveBudget(this.b, u);
+    if (budget < 1) return null;
+    if (u.kind === 'vehicle') return this.driveImage(u);
     const prof = moveProfile(u);
-    if (prof.fly || u.moveLeft > LONG_MOVE) return null;
-    const key = `${u.id}:${this.b.version}:${u.moveLeft}`;
+    if (prof.fly || budget > LONG_MOVE) return null;
+    const key = `${u.id}:${this.b.version}:${budget}`;
     if (this.reachCache?.key !== key) {
-      const f = flood(this.b.city, prof, u, u.moveLeft);
+      const f = flood(this.b.city, prof, u, budget);
       const c = document.createElement('canvas');
       c.width = c.height = f.size;
       const g = c.getContext('2d')!;
@@ -391,31 +450,91 @@ export class BattleScreen implements Scene {
         img.data[i * 4 + 3] = ok ? 34 : 96;
       }
       g.putImageData(img, 0, 0);
-      this.reachCache = { key, img: c, x0: f.x0, y0: f.y0, size: f.size };
+      this.reachCache = { key, img: c, x0: f.x0, y0: f.y0, w: f.size, h: f.size };
     }
-    const r = this.reachCache!;
-    return r.img ? { img: r.img, x0: r.x0, y0: r.y0, size: r.size } : null;
+    return this.reachCache;
+  }
+
+  /**
+   * Everywhere a vehicle could be when the round is over, worked out from how it's going now: bright where it can
+   * come to a stop, fainter where it can only be passing through.
+   */
+  private driveImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; w: number; h: number } | null {
+    const key = `drive:${u.id}:${this.b.version}`;
+    if (this.reachCache?.key !== key) {
+      const { ends } = driveOptions(this.b, u);
+      if (!ends.length) return null;
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const e of ends) {
+        const r = Math.ceil(e.slack) - 1;
+        x0 = Math.min(x0, e.x - r);
+        y0 = Math.min(y0, e.y - r);
+        x1 = Math.max(x1, e.x + r);
+        y1 = Math.max(y1, e.y + r);
+      }
+      // A metre a pixel, or coarser for a jet's kilometre.
+      const res = Math.max(1, Math.ceil(Math.max(x1 - x0 + 1, y1 - y0 + 1) / 700));
+      const w = Math.ceil((x1 - x0 + 1) / res);
+      const h = Math.ceil((y1 - y0 + 1) / res);
+      const mark = new Uint8Array(w * h);
+      for (const e of ends) {
+        const r = Math.ceil(e.slack) - 1;
+        const level = Math.abs(e.v) <= STOPPED ? 2 : 1;
+        const i0 = Math.floor((e.x - r - x0) / res);
+        const i1 = Math.floor((e.x + r - x0) / res);
+        const j0 = Math.floor((e.y - r - y0) / res);
+        const j1 = Math.floor((e.y + r - y0) / res);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (mark[j * w + i] < level) mark[j * w + i] = level;
+      }
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d')!;
+      const img = g.createImageData(w, h);
+      for (let i = 0; i < mark.length; i++) {
+        if (!mark[i]) continue;
+        const stop = mark[i] === 2;
+        img.data[i * 4] = stop ? 120 : 77;
+        img.data[i * 4 + 1] = stop ? 230 : 163;
+        img.data[i * 4 + 2] = stop ? 160 : 255;
+        img.data[i * 4 + 3] = stop ? 110 : 75;
+      }
+      g.putImageData(img, 0, 0);
+      this.reachCache = { key, img: c, x0, y0, w: w * res, h: h * res };
+    }
+    return this.reachCache;
   }
 
   private drawOverlays(ctx: CanvasRenderingContext2D): void {
     const u = this.selected!;
     const cam = this.view.cam;
     const a = this.mode.kind === 'action' ? this.mode.a : this.previewAction;
+    const budget = moveBudget(this.b, u);
+    const empty = u.kind === 'vehicle' && !riders(this.b, u).length;
     if (!a) {
-      if (u.moveLeft >= 1) {
+      if (budget >= 1 && !empty) {
         const reach = this.reachImage(u);
         const wallNote = canBreakWalls(u) ? (u.avoidWalls ? ' · going around walls (B)' : ' · smashing walls (B)') : '';
+        const verb = u.kind === 'vehicle' ? (vehicleKind(u).air ? 'fly' : 'drive') : u.aboard && u.moveLeft < 1 ? 'get out' : 'move';
+        // A rider's square reaches from the middle of the vehicle, but getting to its edge is free.
+        const far = u.aboard ? Math.max(u.moveLeft, EXIT_STEP) : budget;
+        const going = Math.abs(speedOf(u)) > STOPPED ? `doing ${kmh(speedOf(u))}` : 'stopped';
+        const note = u.kind === 'vehicle' ? ` · ${going} · bright: it can stop there` : moveProfile(u).fly ? ' · flies over buildings' : wallNote;
         if (reach) {
           ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.size / cam.mpp, reach.size / cam.mpp);
+          ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.w / cam.mpp, reach.h / cam.mpp);
           ctx.imageSmoothingEnabled = true;
-          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, `move ${formatMeters(u.moveLeft)}${wallNote || ' · walls in the way'}`);
+          const why = u.kind === 'vehicle' ? note : verb === 'get out' ? '' : wallNote || ' · walls in the way';
+          this.square(ctx, u, Math.floor(budget), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, u.kind === 'vehicle' ? `${verb}${why}` : `${verb} ${formatMeters(far)}${why}`);
         } else {
-          this.square(ctx, u, Math.floor(u.moveLeft), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `move ${formatMeters(u.moveLeft)}${moveProfile(u).fly ? ' · flies over buildings' : wallNote}`);
+          this.square(ctx, u, Math.floor(budget), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${verb} ${formatMeters(far)}${note}`);
         }
       }
     } else if (a.target !== 'self') {
-      if (u.moveLeft >= 1) this.square(ctx, u, Math.floor(u.moveLeft) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, `reach (move + ${a.label})`);
+      if (budget >= 1) this.square(ctx, u, Math.floor(budget) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, `reach (move + ${a.label})`);
       this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, `${a.label} · ${formatMeters(a.range)}${a.kind === 'ranged' ? ' · needs line of sight' : ''}`);
     }
     if (!this.hover || this.hoverUnit()) return;
@@ -429,6 +548,10 @@ export class BattleScreen implements Scene {
       ctx.fillStyle = ok ? 'rgba(130,195,255,0.18)' : 'rgba(255,90,90,0.15)';
       ctx.fillRect(cam.sx(cx), cam.sy(cy), size / cam.mpp, size / cam.mpp);
       const to = center(m.dest);
+      // Where the vehicle would end up, all of it.
+      if (u.kind === 'vehicle' && m.facing !== undefined) {
+        drawVehicle(ctx, cam.sx(to.x), cam.sy(to.y), { ...this.vehicleStyle(u, { ...this.disp(u)!, facing: m.facing }), alpha: 0.5 });
+      }
       const pts = m.route ? m.route.path.map(center) : [center(u), to];
       ctx.strokeStyle = ok ? 'rgba(200,230,255,0.9)' : 'rgba(255,120,120,0.9)';
       ctx.lineWidth = 2;
@@ -463,7 +586,8 @@ export class BattleScreen implements Scene {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const breaks = m.route?.breaks.length ?? 0;
-      const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}` : m.err ?? '…';
+      const arrive = m.speed === undefined ? '' : Math.abs(m.speed) <= STOPPED ? ' · stops there' : ` · still doing ${kmh(m.speed)}`;
+      const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}${arrive}` : m.err ?? '…';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
       ctx.strokeText(text, cam.sx(to.x) + 10, cam.sy(to.y));
@@ -472,7 +596,11 @@ export class BattleScreen implements Scene {
       const p = this.view.snap(this.hover.wx, this.hover.wy);
       const R = a.radius ?? 1;
       const leaves = a.element ? ` · leaves ${FIELD_INFO[FIELD_OF[a.element]].name.toLowerCase()}` : '';
-      const caught = this.b.units.filter((o) => o.kind === 'civilian' && this.shown(o) && Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) <= R).length;
+      const caught = this.b.units.filter((o) => {
+        if (o.kind !== 'civilian' || Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) > R) return false;
+        const v = vehicleOf(this.b, o);
+        return v ? !o.down && this.shown(v) : this.shown(o);
+      }).length;
       const warn = caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : '';
       this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * R + 1)}${leaves}${warn}`);
     }
@@ -484,15 +612,22 @@ export class BattleScreen implements Scene {
    * on the spot before searching (no route and no error till then), as long
    * searches would make sweeping the pointer across the map stutter.
    */
-  private moveInfo(p: PointerInfo, preview = false): { dest: P; route: PathResult | null; err: string | null } | null {
+  private moveInfo(p: PointerInfo, preview = false): { dest: P; route: PathResult | null; err: string | null; facing?: number; speed?: number } | null {
     const u = this.selected;
-    if (!u || u.moveLeft < 1) return null;
-    const R = Math.floor(u.moveLeft);
+    if (!u || moveBudget(this.b, u) < 1) return null;
+    const R = Math.floor(moveBudget(this.b, u));
     const s = this.view.snap(p.wx, p.wy);
     const dest = { x: Math.max(u.x - R, Math.min(u.x + R, s.x)), y: Math.max(u.y - R, Math.min(u.y + R, s.y)) };
     if (dest.x === u.x && dest.y === u.y) return null;
-    const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}`;
+    const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}:${this.arrival}`;
     if (this.moveCache?.key === key) return this.moveCache;
+    if (u.kind === 'vehicle') {
+      // Only as far, and as sharply, as how it's going now allows; and it ends up going however fast it does.
+      const drive = riders(this.b, u).length ? (routeTo(this.b, u, dest, this.arrival) as DriveRoute | null) : null;
+      const err = drive ? null : riders(this.b, u).length ? "Can't get there this round" : 'Nobody aboard to drive it';
+      this.moveCache = { key, dest: drive?.at ?? dest, route: drive, err, facing: drive?.end.h, speed: drive?.end.v };
+      return this.moveCache;
+    }
     let err = standError(this.b, u, dest.x, dest.y);
     if (!err && preview && u.moveLeft > LONG_MOVE && !moveProfile(u).fly) {
       const now = performance.now();
@@ -518,7 +653,20 @@ export class BattleScreen implements Scene {
       const r = c.members.length > 1 ? 18 : c.members[0].r + 3;
       if (Math.hypot(c.sx - sx, c.sy - sy) <= r) return c;
     }
+    // Vehicles are under everyone else.
+    for (const v of [...this.vehicles].reverse()) {
+      if (onVehicle(sx, sy, v.sx, v.sy, v.style)) return { sx: v.sx, sy: v.sy, members: [{ u: v.u, sx: v.sx, sy: v.sy, r: Math.max(12, v.style.len / 2) }] };
+    }
     return null;
+  }
+
+  /** Can the selected unit get into `v` this turn? Cached until the battle changes. */
+  private canBoard(v: Unit): boolean {
+    const u = this.selected;
+    if (!u || u.team !== 0 || u.kind === 'vehicle' || !this.canPlay() || boardError(this.b, u, v)) return false;
+    const key = `${u.id}:${v.id}:${this.b.version}:${u.moveLeft}`;
+    if (this.boardCache?.key !== key) this.boardCache = { key, ok: !!boardingSpot(this.b, u, v) };
+    return this.boardCache.ok;
   }
 
   private hoverUnit(): Unit | null {
@@ -553,6 +701,22 @@ export class BattleScreen implements Scene {
     const u = this.selected;
     const mine = u && u.team === 0 && this.canPlay();
 
+    // Click a vehicle to get in, or to drive the one you're in.
+    if (target?.kind === 'vehicle' && mine && this.mode.kind === 'move') {
+      if (this.canBoard(target)) {
+        void this.perform(() => board(this.b, u, target));
+        return;
+      }
+      if (u.aboard === target.id || target.team === 0 || u.kind === 'vehicle') {
+        this.select(target);
+        return;
+      }
+    }
+    if (target && u?.kind === 'vehicle') {
+      this.select(target);
+      return;
+    }
+
     if (this.mode.kind === 'action' && mine) {
       const a = this.mode.a;
       const cx = Math.floor(p.wx);
@@ -584,7 +748,7 @@ export class BattleScreen implements Scene {
         return;
       }
       // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
-      const R = Math.floor(u.moveLeft);
+      const R = Math.floor(moveBudget(this.b, u));
       const spot = m.err?.startsWith('No route') ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
       const route = spot && routeTo(this.b, u, spot);
       if (!spot || !route) {
@@ -643,6 +807,10 @@ export class BattleScreen implements Scene {
       void this.fitAll();
       return true;
     }
+    if ((e.key === 'v' || e.key === 'V') && this.selected?.kind === 'vehicle') {
+      this.toggleArrival();
+      return true;
+    }
     if (e.key === 'b' || e.key === 'B') {
       if (this.selected && canBreakWalls(this.selected)) {
         this.toggleSmashWalls(this.selected);
@@ -662,7 +830,7 @@ export class BattleScreen implements Scene {
   }
 
   private selectNext(): void {
-    const mine = this.b.units.filter((u) => u.team === 0 && !u.down);
+    const mine = this.b.units.filter((u) => u.team === 0 && !u.down && (u.kind !== 'vehicle' || riders(this.b, u).length));
     if (!mine.length) return;
     const ready = mine.filter((u) => !u.acted || u.moveLeft >= 1);
     const list = ready.length ? ready : mine;
@@ -678,7 +846,7 @@ export class BattleScreen implements Scene {
     const sy = cam.sy(u.y);
     const onScreen = sx > 60 && sy > 60 && sx < cam.w - 60 && sy < cam.h - 60;
     // Frame the unit with its movement square visible.
-    const R = Math.max(4, u.moveLeft);
+    const R = Math.max(4, moveBudget(this.b, u));
     const want = this.view.fitPoints([{ x: u.x - R, y: u.y - R }, { x: u.x + R, y: u.y + R }], 120, 1 / 40);
     if (onScreen && cam.mpp < want.mpp * 3 && cam.mpp > want.mpp / 6) return;
     await this.view.flyTo(want, { maxMs: 1300 });
@@ -825,17 +993,31 @@ export class BattleScreen implements Scene {
           if (text) this.appendLog(text);
           break;
         }
+        case 'board': {
+          const d = snap.get(e.id);
+          const v = unitById(this.b, e.vehicleId);
+          if (!d || !v) break;
+          d.aboard = true;
+          if (this.seen(v, snap.get(v.id))) this.view.addEffect(floatText(center(v), 'In', '#cfe6ff', 13, 900, 20));
+          break;
+        }
         case 'move':
-        case 'knockback': {
+        case 'knockback':
+        case 'alight': {
           const u = unitById(this.b, e.id);
           const d = snap.get(e.id);
           if (!u || !d) break;
+          if (e.t === 'alight') {
+            d.aboard = false;
+            d.x = e.from.x;
+            d.y = e.from.y;
+          }
           if (!this.seen(u, d)) {
             d.x = e.to.x;
             d.y = e.to.y;
             break;
           }
-          const pts = e.t === 'move' && e.path ? e.path : [e.from, e.to];
+          const pts = e.t !== 'knockback' && e.path ? e.path : [e.from, e.to];
           const wpts = pts.map(center);
           await this.frame(wpts, e.t === 'knockback' ? 1 / 8 : 1 / 25);
           const lens = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y));
@@ -848,6 +1030,8 @@ export class BattleScreen implements Scene {
                 const k = lens[i] ? Math.min(1, along / lens[i]) : 1;
                 d.x = pts[i].x + (pts[i + 1].x - pts[i].x) * k;
                 d.y = pts[i].y + (pts[i + 1].y - pts[i].y) * k;
+                // Vehicles turn to follow the road.
+                if (u.kind === 'vehicle' && e.t === 'move' && lens[i]) d.facing = Math.atan2(pts[i + 1].y - pts[i].y, pts[i + 1].x - pts[i].x);
                 return;
               }
               along -= lens[i];
@@ -925,7 +1109,7 @@ export class BattleScreen implements Scene {
           if (!this.seen(u, d)) break;
           const p = center(d);
           if (e.dodged) {
-            this.view.addEffect(floatText(p, 'DODGE', '#cfe3ff', 16));
+            this.view.addEffect(floatText(p, u.kind === 'vehicle' ? 'MISS' : 'DODGE', '#cfe3ff', 16));
           } else {
             const tag = `${e.ambush ? 'AMBUSH ' : ''}${e.crit ? 'CRIT ' : ''}`;
             this.view.addEffect(floatText(p, `${tag}${formatNum(e.amount)}`, e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
@@ -1001,7 +1185,7 @@ export class BattleScreen implements Scene {
             this.view.addEffect(floatText(p, 'SAFE', '#8affb0', 15, 1400, 44));
             await this.wait(250);
           } else if (show) {
-            const what = u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : u.kind === 'civilian' ? 'HURT' : 'DOWN';
+            const what = u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : u.kind === 'vehicle' ? 'WRECKED' : u.kind === 'civilian' ? 'HURT' : 'DOWN';
             this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
             this.view.addEffect(floatText(p, what, '#ff9a9a', 15, 1400, 44));
             await this.wait(250);
@@ -1011,7 +1195,7 @@ export class BattleScreen implements Scene {
         case 'spawn': {
           const u = unitById(this.b, e.id);
           if (!u) break;
-          snap.set(u.id, { x: u.x, y: u.y, health: u.health, down: false, hidden: false, vis: this.seen(u, undefined) });
+          snap.set(u.id, { x: u.x, y: u.y, health: u.health, down: false, hidden: false, vis: this.seen(u, undefined), aboard: false });
           this.view.addEffect(ring(center(u), 2, unitColor(u), 700));
           await this.wait(90);
           break;
@@ -1116,16 +1300,22 @@ export class BattleScreen implements Scene {
     this.updateZoomBar();
 
     clear(this.els.squad).append(h('div', { class: 'panel-title' }, 'Squad'));
-    for (const u of b.units.filter((x) => x.team === 0 && !x.down)) {
-      const row = h(
+    const row = (u: Unit, rider: boolean) => {
+      const vehicle = u.kind === 'vehicle';
+      const spent = vehicle ? u.moveLeft < 1 || !riders(b, u).length : u.acted && moveBudget(b, u) < 1;
+      return h(
         'div',
-        { class: `squad-row${u === this.selected ? ' sel' : ''}${u.acted && u.moveLeft < 1 ? ' spent' : ''}${u.kind === 'minion' || u.kind === 'turret' ? ' minor' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
-        h('span', { class: 'sym', style: { color: unitColor(u) } }, classSymbol(u)),
+        { class: `squad-row${u === this.selected ? ' sel' : ''}${spent ? ' spent' : ''}${u.kind === 'minion' || u.kind === 'turret' ? ' minor' : ''}${rider ? ' rider' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
+        h('span', { class: 'sym', style: { color: vehicle ? TEAM_COLORS[0] : unitColor(u) } }, rider ? '↳' : classSymbol(u)),
         h('span', { class: 'nm' }, u.name),
         hpBar(u.health),
-        h('span', { class: 'flags', title: 'Move left / can act' }, u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●'),
+        h('span', { class: 'flags', title: vehicle ? 'Can drive' : 'Move left / can act' }, vehicle ? (spent ? '·' : '➤') : [u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●']),
       );
-      this.els.squad.append(row);
+    };
+    // Whoever is riding in a vehicle is listed under it.
+    for (const u of b.units.filter((x) => x.team === 0 && !x.down && !x.aboard)) {
+      this.els.squad.append(row(u, false));
+      if (u.kind === 'vehicle') for (const r of riders(b, u)) this.els.squad.append(row(r, true));
     }
     this.renderPanel();
   }
@@ -1135,6 +1325,10 @@ export class BattleScreen implements Scene {
     const u = this.selected;
     if (!u || u.down) {
       p.append(h('div', { class: 'muted' }, 'Select a unit. Click ground to move, click an enemy to attack. Scroll to zoom through scales; 1–6 jump to a grid level.'));
+      return;
+    }
+    if (u.kind === 'vehicle') {
+      this.vehiclePanel(p, u);
       return;
     }
     const st = unitStats(u);
@@ -1170,6 +1364,18 @@ export class BattleScreen implements Scene {
     p.append(
       h('div', { class: 'small stats' }, `Move ${formatMeters(u.moveLeft)} / ${formatMeters(st.move)} · Vision ${formatMeters(st.vision)} · Dodge ${Math.round(st.dodge * 100)}% · Crit ${Math.round(st.crit * 100)}%`),
     );
+    const v = vehicleOf(this.b, u);
+    const fast = !!v && Math.abs(speedOf(v)) > SAFE_EXIT;
+    if (v && fast) {
+      const risk = jumpRisk(v);
+      p.append(
+        h('div', { class: 'hint bad' }, `Riding in ${v.name} at ${kmh(speedOf(v))}: too fast to step out. Jumping would throw you about ${formatMeters(risk.dist)} and do about ${formatNum(risk.hurt)} damage (you have ${formatNum(hpOf(u))}). Slow it to a stop first.`),
+      );
+    } else if (v) {
+      p.append(
+        h('div', { class: 'hint' }, `Riding in ${v.name}. ${u.moveLeft >= 1 ? 'Click ground to get out and go on foot, or select it and drive.' : `No movement left this turn, but you can step out (${formatMeters(EXIT_STEP)}) and still act.`} Attacking gets you out first.`),
+      );
+    }
     const actions = h('div', { class: 'actions' });
     for (const a of actionsFor(this.b, u)) {
       const active = this.mode.kind === 'action' && this.mode.a.id === a.id;
@@ -1208,10 +1414,82 @@ export class BattleScreen implements Scene {
         ),
       );
     }
-    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && u.moveLeft < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
+    if (v && fast) {
+      actions.append(h('button', { class: 'act danger', disabled: !this.canPlay(), title: `Jump out of ${theVehicle(v)} at ${kmh(speedOf(v))}`, onclick: () => void this.perform(() => jumpOut(this.b, u)) }, h('span', null, 'Jump out')));
+    } else if (v) {
+      actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: `Step out of ${theVehicle(v)} onto the nearest free spot`, onclick: () => void this.perform(() => getOut(this.b, u)) }, h('span', null, 'Get out')));
+    } else {
+      // Vehicles within reach, to get into.
+      for (const o of this.b.units) {
+        if (o.kind !== 'vehicle' || o.down || (o.team !== 0 && riders(this.b, o).length) || !this.canBoard(o)) continue;
+        actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: `Get into ${theVehicle(o)} (uses the rest of this turn's movement)`, onclick: () => void this.perform(() => board(this.b, u, o)) }, h('span', null, `Get in ${o.name}`)));
+      }
+    }
+    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && moveBudget(this.b, u) < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
     p.append(actions);
     if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
     else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
+  }
+
+  /** A vehicle: what it is, how fast, and who's in it. */
+  private vehiclePanel(p: HTMLElement, u: Unit): void {
+    const k = vehicleKind(u);
+    const st = unitStats(u);
+    const mine = u.team === 0;
+    const inside = riders(this.b, u);
+    // You can see who's in your own vehicles, and who was locked in the one the villains are after.
+    const known = mine || u.team === 2;
+    p.append(
+      h(
+        'div',
+        { class: 'unit-head' },
+        h('span', { class: 'sym big', style: { color: TEAM_COLORS[u.team] } }, k.icon),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
+        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
+      ),
+      h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${u.wear ? `${Math.round(handling(u).kmh)} km/h, worn from ${k.kmh}` : `${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round)`} · ${k.seats} seats · armour ${k.armour}`),
+      h('div', { class: 'muted small' }, k.desc),
+    );
+    if (hardToHit(u)) p.append(h('div', { class: 'small' }, hardToHit(u)));
+    if (wearNote(u)) p.append(h('div', { class: 'small bad' }, wearNote(u)));
+    // Too fast to stop or turn before it hits something: every way it could go ends in a crash.
+    if (mine && inside.length && u.moveLeft >= 1 && !driveOptions(this.b, u).ends.length) {
+      p.append(h('div', { class: 'small bad' }, `Going too fast to stop or turn before it hits something: whatever you do, it crashes this round. Jump, or brace for it.`));
+    }
+    if (known && inside.length) {
+      p.append(h('div', { class: 'small' }, `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}.`));
+    }
+    if (!mine) return;
+    const actions = h('div', { class: 'actions' });
+    const fast = Math.abs(speedOf(u)) > SAFE_EXIT;
+    const risk = jumpRisk(u);
+    for (const r of inside) {
+      actions.append(
+        fast
+          ? h('button', { class: 'act danger', disabled: !this.canPlay(), title: `${r.name} jumps out at ${kmh(speedOf(u))}: thrown about ${formatMeters(risk.dist)}, about ${formatNum(risk.hurt)} damage (has ${formatNum(hpOf(r))})`, onclick: () => void this.perform(() => jumpOut(this.b, r)) }, h('span', null, `${r.name}: jump out`))
+          : h('button', { class: 'act', disabled: !this.canPlay(), title: `${r.name} steps out onto the nearest free spot`, onclick: () => void this.perform(() => getOut(this.b, r)) }, h('span', null, `${r.name}: get out`)),
+      );
+    }
+    if (inside.length) {
+      actions.append(
+        h('button', { class: 'act ghost', disabled: !this.canPlay(), title: 'Where it could end up either way: arriving as slowly or as fast as it can get there (shortcut: V)', onclick: () => this.toggleArrival() }, h('span', null, this.arrival === 'slow' ? 'Arrive: slowest' : 'Arrive: fastest'), h('small', null, 'V')),
+        h('button', { class: 'act ghost', disabled: !this.canPlay() || u.moveLeft < 1, title: 'Drive toward the fight', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'),
+      );
+    }
+    p.append(actions);
+    const going = Math.abs(speedOf(u)) > STOPPED;
+    p.append(
+      h('div', { class: 'hint' }, inside.length
+        ? `Click ground to ${k.air ? 'fly' : 'drive'} there: it can only speed up, slow down and turn so much in a round, so where it can get to depends on how it's going now. ${going ? `If you don't, it carries straight on at ${kmh(speedOf(u))}. ` : ''}Anyone inside rides along; nobody can get in or out above ${kmh(SAFE_EXIT)} without jumping.`
+        : going ? `Nobody at the wheel: it'll roll on at ${kmh(speedOf(u))} until it stops or hits something.` : 'Nobody aboard to drive it. Select someone and click it to get in.'),
+    );
+  }
+
+  private toggleArrival(): void {
+    this.arrival = this.arrival === 'slow' ? 'fast' : 'slow';
+    this.renderHud();
+    this.updateTip();
+    this.view.requestRender();
   }
 
   private toggleSmashWalls(u: Unit): void {
@@ -1224,7 +1502,7 @@ export class BattleScreen implements Scene {
 
   private chooseAction(u: Unit, a: ActionDef): void {
     if (a.target === 'self') {
-      void this.perform(() => doAction(this.b, u, a, {}));
+      void this.perform(() => approachAndAct(this.b, u, a, {}));
       return;
     }
     this.mode = this.mode.kind === 'action' && this.mode.a.id === a.id ? { kind: 'move' } : { kind: 'action', a };
@@ -1289,6 +1567,22 @@ export class BattleScreen implements Scene {
       h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])),
       h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
     ];
+    if (u.kind === 'vehicle') {
+      const k = vehicleKind(u);
+      const inside = riders(this.b, u);
+      lines.push(h('div', { class: 'muted small' }, `${speedNote(u)} · ${inside.length}/${k.seats} seats taken`));
+      if (hardToHit(u)) lines.push(h('div', { class: 'small' }, hardToHit(u)));
+      if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
+      if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}` : 'Empty'));
+      const sel = this.selected;
+      if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
+        if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, `Click: ${sel.name} gets in`));
+        else if (sel.kind !== 'vehicle' && !boardError(this.b, sel, u)) lines.push(h('div', { class: 'hint' }, `Out of ${sel.name}'s reach this turn`));
+      }
+      clear(tip).append(...lines);
+      place();
+      return;
+    }
     const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
     if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
     else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
@@ -1314,6 +1608,26 @@ export class BattleScreen implements Scene {
   }
 }
 
+/** How often attacks miss it at the speed it's going, if they do. */
+function hardToHit(u: Unit): string {
+  const shot = evasion(u, 'ranged');
+  if (shot < 0.05) return '';
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  return `Hard to hit at this speed: ${pct(shot)} of shots from half a weapon's range miss it (${pct(evasion(u, 'ranged', 0, 1))} from its full range, fewer from closer in), and ${pct(evasion(u, 'melee'))} of blows. Fewer for a Thinker; Heaven attacks never miss.`;
+}
+
+/** How shot up it is, if it is. */
+function wearNote(u: Unit): string {
+  return u.wear ? `Shot up: down to ${Math.round(running(u) * 100)}% of its top speed, and slower to pull away and corner. The garage can fix it.` : '';
+}
+
+/** "Stopped", or "Doing 54 km/h, 14 m to stop". */
+function speedNote(u: Unit): string {
+  const s = speedOf(u);
+  if (Math.abs(s) <= STOPPED) return 'Stopped';
+  return `Doing ${kmh(s)}${s < 0 ? ' in reverse' : ''}, ${formatMeters(stoppingDistance(handling(u), s))} to stop`;
+}
+
 function hasS(u: Unit, k: Status['kind']): boolean {
   return u.statuses.some((s) => s.kind === k);
 }
@@ -1325,7 +1639,7 @@ function hpBar(frac: number, big = false): HTMLElement {
 }
 
 function unitSummary(u: Unit): string {
-  const kind = u.kind === 'hero' ? 'cape' : u.kind === 'mook' ? 'unpowered human' : u.kind;
+  const kind = u.kind === 'hero' ? 'cape' : u.kind === 'mook' ? 'unpowered human' : u.kind === 'vehicle' ? vehicleKind(u).noun : u.kind;
   const state = [u.breaker ? 'breaker state' : '', u.changed ? 'changed form' : '', u.mimic ? `mimicking ${u.mimic.cls}` : ''].filter(Boolean).join(', ');
   return `${kind}${state ? ` · ${state}` : ''}`;
 }

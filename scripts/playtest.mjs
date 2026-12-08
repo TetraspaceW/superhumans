@@ -4,7 +4,8 @@
 // underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
 // from street level out to the whole city, and along a river), hire (the hire board, the armoury, dragging kit between
 // people, and a hired badass and a cape in body armour in a fight), heist (a crew caught robbing a bank, with
-// hostages, played out on Auto).
+// hostages, played out on Auto), convoy (the garage, picking vehicles to deploy, swapping from the helicopter to the
+// car, driving, and an armoured-car hijacking played out on Auto).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -704,6 +705,167 @@ if (scenario === 'heist') {
   await shot('end');
   console.log(await page.evaluate(() => [...document.querySelectorAll('.log > div')].map((d) => d.textContent).join('\n')));
   console.log('modal:', await page.evaluate(() => document.querySelector('.modal')?.textContent?.slice(0, 500)));
+}
+
+if (scenario === 'convoy') {
+  await newGame();
+  // The garage: buy a helicopter alongside the starter car.
+  await page.evaluate(() => { window.__sh.campaign().renown = 400; });
+  await clickText('button', 'Garage');
+  await sleep(500);
+  await shot('garage');
+  await clickText('button', 'Buy · ◆ 150');
+  await sleep(400);
+  await shot('garage-bought');
+  await clickText('button', 'Close');
+  // The deploy dialog picks vehicles to seat the squad.
+  const job = await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.length >= 2) ?? c.sightings.find((x) => x.kind === 'threat');
+    s.found = true;
+    const p = sh.stage(s, 'armoured-car');
+    c.roster.push(sh.hero(3, 'Blaster'), sh.human().hero, sh.human().hero);
+    return { id: s.id, at: p.at, desc: s.threat.desc, crew: s.threat.members.map((m) => `${m.name}: ${m.powers.map((x) => `${x.cls} ${x.rating}`).join(', ')}`) };
+  });
+  console.log('job', job);
+  await page.evaluate((id) => window.__sh.screen().select(window.__sh.campaign().sightings.find((s) => s.id === id), false), job.id);
+  await sleep(300);
+  await clickText('button', 'Deploy squad');
+  await sleep(500);
+  await shot('deploy-vehicles');
+  // Take the car as well as the helicopter that the dialog picked.
+  await page.evaluate(() => [...document.querySelectorAll('.modal .pick')].find((p) => p.querySelector('b')?.textContent === 'Car')?.click());
+  await sleep(300);
+  await shot('deploy-both');
+  await clickText('.modal button', 'Deploy');
+  await sleep(5000);
+  await shot('opening');
+  const fit = async (pts, pad = 140, mpp = 1 / 30) => {
+    await page.evaluate((p, pad, mpp) => window.__sh.view.flyTo(window.__sh.view.fitPoints(p, pad, mpp), { maxMs: 600 }), pts, pad, mpp);
+    await sleep(900);
+  };
+  await sleep(2500);
+  const scene = await page.evaluate(() => { const b = window.__sh.screen().b; const v = b.units.find((u) => u.id === b.scene.prize); return { x: v.x, y: v.y, health: v.health }; });
+  console.log('armoured car at the start', scene);
+  await fit([{ x: scene.x - 14, y: scene.y - 14 }, { x: scene.x + 14, y: scene.y + 14 }], 120, 1 / 40);
+  const tipAt = await page.evaluate((p) => { const cam = window.__sh.view.cam; return { x: cam.sx(p.x + 0.5), y: cam.sy(p.y + 0.5) }; }, scene);
+  await page.mouse.move(tipAt.x, tipAt.y);
+  await sleep(400);
+  await shot('armoured-car-scene');
+  await page.mouse.move(5, 450);
+  const convoy = await page.evaluate(() => window.__sh.screen().b.units.filter((u) => u.kind === 'vehicle').map((u) => ({ id: u.id, name: u.name, team: u.team, x: u.x, y: u.y })));
+  console.log('vehicles', convoy);
+  const ours = convoy.filter((v) => v.team === 0);
+  await fit(ours.flatMap((v) => [{ x: v.x - 12, y: v.y - 12 }, { x: v.x + 12, y: v.y + 12 }]), 200, 1 / 30);
+  await shot('convoy-closeup');
+  // Everyone came in the helicopter. Move two of them over to the car by clicking it.
+  for (let i = 0; i < 2; i++) {
+    const pos = await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const b = scr.b;
+      const heli = b.units.find((u) => u.kind === 'vehicle' && u.model === 'helicopter');
+      const car = b.units.find((u) => u.kind === 'vehicle' && u.model === 'car');
+      const rider = b.units.find((u) => u.aboard === heli.id);
+      scr.select(rider);
+      scr.view.requestRender();
+      const cam = window.__sh.view.cam;
+      return { x: cam.sx(car.x + 0.5), y: cam.sy(car.y + 0.5), rider: rider.name };
+    });
+    await sleep(300);
+    await page.mouse.move(pos.x, pos.y);
+    await sleep(400);
+    if (i === 0) await shot('hover-car-to-board');
+    await page.mouse.click(pos.x, pos.y);
+    await sleep(2500);
+    console.log('boarded?', pos.rider, await page.evaluate((name) => { const b = window.__sh.screen().b; const u = b.units.find((x) => x.name === name); return u.aboard && b.units.find((v) => v.id === u.aboard).name; }, pos.rider));
+  }
+  await shot('switched-vehicles');
+  // Select the car and hover somewhere it could drive.
+  const hover = await page.evaluate(() => {
+    const scr = window.__sh.screen();
+    const car = scr.b.units.find((u) => u.kind === 'vehicle' && u.team === 0 && u.model === 'car');
+    scr.select(car);
+    // Up the street it's parked on: from a standstill it can't get far in a round.
+    const to = { x: car.x + Math.cos(car.facing ?? 0) * 20, y: car.y + Math.sin(car.facing ?? 0) * 20 };
+    const cam = window.__sh.view.cam;
+    return { car, to };
+  });
+  await fit([{ x: hover.car.x - 40, y: hover.car.y - 40 }, { x: hover.car.x + 40, y: hover.car.y + 40 }], 80, 1 / 10);
+  const at = await page.evaluate((to) => { const cam = window.__sh.view.cam; return { x: cam.sx(to.x), y: cam.sy(to.y) }; }, hover.to);
+  await page.mouse.move(at.x, at.y);
+  await sleep(500);
+  await shot('car-drive-preview');
+  await page.evaluate(() => (window.__sh.view.speed = 4));
+  const idle = async () => {
+    for (let i = 0; i < 300; i++) {
+      const done = await page.evaluate(() => { const s = window.__sh.screen(); return !s || !s.busy; });
+      if (done) return;
+      await sleep(150);
+    }
+    console.log('!! timed out waiting for idle');
+  };
+  // Play it out on Auto: vehicles drive, riders get out when there's something to do.
+  for (let turn = 0; turn < 12; turn++) {
+    const over = await page.evaluate(() => { const s = window.__sh.screen(); return !s || s.ended; });
+    if (over) break;
+    const ids = await page.evaluate(() => {
+      const b = window.__sh.screen().b;
+      const order = (u) => (u.aboard ? 0 : u.kind === 'vehicle' ? 1 : 2);
+      return b.units.filter((u) => u.team === 0 && !u.down).sort((x, y) => order(x) - order(y)).map((u) => u.id);
+    });
+    for (const id of [...ids, ...ids]) {
+      await page.evaluate((id) => {
+        const scr = window.__sh.screen();
+        const u = scr.b.units.find((x) => x.id === id);
+        if (!u || u.down || scr.ended) return;
+        scr.select(u);
+        [...document.querySelectorAll('button')].find((b) => b.textContent === 'Auto' && !b.disabled)?.click();
+      }, id);
+      await sleep(150);
+      await idle();
+    }
+    if (turn === 0) {
+      const sel = await page.evaluate(() => { const scr = window.__sh.screen(); const v = scr.b.units.find((u) => u.kind === 'vehicle' && u.team === 0 && !u.down); scr.select(v); return v && { x: v.x, y: v.y }; });
+      if (sel) await fit([{ x: sel.x - 60, y: sel.y - 60 }, { x: sel.x + 60, y: sel.y + 60 }], 100, 1 / 10);
+      await shot('after-first-drive');
+    }
+    await page.evaluate(() => { const s = window.__sh.screen(); if (s && !s.ended) void s.endTurn(); });
+    await sleep(300);
+    await idle();
+    if (await page.evaluate(() => !window.__sh.screen() || window.__sh.screen().ended)) break;
+    // Once something is moving, where it can get to next is a fan ahead of it.
+    const going = await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const v = scr.b.units.find((u) => u.kind === 'vehicle' && u.team === 0 && !u.down && Math.abs(u.speed ?? 0) > 3 && scr.b.units.some((r) => r.aboard === u.id));
+      if (!v) return null;
+      scr.select(v);
+      return { x: v.x, y: v.y, speed: v.speed, model: v.model };
+    });
+    if (going) {
+      console.log('moving', going);
+      await fit([{ x: going.x - 150, y: going.y - 150 }, { x: going.x + 150, y: going.y + 150 }], 60, 1 / 3);
+      await shot(`turn${turn + 1}-moving-reach`);
+    }
+    const pts = await page.evaluate(() => {
+      const b = window.__sh.screen()?.b;
+      return b && b.units.filter((u) => !u.down && (u.team === 0 || u.kind === 'vehicle')).map((u) => ({ x: u.x, y: u.y })).concat([{ x: b.scene.x, y: b.scene.y }]);
+    });
+    if (!pts) break;
+    await fit(pts, 140, 1 / 25);
+    await shot(`turn${turn + 1}`);
+  }
+  const log = await page.evaluate(() => [...document.querySelectorAll('.log > div')].map((d) => d.textContent).join('\n'));
+  const prize = await page.evaluate(() => { const b = window.__sh.screen()?.b; const v = b?.units.find((u) => u.id === b.scene.prize); return v && { x: v.x, y: v.y, down: v.down, safe: v.safe, health: v.health }; });
+  console.log('armoured car', prize);
+  if (prize) {
+    await fit([{ x: prize.x - 20, y: prize.y - 20 }, { x: prize.x + 20, y: prize.y + 20 }], 120, 1 / 40);
+    await shot('armoured-car');
+  }
+  await sleep(2000);
+  await shot('end');
+  console.log(log);
+  console.log('modal:', await page.evaluate(() => document.querySelector('.modal')?.textContent?.slice(0, 600)));
 }
 
 await browser.close();
