@@ -3,6 +3,7 @@ import { CLASS_INFO, RATING_LABELS, type Power } from '../core/powers';
 import { GEAR, GEAR_TYPES, gearCost, gearKind, gearPower, heroTier, type Hero } from '../core/generate';
 import { GRID_LEVELS, ROUND_SECONDS, formatMeters, moveRange } from '../core/scale';
 import { FOR_SALE, VEHICLES, vehicleSpeed, type VehicleKind } from '../core/vehicles';
+import { runningAt } from '../battle/rules';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { assignedLead } from '../campaign/arcs';
@@ -49,8 +50,10 @@ const vehicleStats = (k: VehicleKind): string =>
   `${formatMeters(vehicleSpeed(k))} a round (${k.kmh} km/h) · ${k.seats} seats · armour ${k.armour}${k.air ? ' · flies' : ''}`;
 
 /** A vehicle's condition, or null if it's good as new. */
-const dents = (v: OwnedVehicle): HTMLElement | null =>
-  v.health === undefined ? null : h('span', { class: 'cond hurt' }, `damaged · ${Math.round(v.health * 100)}%`);
+const dents = (v: OwnedVehicle): HTMLElement | null => {
+  const notes = [v.health !== undefined ? `damaged · ${Math.round(v.health * 100)}%` : '', v.wear ? `running at ${Math.round(runningAt(v.wear) * 100)}%` : ''];
+  return v.health === undefined && !v.wear ? null : h('span', { class: 'cond hurt' }, notes.filter(Boolean).join(' · '));
+};
 
 const formatTypeCount = (n: GearCount): string =>
   n.total === 0 ? '0 owned' : n.unequipped ? `${n.total} owned · ${n.unequipped} unequipped` : `${n.total} owned · all equipped`;
@@ -845,7 +848,7 @@ export class HubScreen implements Scene {
           'div',
           { class: 'muted' },
           `A round is about ${ROUND_SECONDS} seconds: long enough to run ${formatMeters(moveRange(0))} flat out. Vehicles get the squad to the fight far faster than that `
-            + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Capes with real movement powers soon outpace all of them. A damaged vehicle is patched up a quarter a day; a wrecked one is gone.",
+            + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Capes with real movement powers soon outpace all of them. Shot up, a vehicle runs slower; the garage patches up the damage a quarter a day. A wrecked one is gone.",
         ),
         h('div', { class: 'list-head' }, `Your vehicles (${this.c.vehicles.length})`),
         this.c.vehicles.length

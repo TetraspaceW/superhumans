@@ -118,7 +118,8 @@ export function unitStats(u: Unit): Stats {
     move: u.kind === 'turret' ? 0 : S.moveRange(moveRating),
     vision: S.visionRange(best.Thinker),
     signature: S.signatureRange(maxRating),
-    dodge: 0.03 * Math.max(best.Mover, best.Thinker),
+    // Thinkers see it coming; Movers are quick enough to get out of the way.
+    dodge: Math.max(0.06 * best.Mover, 0.03 * best.Thinker),
     crit: 0.04 * best.Thinker,
     aquatic: aquatic || best.Mover > 0,
   };
@@ -299,18 +300,45 @@ const TUMBLE = 7;
 
 /**
  * How likely an attack is to miss `v` because of how fast it's going. It isn't dodging: a shot has to be aimed
- * where the vehicle will be, and a punch means stepping into its path. Half of all shots miss a vehicle doing
- * LEAD m/s, half of all punches one doing STEP m/s; an area blast catches it half as often as a shot misses. A
- * Thinker reads where it's going and cuts the chance by 8% a rating, to a fifth of it at most.
+ * where the vehicle will be by the time it gets there, and a punch means stepping into its path. A shot takes
+ * about a second to reach the end of its range (the further a blaster reaches, the faster its shots), so fired
+ * from `frac` of its range it misses as often as the vehicle moves next to a MARGIN m margin of error in that
+ * time: from half its range, half of all shots miss a vehicle doing 30 m/s. Half of all blows miss one doing
+ * STEP m/s, and an area blast misses half as often as a shot from half its range. A Thinker reads where it's
+ * going and cuts the chance by 8% a rating, to a fifth of it at most.
  */
-export function evasion(v: Unit, kind: ActionKind, thinker = 0): number {
+export function evasion(v: Unit, kind: ActionKind, thinker = 0, frac = 0.5): number {
   if (v.kind !== 'vehicle') return 0;
   const s = Math.abs(speedOf(v));
-  const base = kind === 'melee' ? s / (s + STEP) : (s / (s + LEAD)) * (kind === 'aoe' ? 0.5 : 1);
+  const moved = s * (kind === 'ranged' ? frac : 0.5);
+  const base = kind === 'melee' ? s / (s + STEP) : (moved / (moved + MARGIN)) * (kind === 'aoe' ? 0.5 : 1);
   return base * Math.max(0.2, 1 - 0.08 * thinker);
 }
-const LEAD = 30;
+const MARGIN = 15;
 const STEP = 10;
+
+/**
+ * How much of its chance to dodge a target keeps against a shot fired from `frac` of the weapon's range. From half
+ * its range or more there's time to see it coming. Every ten times closer than that takes 60% off the chance, as
+ * the shot gets there that much sooner, and from within about a seventieth of its range there's none: a big
+ * blaster at what is, for it, close quarters never misses.
+ */
+export const dodgeAt = (frac: number): number => clamp(1 + 0.6 * Math.log10(2 * frac), 0, 1);
+
+/**
+ * Small arms riddle a vehicle without wrecking it. A hit takes structure off it in proportion to how big the hit
+ * is next to the whole vehicle: one worth a fifth of a car's HP takes off barely a twentieth, while anything bigger
+ * than the car all but wrecks it. The rest goes into its engine, tyres and steering, and it handles worse.
+ */
+function vehicleHit(v: Unit, amount: number): { structure: number; wear: number } {
+  const f = amount / unitStats(v).maxHp;
+  return { structure: (amount * f) / (f + SHRUG), wear: f * WEAR_PER_HIT };
+}
+const SHRUG = 0.5;
+const WEAR_PER_HIT = 0.5;
+
+/** How much of a hit this big would go into `v`'s structure, for weighing up shots at it. */
+export const structureHit = (v: Unit, amount: number): number => (v.kind === 'vehicle' ? vehicleHit(v, amount).structure : amount);
 
 /** What jumping out of `v` would do now: how far it'd throw you, and how much it'd hurt. */
 export function jumpRisk(v: Unit): { dist: number; hurt: number } {
@@ -350,11 +378,11 @@ const driveCache = new WeakMap<Unit, { key: string; opts: DriveOptions }>();
 
 /** Everywhere `v` can be when this round is over, given how it's going now. Worked out in drive.ts. */
 export function driveOptions(b: Battle, v: Unit): DriveOptions {
-  const key = `${v.x},${v.y},${v.facing},${v.speed},${b.city.hits.length},${b.city.ground.length}`;
+  const key = `${v.x},${v.y},${v.facing},${v.speed},${v.wear},${b.city.hits.length},${b.city.ground.length}`;
   const cached = driveCache.get(v);
   if (cached?.key === key) return cached.opts;
-  const k = vehicleKind(v);
-  const far = vehicleSpeed(k) + 10;
+  const k = handling(v);
+  const far = vehicleSpeed(vehicleKind(v)) + 10;
   const reach = reachOf(k, poseOf(v), k.air ? null : new Terrain(b.city, moveProfile(v), v, far));
   // Where all of it fits: open ground, dry unless it can hover over the water.
   const ground = new Terrain(b.city, { fly: false, aquatic: k.air, breakPower: 0, wheels: true }, v, far);
@@ -458,7 +486,7 @@ function distanceLeft(b: Battle, v: Unit, goal: P): (x: number, y: number) => nu
  */
 export function driveToward(b: Battle, v: Unit, goal: P, standoff: number): BattleEvent[] {
   if (v.moveLeft < 1 || !riders(b, v).length) return [];
-  const k = vehicleKind(v);
+  const k = handling(v);
   const opts = driveOptions(b, v);
   const left = distanceLeft(b, v, goal);
   const scored = opts.ends.map((e) => {
@@ -468,14 +496,34 @@ export function driveToward(b: Battle, v: Unit, goal: P, standoff: number): Batt
     return { e, score: d + 2 * over + (e.v < 0 ? 3 : 0) };
   });
   scored.sort((p, q) => p.score - q.score);
-  // Anywhere it can be left will do, rather than not driving at all: then it would carry on regardless.
+  // The best that it could still stop from next round without running into anything; failing that, anywhere it
+  // can be left, rather than not driving at all and carrying on regardless.
+  let fallback: DriveEnd | null = null;
+  let best: DriveEnd | null = null;
   for (const { e } of scored) {
     if (parkError(b, v, e.x, e.y, e.h, e.v)) continue;
-    // Already there, and stopped.
-    if (e.x === v.x && e.y === v.y && Math.abs(e.v) <= STOPPED && Math.abs(speedOf(v)) <= STOPPED) return [];
-    return driveAlong(b, v, driveVia(opts, e, e));
+    if (canStop(opts, k, e)) {
+      best = e;
+      break;
+    }
+    fallback ??= e;
   }
-  return [];
+  const e = best ?? fallback;
+  if (!e) return [];
+  // Already there, and stopped.
+  if (e.x === v.x && e.y === v.y && Math.abs(e.v) <= STOPPED && Math.abs(speedOf(v)) <= STOPPED) return [];
+  return driveAlong(b, v, driveVia(opts, e, e));
+}
+
+/** Could it brake to a stop in a straight line from end `e`, next round, without running into anything? */
+function canStop(opts: DriveOptions, k: VehicleKind, e: DriveEnd): boolean {
+  const ground = opts.reach.ground;
+  if (!ground) return true;
+  const p = opts.reach.poses[e.i];
+  const far = stoppingDistance(k, p.v) + k.length / 2;
+  const dir = Math.sign(p.v) || 1;
+  for (let d = 1; d <= far; d += 0.7) if (!ground.at(p.x + Math.cos(p.h) * d * dir, p.y + Math.sin(p.h) * d * dir)) return false;
+  return true;
 }
 
 /**
@@ -484,7 +532,7 @@ export function driveToward(b: Battle, v: Unit, goal: P, standoff: number): Batt
  * aircraft with nobody flying it comes down.
  */
 function carryOn(b: Battle, v: Unit, ev: BattleEvent[]): void {
-  const k = vehicleKind(v);
+  const k = handling(v);
   const crew = riders(b, v);
   const falls = k.air && !crew.length;
   const was = speedOf(v);
@@ -508,7 +556,9 @@ function carryOn(b: Battle, v: Unit, ev: BattleEvent[]): void {
     log(b, ev, `With nobody flying it, ${theVehicle(v)} comes down.`, v.id);
     b.actor = undefined;
     structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: bodyReach(v), square: false, dmg: CRASH_HURT * k.mass * was * was });
-    applyDamage(b, v, hpOf(v) + 1, ev);
+    v.health = 0;
+    ev.push({ t: 'damage', id: v.id, amount: hpOf(v), health: 0 });
+    knockDown(b, v, ev);
     return;
   }
   if (ride.hit) {
@@ -538,6 +588,25 @@ function momentum(b: Battle, side: (v: Unit) => boolean, ev: BattleEvent[]): voi
 }
 
 export const vehicleKind = (v: Unit): VehicleKind => VEHICLES[v.model ?? 'car'];
+
+/** Wear can't take a vehicle past this: shot to pieces, it still limps along. */
+export const WEAR_MAX = 0.9;
+
+/**
+ * How it handles now, worn as it is: with its engine, tyres and steering shot up it has a lower top speed, pulls
+ * away and corners worse, and brakes a bit worse.
+ */
+export function handling(v: Unit): VehicleKind {
+  const k = vehicleKind(v);
+  const w = v.wear ?? 0;
+  if (!w) return k;
+  return { ...k, kmh: k.kmh * runningAt(w), accel: k.accel * (1 - 0.7 * w), grip: k.grip * (1 - 0.5 * w), brake: k.brake * (1 - 0.3 * w), yaw: k.yaw * (1 - 0.5 * w) };
+}
+
+/** Top speed with this much wear, as a share of what it was new. */
+export const runningAt = (wear = 0): number => 1 - 0.6 * wear;
+/** Its top speed now, as a share of what it was new. */
+export const running = (v: Unit): number => runningAt(v.wear);
 /** "the car": what the battle log calls a vehicle. */
 export const theVehicle = (v: Unit): string => `the ${vehicleKind(v).noun}`;
 /** Who's riding in `v`. */
@@ -1158,9 +1227,22 @@ function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extr
     amount -= absorbed;
     if (shield.value <= 0) u.statuses = u.statuses.filter((s) => s !== shield);
   }
+  // A hit mostly shoots a vehicle up, rather than wrecking it.
+  const was = running(u);
+  if (u.kind === 'vehicle' && amount > 0) {
+    const hit = vehicleHit(u, amount);
+    u.wear = Math.min(WEAR_MAX, (u.wear ?? 0) + hit.wear);
+    amount = hit.structure;
+  }
   u.health -= amount / unitStats(u).maxHp;
   ev.push({ t: 'damage', id: u.id, amount, health: Math.max(0, u.health), absorbed: absorbed || undefined, ...extra });
   if (u.health <= 1e-9) knockDown(b, u, ev);
+  else if (u.kind === 'vehicle' && Math.floor((1 - running(u)) * 10) > Math.floor((1 - was) * 10)) {
+    // Every ten points off its top speed.
+    const pct = Math.round(running(u) * 100);
+    ev.push({ t: 'status', id: u.id, text: `Running at ${pct}%`, color: '#ffb27f' });
+    log(b, ev, `${capital(theVehicle(u))} is down to ${pct}% of its top speed.`, u.id);
+  }
 }
 
 function addStatus(u: Unit, s: Status): void {
@@ -1185,11 +1267,14 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   const st = unitStats(tgt);
   const el = a.element;
   const splash = opts.splash ?? false;
-  let dodge = clamp(st.dodge - 0.03 * sa.best.Thinker, 0, 0.45);
+  let dodge = clamp(st.dodge - 0.03 * sa.best.Thinker, 0, 0.6);
   if (a.kind === 'aoe') dodge *= 0.5;
+  // The closer in, the sooner the shot gets there.
+  const frac = a.kind === 'ranged' ? reachDist(att, tgt) / a.range : 0.5;
+  if (a.kind === 'ranged') dodge *= dodgeAt(frac);
   if (el === '天' || splash || hasStatus(tgt, 'stun') || inGlare(b, tgt.x, tgt.y)) dodge = 0;
   // A moving vehicle is hard to hit however stunned or lit up it is; only a Heaven attack never misses.
-  const evade = el === '天' || splash ? 0 : evasion(tgt, a.kind, sa.best.Thinker);
+  const evade = el === '天' || splash ? 0 : evasion(tgt, a.kind, sa.best.Thinker, frac);
   if (rng.chance(evade ? 1 - (1 - dodge) * (1 - evade) : dodge)) {
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
     if (evade) log(b, ev, `${att.name}'s ${a.label} misses ${theVehicle(tgt)}, doing ${kmh(speedOf(tgt))}.`, att.id, tgt.id);
@@ -1796,6 +1881,8 @@ export interface Ride {
   name: string;
   /** Damage it still has from earlier fights, as a fraction of its HP left. */
   health?: number;
+  /** How shot up it still is. */
+  wear?: number;
 }
 
 export interface BattleSetup {
@@ -1824,6 +1911,7 @@ export function createBattle(opts: BattleSetup): Battle {
   const rides = (opts.rides ?? []).map((r) => {
     const v = newUnit(b, { name: r.name, team: 0, kind: 'vehicle', model: r.model, garageId: r.id, x: 0, y: 0, powers: [] });
     v.health = r.health ?? 1;
+    if (r.wear) v.wear = r.wear;
     return v;
   });
   const sep = startSeparation(teamTier(teams[0]), teamTier(teams[1]));

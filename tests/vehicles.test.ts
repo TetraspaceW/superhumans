@@ -3,7 +3,7 @@ import { aiTurn, runUnit } from '../src/battle/ai';
 import { findPath, stepCost } from '../src/battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
-  driveOptions, driveToward, endTurn, evasion, findStandable, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
+  WEAR_MAX, dodgeAt, driveOptions, driveToward, endTurn, evasion, findStandable, handling, running, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
   occupant, reachDist, riders, routeTo, speedOf, standError, targetError, unitStats, visibleTo,
   type Ride,
 } from '../src/battle/rules';
@@ -461,30 +461,113 @@ describe('momentum', () => {
     expect(evasion(moving('vtol', 250).v, 'ranged')).toBeGreaterThan(0.85);
   });
 
-  it('so shots miss it as often as that, unless they come from Heaven, and a parked one is as easy to hit as ever', () => {
-    const shoot = (speed: number, el: Element): number => {
+  it("so shots miss it that often from half a gun's range, rarely from close in; never from Heaven; and a parked one never dodges", () => {
+    const shoot = (speed: number, el: Element, frac: number): number => {
       const b = convoy([ride('car')], [person('Rock', [['Brute', 5, '山']])], [person('Gunner', [['Blaster', 3, el]])]);
       const car = vehicles(b)[0];
       car.speed = speed;
       const gun = b.units.find((u) => u.team === 1)!;
-      const spot = findStandable(b, gun, car.x, car.y + 6, 8, (x, y) => targetError(b, { ...gun, x, y, acted: false }, actionsFor(b, gun).find((a) => a.kind === 'ranged')!, { unit: car }) === null)!;
-      gun.x = spot.x;
-      gun.y = spot.y;
       const blast = actionsFor(b, gun).find((a) => a.kind === 'ranged')!;
+      // Somewhere about that far off with a clear shot.
+      const r = Math.round(frac * blast.range);
+      let spot: P | null = null;
+      for (let k = 0; k < 64 && !spot; k++) {
+        const a = (k / 64) * Math.PI * 2;
+        const p = findStandable(b, gun, car.x + Math.round(Math.cos(a) * r), car.y + Math.round(Math.sin(a) * r), 2);
+        if (p && targetError(b, { ...gun, ...p, acted: false }, blast, { unit: car }) === null) spot = p;
+      }
+      gun.x = spot!.x;
+      gun.y = spot!.y;
       let hits = 0;
       for (let i = 0; i < 300; i++) {
         gun.acted = false;
         car.health = 1;
+        car.wear = 0;
         car.statuses = [];
         const ev = doAction(b, gun, blast, { unit: car });
         if (ev.some((e) => e.t === 'damage' && e.id === car.id && !e.dodged)) hits++;
       }
       return hits / 300;
     };
-    expect(shoot(25, '火')).toBeGreaterThan(0.45);
-    expect(shoot(25, '火')).toBeLessThan(0.65);
-    expect(shoot(25, '天')).toBe(1);
-    expect(shoot(0, '火')).toBe(1);
+    // From half its range, about 45% of a rifle's shots miss a car doing 90 km/h.
+    const far = shoot(25, '火', 0.5);
+    expect(far).toBeGreaterThan(0.43);
+    expect(far).toBeLessThan(0.67);
+    // From a tenth of its range, the shot's there before the car has gone anywhere much.
+    expect(shoot(25, '火', 0.1)).toBeGreaterThan(0.75);
+    expect(shoot(25, '天', 0.5)).toBe(1);
+    expect(shoot(0, '火', 0.5)).toBe(1);
+  });
+
+  it('a big blaster at a fraction of its range all but never misses anyone, however quick they are', () => {
+    const shot = (gunner: Hero, target: Hero, metres: number): number => {
+      // Out on the highway, with a clear view down it.
+      const b = createBattle({ worldSeed: 1234, seed: 7, center: { x: 0, y: 5_000 }, player: [{ hero: gunner }], enemy: [{ hero: target }] });
+      const [u, v] = b.units;
+      const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
+      Object.assign(u, findStandable(b, u, 0, 5_000, 4));
+      Object.assign(v, findStandable(b, v, 0, 5_000 + metres, 4));
+      expect(targetError(b, u, blast, { unit: v })).toBeNull();
+      let hits = 0;
+      for (let i = 0; i < 400; i++) {
+        u.acted = false;
+        v.health = 1;
+        v.statuses = [];
+        const ev = doAction(b, u, blast, { unit: v });
+        if (ev.some((e) => e.t === 'damage' && e.id === v.id && !e.dodged)) hits++;
+      }
+      return hits / 400;
+    };
+    // A Mover 8 gets out of the way of 48% of a Blaster 4's shots from 200 m, two thirds of its range, but none of
+    // a Blaster 9's, which reaches 21 km.
+    const quick = () => person('Flit', [['Mover', 8, '風'], ['Brute', 9, '山']]);
+    expect(unitUnderTest(quick()).dodge).toBeCloseTo(0.48);
+    const small = shot(person('Pop', [['Blaster', 4, '火']]), quick(), 200);
+    expect(small).toBeLessThan(0.62);
+    expect(small).toBeGreaterThan(0.42);
+    expect(shot(person('Nova', [['Blaster', 9, '火']]), quick(), 200)).toBe(1);
+    expect(dodgeAt(0.5)).toBe(1);
+    expect(dodgeAt(0.05)).toBeCloseTo(0.4);
+    expect(dodgeAt(0.005)).toBe(0);
+  });
+
+  it('a clip of rifle rounds shoots a car up rather than wrecking it: it limps along slower until the garage fixes it', () => {
+    const { b, v } = moving('car', 20);
+    const gun = b.units.find((u) => u.team === 1)!;
+    gun.powers = [generatePower(makeRng(3), 'Blaster', 3, '火')];
+    // Point blank, so every round hits.
+    const spot = findStandable(b, gun, v.x, v.y + 3, 4)!;
+    gun.x = spot.x;
+    gun.y = spot.y;
+    const blast = actionsFor(b, gun).find((a) => a.kind === 'ranged')!;
+    v.speed = 0;
+    for (let i = 0; i < 10; i++) {
+      gun.acted = false;
+      doAction(b, gun, blast, { unit: v });
+    }
+    expect(v.down).toBe(false);
+    expect(v.health).toBeGreaterThan(0.3);
+    expect(v.wear).toBeGreaterThan(0.5);
+    expect(running(v)).toBeLessThan(0.7);
+    expect(handling(v).accel).toBeLessThan(VEHICLES.car.accel * 0.7);
+    // It can't get as far as it could new.
+    v.wear = 0;
+    const fresh = driveOptions(b, v).radius;
+    v.wear = WEAR_MAX;
+    expect(driveOptions(b, v).radius).toBeLessThan(fresh * 0.8);
+    // And at more than its worn top speed it slows down to it.
+    v.speed = 25;
+    for (const e of driveOptions(b, v).ends) expect(Math.abs(e.v)).toBeLessThan(25);
+    // Something bigger than the car still wrecks it.
+    const { b: b2, v: v2 } = moving('car', 0);
+    const lance = b2.units.find((u) => u.team === 1)!;
+    lance.powers = [generatePower(makeRng(4), 'Blaster', 6, '火')];
+    const near = findStandable(b2, lance, v2.x, v2.y + 3, 4)!;
+    lance.x = near.x;
+    lance.y = near.y;
+    lance.acted = false;
+    doAction(b2, lance, actionsFor(b2, lance).find((a) => a.kind === 'ranged')!, { unit: v2 });
+    expect(v2.down).toBe(true);
   });
 
   it('an aircraft in the air is over everything and covers nothing on the ground; set down, it does', () => {
@@ -494,6 +577,25 @@ describe('momentum', () => {
     v.speed = 0;
     expect(occupant(b, v.x, v.y)).toBe(v);
   });
+
+  it("on Auto it never ends a round going too fast to stop before a wall, so it doesn't crash", () => {
+    for (const model of ['car', 'interceptor'] as VehicleModel[]) {
+      for (const seed of [3, 7, 11]) {
+        const b = createBattle({
+          worldSeed: 1234, seed, center: { x: 1_000, y: 500 }, rides: [ride(model)],
+          player: [{ hero: person('Rock', [['Brute', 5, '山']]) }], enemy: [{ hero: person('Wall', [['Brute', 5, '山']]) }],
+        });
+        const [v] = vehicles(b);
+        for (let round = 0; round < 10 && !b.winner; round++) {
+          runUnit(b, v);
+          endTurn(b);
+          beginTurn(b, 0);
+        }
+        expect(b.log.join('\n')).not.toContain('crashes');
+        expect(v.down).toBe(false);
+      }
+    }
+  }, 60_000);
 
   it('on Auto it builds up speed toward the fight and pulls up in time to let everyone out', () => {
     const b = convoy([ride('car')]);
@@ -596,6 +698,12 @@ describe('the armoured car job', () => {
   });
 });
 
+/** A hero's stats, as a unit in a battle. */
+function unitUnderTest(hero: Hero): ReturnType<typeof unitStats> {
+  const b = createBattle({ worldSeed: 1234, seed: 7, center: { x: 1_000, y: 500 }, player: [{ hero }], enemy: [{ hero: person('X', [['Brute', 2, '山']]) }] });
+  return unitStats(b.units[0]);
+}
+
 describe('the garage', () => {
   it('starts with a car, and sells faster things', () => {
     const c = newCampaign(5);
@@ -630,15 +738,25 @@ describe('the garage', () => {
     });
     const [car, bike] = vehicles(b);
     car.health = 0.5;
+    car.wear = 0.4;
     bike.health = 0;
     bike.down = true;
     const a = resolveBattle(c, s, b, true, { hits: 0, craters: 0, fields: 0 });
     expect(a.wrecked.map((v) => v.model)).toEqual(['motorbike']);
     expect(a.dented.map((v) => v.model)).toEqual(['car']);
-    expect(c.vehicles.map((v) => [v.model, v.health])).toEqual([['car', 0.5]]);
+    expect(c.vehicles.map((v) => [v.model, v.health, v.wear])).toEqual([['car', 0.5, 0.4]]);
     advanceDay(c);
     expect(c.vehicles[0].health).toBe(0.75);
+    expect(c.vehicles[0].wear).toBeCloseTo(0.15);
     advanceDay(c);
     expect(c.vehicles[0].health).toBeUndefined();
+    expect(c.vehicles[0].wear).toBeUndefined();
+    // It goes into the next fight still worn, if it's not fixed yet.
+    c.vehicles[0].wear = 0.5;
+    const next = createBattle({
+      worldSeed: c.worldSeed, seed: 5, center: s, player: c.roster.map((hero) => ({ hero })),
+      enemy: s.threat.members.map((hero) => ({ hero })), rides: c.vehicles,
+    });
+    expect(vehicles(next)[0].wear).toBe(0.5);
   });
 });

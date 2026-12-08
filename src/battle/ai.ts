@@ -1,7 +1,7 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, driveToward, effectivePowers, evasion, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
+  actionsFor, alive, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, evasion, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
   moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
@@ -16,11 +16,14 @@ export interface Plan {
 const VALIDATE = 8;
 
 function expectedDamage(u: Unit, t: Unit, a: ActionDef): number {
-  const dodge = Math.max(0, unitStats(t).dodge - 0.03 * unitStats(u).best.Thinker);
-  // A moving vehicle is hard to hit.
-  const evade = a.element === '天' ? 0 : evasion(t, a.kind, unitStats(u).best.Thinker);
+  // The closer in a shot is, the less chance there is of dodging it; and a moving vehicle is hard to hit.
+  const frac = a.kind === 'ranged' ? gap(u, t) / a.range : 0.5;
+  const dodge = Math.max(0, unitStats(t).dodge - 0.03 * unitStats(u).best.Thinker) * (a.kind === 'ranged' ? dodgeAt(frac) : 1);
+  const evade = a.element === '天' ? 0 : evasion(t, a.kind, unitStats(u).best.Thinker, frac);
   const exposed = hasStatus(t, 'exposed');
-  return S.damageFor(a.rating) * (a.mult ?? 1) * (1 - dodge) * (1 - evade) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
+  const hit = S.damageFor(a.rating) * (a.mult ?? 1) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
+  // Against a vehicle, what counts is what gets through to its structure.
+  return structureHit(t, hit) * (1 - dodge) * (1 - evade);
 }
 
 /** How much a target is worth hitting at all: an empty vehicle is just a vehicle. */

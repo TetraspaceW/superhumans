@@ -79,10 +79,10 @@ export class Terrain {
 function nextSpeed(k: VehicleKind, v: number, pedal: number, rough: boolean, coast: number): number {
   let w = v;
   if (coast) w = Math.sign(v) * Math.max(0, Math.abs(v) - coast * DT);
-  else if (pedal > 0) w = v < 0 ? Math.min(0, v + k.brake * DT) : Math.min(topSpeed(k), v + k.accel * DT);
+  else if (pedal > 0) w = v < 0 ? Math.min(0, v + k.brake * DT) : v + k.accel * DT;
   else if (pedal < 0) w = v > 0 ? Math.max(0, v - k.brake * DT) : Math.max(-k.reverse, v - (k.accel / 2) * DT);
-  // Rough going shakes it down to half speed.
-  const top = rough ? topSpeed(k) / 2 : Infinity;
+  // Faster than its top speed (half that on rough going, and less once it's shot up), it slows down to it.
+  const top = rough ? topSpeed(k) / 2 : topSpeed(k);
   if (Math.abs(w) > top) w = Math.sign(w) * Math.max(top, Math.abs(v) - (k.brake / 2) * DT);
   return w;
 }

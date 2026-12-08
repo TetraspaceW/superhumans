@@ -68,6 +68,8 @@ export interface Unit {
   facing?: number;
   /** Vehicles only: how fast it's going that way, in m/s (negative in reverse). It carries on into the next round. */
   speed?: number;
+  /** Vehicles only: how shot up its engine, tyres and steering are, 0 to WEAR_MAX. It handles worse for it. */
+  wear?: number;
   /** Riding in this vehicle (its id): off the board, at the vehicle's cell, until they get out. */
   aboard?: string;
 }

@@ -69,6 +69,8 @@ export interface OwnedVehicle {
   name: string;
   /** Fraction of its HP left after the last fight. Missing means good as new. */
   health?: number;
+  /** How shot up its engine, tyres and steering still are, slowing it down. Missing means it runs like new. */
+  wear?: number;
 }
 
 export interface Campaign {
@@ -301,9 +303,14 @@ function drainUpkeep(c: Campaign, rng: Rng): void {
 /** Everyone heals a little each day; capes who went down are back on their feet once their time is up. The garage patches up the vehicles. */
 function mend(c: Campaign): void {
   for (const v of c.vehicles) {
-    if (v.health === undefined) continue;
-    v.health += HEAL_PER_DAY;
-    if (v.health >= 1) delete v.health;
+    if (v.health !== undefined) {
+      v.health += HEAL_PER_DAY;
+      if (v.health >= 1) delete v.health;
+    }
+    if (v.wear !== undefined) {
+      v.wear -= HEAL_PER_DAY;
+      if (v.wear <= 0) delete v.wear;
+    }
   }
   const goons = c.sightings.flatMap((s) => (s.kind === 'threat' ? s.threat.members.filter((m) => m.mook) : []));
   for (const h of [...c.roster, ...c.villains.map((v) => v.hero), ...goons]) {

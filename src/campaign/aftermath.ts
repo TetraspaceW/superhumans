@@ -103,19 +103,20 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     if (hero.health !== undefined) out.hurt.push(hero);
   }
 
-  // Vehicles come home with their dents, win or lose; one that was wrecked doesn't come home at all.
+  // Vehicles come home with their dents and bullet holes, win or lose; one that was wrecked doesn't come home at all.
   for (const u of b.units) {
     const v = u.garageId ? c.vehicles.find((x) => x.id === u.garageId) : undefined;
     if (!v) continue;
     if (u.health <= 1e-9) {
       c.vehicles = c.vehicles.filter((x) => x !== v);
       out.wrecked.push(v);
-    } else if (u.health < 0.995) {
-      v.health = u.health;
-      out.dented.push(v);
-    } else {
-      delete v.health;
+      continue;
     }
+    if (u.health < 0.995) v.health = u.health;
+    else delete v.health;
+    if ((u.wear ?? 0) > 0.005) v.wear = u.wear;
+    else delete v.wear;
+    if (v.health !== undefined || v.wear !== undefined) out.dented.push(v);
   }
 
   const f = factionById(c, s.factionId);

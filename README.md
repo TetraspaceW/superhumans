@@ -31,6 +31,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   uses vision + the target's signature (loud powers are seen from far off; Thinkers see further, Strangers hide).
   Enemy powers stay unknown until used or Analyzed. The cinematic camera (van Wijk smooth zoom) follows actions
   across scales and pulls back to show craters, which scale with the hit (a rating-10 punch leaves ~800 m).
+  Movers dodge 6% of attacks a rating and Thinkers 3% (up to 60%). A shot fired from half its range or more gives
+  the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
+  what is, for it, close quarters (within a seventieth of its range) never misses.
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m wall ring, doors and a walkable interior, generated from the same functions the renderer
   draws. Walkers path around walls (A* on the 1 m grid) or in through doors; Movers fly over; Brutes and Breakers in
@@ -92,9 +95,14 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   whatever is in the way; with nobody aboard a car rolls to a stop and an aircraft comes down. Nobody can get in or
   step out above 11 km/h: jumping out throws you along the road and hurts in proportion to the speed squared, about
   125 damage at 90 km/h, enough to put down anyone ordinary, though a tough enough Brute can bail out of a jet.
-  A moving vehicle is hard to hit: a shot has to lead it and a blow means stepping into its path, so at speed v
-  (m/s) v/(v + 30) of shots miss and v/(v + 10) of blows (45% and 71% at 90 km/h; 89% of shots at a jet flat out),
-  and area blasts half as often as shots. A Thinker cuts that by 8% a rating; Heaven attacks never miss. In an armoured-car hijacking the
+  A moving vehicle is hard to hit: a shot has to be aimed where it'll be when the shot gets there, which takes
+  about a second at the end of a weapon's range, so it misses as often as the vehicle moves next to a 15 m margin
+  in that time (45% of shots from half a rifle's range at a car doing 90 km/h, fewer from closer in). v/(v + 10)
+  of blows miss, since that means stepping into its path. A Thinker cuts both by 8% a rating; Heaven attacks never
+  miss. Small arms riddle a vehicle rather than wreck it: a hit takes structure off in proportion to how big it is
+  next to the whole vehicle (a rifle round ~6% of a car's, a Blaster 6 wrecks it outright), and the rest shoots up
+  its engine, tyres and steering, cutting its top speed, acceleration and grip (to 46% of its top speed at worst).
+  A goon emptying a clip into the squad's car leaves it limping along; the garage fixes it a quarter a day. In an armoured-car hijacking the
   guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once
   nobody is standing over it, the driver gets it out of there.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.

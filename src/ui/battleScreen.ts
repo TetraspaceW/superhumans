@@ -8,7 +8,7 @@ import { flood, type PathResult } from '../battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
-  driveOptions, evasion, jumpOut, jumpRisk, kmh, riders, routeTo, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  driveOptions, evasion, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
@@ -1425,10 +1425,15 @@ export class BattleScreen implements Scene {
         h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
         h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
       ),
-      h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round) · ${k.seats} seats · armour ${k.armour}`),
+      h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${u.wear ? `${Math.round(handling(u).kmh)} km/h, worn from ${k.kmh}` : `${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round)`} · ${k.seats} seats · armour ${k.armour}`),
       h('div', { class: 'muted small' }, k.desc),
     );
     if (hardToHit(u)) p.append(h('div', { class: 'small' }, hardToHit(u)));
+    if (wearNote(u)) p.append(h('div', { class: 'small bad' }, wearNote(u)));
+    // Too fast to stop or turn before it hits something: every way it could go ends in a crash.
+    if (mine && inside.length && u.moveLeft >= 1 && !driveOptions(this.b, u).ends.length) {
+      p.append(h('div', { class: 'small bad' }, `Going too fast to stop or turn before it hits something: whatever you do, it crashes this round. Jump, or brace for it.`));
+    }
     if (known && inside.length) {
       p.append(h('div', { class: 'small' }, `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}.`));
     }
@@ -1545,6 +1550,7 @@ export class BattleScreen implements Scene {
       const inside = riders(this.b, u);
       lines.push(h('div', { class: 'muted small' }, `${speedNote(u)} · ${inside.length}/${k.seats} seats taken`));
       if (hardToHit(u)) lines.push(h('div', { class: 'small' }, hardToHit(u)));
+      if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
       if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}` : 'Empty'));
       const sel = this.selected;
       if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
@@ -1585,14 +1591,19 @@ function hardToHit(u: Unit): string {
   const shot = evasion(u, 'ranged');
   if (shot < 0.05) return '';
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  return `Hard to hit at this speed: ${pct(shot)} of shots and ${pct(evasion(u, 'melee'))} of blows miss it (fewer for a Thinker; Heaven attacks never miss).`;
+  return `Hard to hit at this speed: ${pct(shot)} of shots from half a weapon's range miss it (${pct(evasion(u, 'ranged', 0, 1))} from its full range, fewer from closer in), and ${pct(evasion(u, 'melee'))} of blows. Fewer for a Thinker; Heaven attacks never miss.`;
+}
+
+/** How shot up it is, if it is. */
+function wearNote(u: Unit): string {
+  return u.wear ? `Shot up: down to ${Math.round(running(u) * 100)}% of its top speed, and slower to pull away and corner. The garage can fix it.` : '';
 }
 
 /** "Stopped", or "Doing 54 km/h, 14 m to stop". */
 function speedNote(u: Unit): string {
   const s = speedOf(u);
   if (Math.abs(s) <= STOPPED) return 'Stopped';
-  return `Doing ${kmh(s)}${s < 0 ? ' in reverse' : ''}, ${formatMeters(stoppingDistance(vehicleKind(u), s))} to stop`;
+  return `Doing ${kmh(s)}${s < 0 ? ' in reverse' : ''}, ${formatMeters(stoppingDistance(handling(u), s))} to stop`;
 }
 
 function hasS(u: Unit, k: Status['kind']): boolean {
