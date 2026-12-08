@@ -1450,7 +1450,6 @@ export class BattleScreen implements Scene {
       h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${u.wear ? `${Math.round(handling(u).kmh)} km/h, worn from ${k.kmh}` : `${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round)`} · ${k.seats} seats · armour ${k.armour}`),
       h('div', { class: 'muted small' }, k.desc),
     );
-    if (hardToHit(u)) p.append(h('div', { class: 'small' }, hardToHit(u)));
     if (wearNote(u)) p.append(h('div', { class: 'small bad' }, wearNote(u)));
     // Too fast to stop or turn before it hits something: every way it could go ends in a crash.
     if (mine && inside.length && u.moveLeft >= 1 && !driveOptions(this.b, u).ends.length) {
@@ -1571,7 +1570,6 @@ export class BattleScreen implements Scene {
       const k = vehicleKind(u);
       const inside = riders(this.b, u);
       lines.push(h('div', { class: 'muted small' }, `${speedNote(u)} · ${inside.length}/${k.seats} seats taken`));
-      if (hardToHit(u)) lines.push(h('div', { class: 'small' }, hardToHit(u)));
       if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
       if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}` : 'Empty'));
       const sel = this.selected;
@@ -1608,17 +1606,11 @@ export class BattleScreen implements Scene {
   }
 }
 
-/** How often attacks miss it at the speed it's going, if they do. */
-function hardToHit(u: Unit): string {
-  const shot = evasion(u, 'ranged');
-  if (shot < 0.05) return '';
-  const pct = (x: number) => `${Math.round(x * 100)}%`;
-  return `Hard to hit at this speed: ${pct(shot)} of shots from half a weapon's range miss it (${pct(evasion(u, 'ranged', 0, 1))} from its full range, fewer from closer in), and ${pct(evasion(u, 'melee'))} of blows. Fewer for a Thinker; Heaven attacks never miss.`;
-}
+
 
 /** How shot up it is, if it is. */
 function wearNote(u: Unit): string {
-  return u.wear ? `Shot up: down to ${Math.round(running(u) * 100)}% of its top speed, and slower to pull away and corner. The garage can fix it.` : '';
+  return u.wear ? `${Math.round(running(u) * 100)}% top speed due to damage.` : '';
 }
 
 /** "Stopped", or "Doing 54 km/h, 14 m to stop". */
