@@ -3,9 +3,9 @@ import type { Element } from '../src/core/elements';
 import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, SUBURB_IN, Zone, blockZone, buildingsInBlock, elevation, isDoor, isPaved, onRing, riverValue, type Building } from '../src/world/city';
-import { GRASS_COST, findPath, flood, lineOfSight } from '../src/battle/nav';
+import { GRASS_COST, findPath, flood, lineOfSight, walkPath } from '../src/battle/nav';
 import {
-  actionsFor, approachFor, canBreakWalls, canSee, createBattle, doAction, moveProfile, moveUnit, routeTo,
+  actionsFor, approachAndAct, approachFor, canBreakWalls, canSee, createBattle, doAction, moveProfile, moveUnit, routeTo,
   setAvoidWalls, standError, targetError,
 } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
@@ -254,6 +254,45 @@ describe('buildings in battle', () => {
     // Flood reach matches findPath exactly on mixed sidewalk/grass terrain.
     const f = flood(b.city, prof, { x: gx, y: oy + 12 }, 30);
     expect(f.cost[(oy + 32 - f.y0) * f.size + (gx - f.x0)]).toBe(yard.cost);
+  });
+});
+
+describe('long walks', () => {
+  // Open countryside: dry, unpaved fields for 1.5 km east and 1 km north of here, and no road near enough to help.
+  const FIELDS = { x: 25_450, y: 10_050 };
+  const fields = (): { b: Battle; u: Unit; v: Unit } => {
+    const b = createBattle({ worldSeed: SEED, seed: 7, center: FIELDS, player: [{ hero: H('Wrecker', P('Brute', 6)) }], enemy: [{ hero: H('Foe', P('Blaster', 3)) }] });
+    const [u, v] = b.units;
+    place(u, FIELDS.x, FIELDS.y);
+    u.moveLeft = 3_000;
+    return { b, u, v };
+  };
+
+  it('someone with a 3 km move can be ordered kilometres across the fields, by the cheapest route', () => {
+    const { b, u } = fields();
+    expect(blockZone(Math.floor(FIELDS.x / BLOCK), Math.floor(FIELDS.y / BLOCK), SEED)).toBe(Zone.Rural);
+    for (const to of [{ x: FIELDS.x + 1_500, y: FIELDS.y }, { x: FIELDS.x, y: FIELDS.y - 1_000 }]) {
+      const d = Math.max(Math.abs(to.x - u.x), Math.abs(to.y - u.y));
+      const route = routeTo(b, u, to)!;
+      expect(route).not.toBeNull();
+      expect(route.cost).toBe(d * GRASS_COST);
+      // The route really goes there, for what it says it costs.
+      const walked = walkPath(b.city, moveProfile(u), route, Infinity);
+      expect(walked.cells.at(-1)).toEqual(to);
+      expect(walked.result.cost).toBe(route.cost);
+    }
+    const to = { x: FIELDS.x + 1_500, y: FIELDS.y };
+    moveUnit(b, u, to, routeTo(b, u, to));
+    expect(u.moveLeft).toBe(3_000 - 1_500 * GRASS_COST);
+  });
+
+  it('and can be sent to hit someone a kilometre away', () => {
+    const { b, u, v } = fields();
+    place(v, FIELDS.x + 1_200, FIELDS.y);
+    const melee = actionsFor(b, u).find((a) => a.kind === 'melee')!;
+    expect(approachFor(b, u, melee, v, true)).not.toBeNull();
+    approachAndAct(b, u, melee, { unit: v }, true);
+    expect(Math.max(Math.abs(u.x - v.x), Math.abs(u.y - v.y))).toBe(1);
   });
 });
 
