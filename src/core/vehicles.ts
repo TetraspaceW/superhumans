@@ -58,37 +58,37 @@ export const VEHICLES: Record<VehicleModel, VehicleKind> = {
     model: 'car', name: 'Car', noun: 'car', shape: 'car', icon: '🚗', kmh: 90, seats: 4, armour: 3, noise: 1, air: false, crash: 2,
     accel: 4, brake: 8, grip: 7, turnRadius: 5.5, yaw: 0, reverse: 5, mass: 1.4,
     length: 4.6, width: 1.9, cost: 20,
-    desc: 'An unmarked saloon. Gets four people across town without anyone looking twice, and folds up like paper under fire.',
+    desc: 'An ordinary and inconspicuous four-seater.',
   },
   motorbike: {
     model: 'motorbike', name: 'Motorbike', noun: 'motorbike', shape: 'bike', icon: '🏍', kmh: 120, seats: 2, armour: 2, noise: 2, air: false, crash: 3,
     accel: 6, brake: 8, grip: 8, turnRadius: 3, yaw: 0, reverse: 0, mass: 0.25,
     length: 2.2, width: 0.8, cost: 12,
-    desc: 'Faster than a car through traffic, with room for a passenger and nothing between either of you and the bullets.',
+    desc: 'Faster than a car, but the rider is exposed.',
   },
   interceptor: {
     model: 'interceptor', name: 'Interceptor', noun: 'interceptor', shape: 'interceptor', icon: '🏎', kmh: 160, seats: 4, armour: 5, noise: 2, air: false, crash: 1,
     accel: 7, brake: 10, grip: 9, turnRadius: 6, yaw: 0, reverse: 6, mass: 2,
     length: 5.2, width: 2.2, cost: 120,
-    desc: 'An armoured pursuit car built by someone who has watched too many films. Shrugs off small arms.',
+    desc: 'An armoured persuit vehicle, fast with bulletproof windows.',
   },
   'armoured-car': {
     model: 'armoured-car', name: 'Armoured car', noun: 'armoured car', shape: 'armoured', icon: '🚚', kmh: 70, seats: 6, armour: 5, noise: 1, air: false, crash: 1,
     accel: 2, brake: 6, grip: 4, turnRadius: 8, yaw: 0, reverse: 3, mass: 10,
     length: 6.5, width: 2.5, cost: 0,
-    desc: 'A cash-in-transit truck: slow and heavy, and built to keep robbers out.',
+    desc: 'A truck for carrying cash and valuables; slow, heavy, and adapted to the number of bank robberies in the city.',
   },
   helicopter: {
     model: 'helicopter', name: 'Helicopter', noun: 'helicopter', shape: 'heli', icon: '🚁', kmh: 240, seats: 6, armour: 3, noise: 4, air: true, crash: 4,
     accel: 4, brake: 4, grip: 5, turnRadius: 0, yaw: 0.8, reverse: 0, mass: 3,
     length: 12, width: 11, cost: 150,
-    desc: "Flies straight over the city at ten times a runner's pace and sets down on any street corner. Everyone hears it coming.",
+    desc: "Fast and loud.",
   },
   vtol: {
     model: 'vtol', name: 'VTOL jet', noun: 'jet', shape: 'jet', icon: '🛩', kmh: 900, seats: 6, armour: 5, noise: 5, air: true, crash: 3,
     accel: 15, brake: 15, grip: 40, turnRadius: 0, yaw: 0.5, reverse: 0, mass: 9,
     length: 15, width: 10, cost: 600,
-    desc: 'A tinkertech jump-jet: a kilometre a round, lands on a street corner, and has ejection seats for when it doesn\'t.',
+    desc: 'Tinker-designed jump jet; just about the best vehicle that can be manufactured en-masse.',
   },
 };
 
