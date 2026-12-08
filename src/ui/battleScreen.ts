@@ -59,6 +59,13 @@ const unitColor = (u: Unit): string => (u.powers.length ? ELEMENT_INFO[primaryPo
 const TEAM_TINTS = ['rgba(77,163,255,0.16)', 'rgba(255,77,94,0.16)', 'rgba(242,211,107,0.12)'];
 const SIDE_NAMES = ['yours', 'enemy', 'civilian'];
 const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
+/**
+ * Walkers who can move further than this get no reach image (flooding it would
+ * be too slow), and their route previews wait for the pointer to settle.
+ */
+const LONG_MOVE = 160;
+/** How long the pointer must rest on a spot before a long move's route preview is worked out. */
+const PREVIEW_WAIT_MS = 80;
 
 export class BattleScreen implements Scene {
   private b: Battle;
@@ -87,6 +94,8 @@ export class BattleScreen implements Scene {
   private fieldBorn = new Map<Field, number>();
   private visCache = { v: -1, map: new Map<string, boolean>() };
   private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null } | null = null;
+  /** The spot a long move's preview is waiting to settle on, and since when. */
+  private previewWait: { key: string; since: number } | null = null;
   private reachCache: { key: string; img: HTMLCanvasElement | null; x0: number; y0: number; size: number } | null = null;
   private hintCache: { key: string; text: string } | null = null;
   private damage = new DamageLayer();
@@ -365,7 +374,7 @@ export class BattleScreen implements Scene {
   private reachImage(u: Unit): { img: HTMLCanvasElement; x0: number; y0: number; size: number } | null {
     if (u.moveLeft < 1) return null;
     const prof = moveProfile(u);
-    if (prof.fly || u.moveLeft > 160) return null;
+    if (prof.fly || u.moveLeft > LONG_MOVE) return null;
     const key = `${u.id}:${this.b.version}:${u.moveLeft}`;
     if (this.reachCache?.key !== key) {
       const f = flood(this.b.city, prof, u, u.moveLeft);
@@ -411,7 +420,7 @@ export class BattleScreen implements Scene {
     }
     if (!this.hover || this.hoverUnit()) return;
     if (!a) {
-      const m = this.moveInfo(this.hover);
+      const m = this.moveInfo(this.hover, true);
       if (!m) return;
       const ok = !m.err;
       const size = this.view.snapLevel().size;
@@ -454,7 +463,7 @@ export class BattleScreen implements Scene {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const breaks = m.route?.breaks.length ?? 0;
-      const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}` : m.err!;
+      const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}` : m.err ?? '…';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
       ctx.strokeText(text, cam.sx(to.x) + 10, cam.sy(to.y));
@@ -469,8 +478,13 @@ export class BattleScreen implements Scene {
     }
   }
 
-  /** Where clicking here would send the selected unit, and by what route. */
-  private moveInfo(p: PointerInfo): { dest: P; route: PathResult | null; err: string | null } | null {
+  /**
+   * Where clicking here would send the selected unit, and by what route. A
+   * `preview` for a walker with a long move waits until the pointer has rested
+   * on the spot before searching (no route and no error till then), as long
+   * searches would make sweeping the pointer across the map stutter.
+   */
+  private moveInfo(p: PointerInfo, preview = false): { dest: P; route: PathResult | null; err: string | null } | null {
     const u = this.selected;
     if (!u || u.moveLeft < 1) return null;
     const R = Math.floor(u.moveLeft);
@@ -480,6 +494,14 @@ export class BattleScreen implements Scene {
     const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}`;
     if (this.moveCache?.key === key) return this.moveCache;
     let err = standError(this.b, u, dest.x, dest.y);
+    if (!err && preview && u.moveLeft > LONG_MOVE && !moveProfile(u).fly) {
+      const now = performance.now();
+      if (this.previewWait?.key !== key) {
+        this.previewWait = { key, since: now };
+        setTimeout(() => this.view.requestRender(), PREVIEW_WAIT_MS);
+      }
+      if (now - this.previewWait.since < PREVIEW_WAIT_MS) return { dest, route: null, err: null };
+    }
     let route: PathResult | null = null;
     if (!err) {
       route = routeTo(this.b, u, dest);
@@ -579,7 +601,7 @@ export class BattleScreen implements Scene {
       toast(`${u.name} has already acted this turn`, 'warn');
       return;
     }
-    const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target));
+    const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target, true));
     if (!options.length) {
       toast(`${target.name} is out of reach this turn${this.b.city.inside(target.x, target.y) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
       return;
@@ -591,12 +613,12 @@ export class BattleScreen implements Scene {
   private async tryAction(a: ActionDef, t: Target): Promise<void> {
     const u = this.selected!;
     const tp = t.unit ?? (t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null);
-    if (tp && !approachFor(this.b, u, a, tp)) {
+    if (tp && !approachFor(this.b, u, a, tp, true)) {
       toast(a.kind === 'ranged' ? 'No clear line of fire within reach this turn' : 'Out of reach this turn', 'warn');
       return;
     }
     this.mode = { kind: 'move' };
-    await this.perform(() => approachAndAct(this.b, u, a, t));
+    await this.perform(() => approachAndAct(this.b, u, a, t, true));
   }
 
   onKey(e: KeyboardEvent): boolean {
@@ -1274,7 +1296,7 @@ export class BattleScreen implements Scene {
     if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
       const key = `${sel.id}:${u.id}:${this.b.version}:${sel.moveLeft}`;
       if (this.hintCache?.key !== key) {
-        const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u));
+        const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u, true));
         const sheltered = this.b.city.inside(u.x, u.y);
         this.hintCache = { key, text: options.length ? `Click: ${options.map((a) => a.label).join(' / ')}` : `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}` };
       }

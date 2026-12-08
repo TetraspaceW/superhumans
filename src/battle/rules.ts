@@ -6,7 +6,7 @@ import type { Hero } from '../core/generate';
 import { buildingsInRect } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
-  castLine, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathResult,
+  castLine, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
 } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
 import {
@@ -479,17 +479,30 @@ const APPROACH_NEAR = 10;
 const APPROACH_FLOOD = 150;
 
 /**
+ * How hard to look for a route on the player's orders: long walks get a long
+ * search that settles for a nearly cheapest route (see findPath). The AI makes
+ * do with the cheapest route a quick search can find, to keep its turns quick.
+ */
+export const ORDERS: PathOpts = { exactNodes: 20_000, nodeLimit: 100_000 };
+/** The AI's search for a route to a spot to attack from. */
+const AI_APPROACH: PathOpts = { nodeLimit: 15_000 };
+/** Cells the search for a spot to attack from may look at in all, on the player's orders. */
+const ORDERS_APPROACH = 100_000;
+
+/**
  * Where `u` should move so that `a` can reach the target point (in range, and
  * with line of sight for ranged attacks), or null if it can't this turn.
- * Prefers the spot that costs the least movement.
+ * Prefers the spot that costs the least movement. `orders`: it's for the
+ * player, who gets a longer search (see ORDERS).
  */
-export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach | null {
+export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = false): Approach | null {
   const los = a.kind === 'ranged';
   const fits = (x: number, y: number) => S.cheb(x, y, tp.x, tp.y) <= a.range && (!los || lineOfFire(b.city, { x, y }, tp));
   if (fits(u.x, u.y)) return { x: u.x, y: u.y, path: null };
   const d = dist(u, tp);
   if (d - a.range > u.moveLeft) return null;
   const prof = moveProfile(u);
+  const walk: PathOpts = orders ? { ...ORDERS, budget: { nodes: ORDERS_APPROACH } } : AI_APPROACH;
   let tries = 0;
   // Walkers can't always get as far as the crow flies; once a grid spot is worth reaching, flood the whole move
   // so the grid doesn't waste path searches on spots they can't get to this turn.
@@ -502,7 +515,7 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P): Approach |
   const route = (c: P, known: boolean): Approach | null => {
     if (standError(b, u, c.x, c.y) || !fits(c.x, c.y) || (!known && !reaches(c))) return null;
     tries++;
-    const path = findPath(b.city, prof, u, c, u.moveLeft, { nodeLimit: 15_000 });
+    const path = findPath(b.city, prof, u, c, u.moveLeft, walk);
     return path && { x: c.x, y: c.y, path };
   };
   // Spots within this many metres that `u` can reach for no more movement than that have been tried already.
@@ -553,9 +566,9 @@ function log(b: Battle, ev: BattleEvent[], text: string, ...ids: string[]): void
   ev.push({ t: 'log', text, ids });
 }
 
-/** Route `u` would take to `to` this turn, or null if it can't get there. */
+/** Route `u` would take to `to` this turn on the player's orders, or null if it can't get there. */
 export function routeTo(b: Battle, u: Unit, to: P): PathResult | null {
-  return findPath(b.city, moveProfile(u), u, to, u.moveLeft);
+  return findPath(b.city, moveProfile(u), u, to, u.moveLeft, ORDERS);
 }
 
 export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): BattleEvent[] {
@@ -1049,12 +1062,12 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
   return ev;
 }
 
-/** Move into range if needed, then act. */
-export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEvent[] {
+/** Move into range if needed, then act. `orders`: as for approachFor. */
+export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target, orders = false): BattleEvent[] {
   const tp: P | null = t.unit ? t.unit : t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null;
   const ev: BattleEvent[] = [];
   if (tp && a.target !== 'self') {
-    const at = approachFor(b, u, a, tp);
+    const at = approachFor(b, u, a, tp, orders);
     if (!at) throw new Error(a.kind === 'ranged' ? 'No line of fire within reach this turn' : 'Out of reach this turn');
     if (at.path) ev.push(...moveUnit(b, u, at, at.path));
   }
