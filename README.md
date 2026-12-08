@@ -119,5 +119,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
+- `bun scripts/bench-paths.ts 60` — time route previews for someone with a 3 km move; `REF=1` also counts routes
+  missed and how much dearer they are than the cheapest (slow).
 - `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

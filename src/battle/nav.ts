@@ -14,7 +14,7 @@
 import { cheb } from '../core/scale';
 import { BLOCK, buildingsInBlock, isPaved, onRing } from '../world/city';
 import { groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
-import { WALL, type CityState } from './structures';
+import { Surface, WALL, type CityState } from './structures';
 import type { P } from './types';
 
 export interface MoveProfile {
@@ -70,9 +70,10 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
   let cost = 1;
   if (!code) {
     // Inside a building's footprint it's floor, whatever the ground underneath.
-    if (city.isWater(x, y)) {
+    const s = city.surface(x, y);
+    if (s === Surface.Water) {
       if (!prof.aquatic) return 0;
-    } else if (!isPaved(x, y, city.seed)) {
+    } else if (s === Surface.Grass) {
       cost = prof.wheels ? OFFROAD_COST : GRASS_COST;
     }
   } else if (prof.wheels) {
@@ -210,31 +211,74 @@ let ys = new Int32Array(0);
 let gs = new Float64Array(0);
 let par = new Int32Array(0);
 let closed = new Uint8Array(0);
-function ensure(limit: number): void {
-  if (limit <= cap) return;
-  cap = limit;
-  xs = new Int32Array(cap);
-  ys = new Int32Array(cap);
-  gs = new Float64Array(cap);
-  par = new Int32Array(cap);
-  closed = new Uint8Array(cap);
-}
-// Open-addressing hash from cell to node index; stamped per search so it never needs clearing.
-const TABLE = 1 << 17;
-const tx = new Int32Array(TABLE);
-const ty = new Int32Array(TABLE);
-const tidx = new Int32Array(TABLE);
-const tstamp = new Int32Array(TABLE);
+/** What smashing walls on its way to each cell counts against it, once a search has settled (see SMASH_PENALTY). */
+let pen = new Float64Array(0);
+// Open-addressing hash from cell to node index, kept at most half full. Each slot is four ints (x, y, node,
+// search stamp) side by side; stamped per search so it never needs clearing.
+let slots = 1 << 17;
+let table = new Int32Array(4 * slots);
 let generation = 0;
+function ensure(limit: number): void {
+  if (limit > cap) {
+    cap = limit;
+    xs = new Int32Array(cap);
+    ys = new Int32Array(cap);
+    gs = new Float64Array(cap);
+    par = new Int32Array(cap);
+    closed = new Uint8Array(cap);
+    pen = new Float64Array(cap);
+  }
+  if (2 * limit > slots) {
+    while (2 * limit > slots) slots *= 2;
+    table = new Int32Array(4 * slots);
+  }
+}
+
+export interface PathOpts {
+  /** If the goal can't be reached, route to the reachable spot closest to it instead. */
+  partial?: boolean;
+  /** Most cells to look at before giving up (default 60 000). */
+  nodeLimit?: number;
+  /**
+   * Cells to look at in search of the cheapest route before settling for one
+   * that's nearly as cheap (see findPath). By default it never settles.
+   */
+  exactNodes?: number;
+  /** Cells shared between several searches: this one looks at no more than are left, and uses them up. */
+  budget?: { nodes: number };
+}
 
 /**
- * Cheapest route from a to goal costing at most maxCost. With `partial`, if the
- * goal can't be reached, returns the reachable spot closest to it instead.
+ * How a search that has settled gets greedier: once it has looked at this many
+ * times `exactNodes` cells, it weights its guide (grid distance) by this much.
+ * First as if all the ground were grass, then more, for walks that keep
+ * running into walls.
  */
-export function findPath(
-  city: CityState, prof: MoveProfile, a: P, goal: P, maxCost: number,
-  opts: { partial?: boolean; nodeLimit?: number } = {},
-): PathResult | null {
+const SETTLE: [number, number][] = [[1, GRASS_COST], [3, 2.5]];
+/**
+ * A settled search meets buildings head-on, and would rather smash straight
+ * through than step round (it can't see that edging round them sooner would
+ * have cost nothing). So when ordering its cells it counts this much extra for
+ * every wall smashed (or any step as dear) on the way, which about halves the
+ * extra walls it smashes compared with the cheapest route. What a route costs
+ * is unchanged.
+ */
+const SMASH_PENALTY = 2;
+
+/**
+ * Cheapest route from a to goal costing at most maxCost (see PathOpts).
+ *
+ * With `exactNodes`, long walks settle for a route that's nearly the cheapest.
+ * A* guided by grid distance only knows its route is the cheapest once it has
+ * ruled out every cell that might do better, and since grass costs more than
+ * that guide assumes, a few hundred metres out that's most of the
+ * neighbourhood. So after `exactNodes` cells it starts trusting the guide as
+ * if all the ground were grass, which heads for the goal and finds a route a
+ * few per cent dearer than the cheapest. If walls keep getting in the way, as
+ * they do for someone walking round the core's office blocks, it gets
+ * greedier still (see SETTLE and SMASH_PENALTY).
+ */
+export function findPath(city: CityState, prof: MoveProfile, a: P, goal: P, maxCost: number, opts: PathOpts = {}): PathResult | null {
   const d = cheb(a.x, a.y, goal.x, goal.y);
   if (d === 0) return { path: [{ x: a.x, y: a.y }], cost: 0, breaks: [] };
   if (prof.fly) {
@@ -251,43 +295,70 @@ export function findPath(
   } else if (!opts.partial) {
     return null;
   }
+  const limit = Math.min(opts.nodeLimit ?? 60_000, opts.budget?.nodes ?? Infinity);
+  if (limit < 1) return null;
+  const { end, closest, nodes } = search(city, prof, a, goal, maxCost, !!opts.partial, limit, opts.exactNodes ?? Infinity);
+  if (opts.budget) opts.budget.nodes -= nodes;
+  const last = end >= 0 ? end : opts.partial && closest !== 0 ? closest : -1;
+  return last < 0 ? null : toRoute(city, trace(last), gs[last]);
+}
 
-  const limit = Math.min(opts.nodeLimit ?? 60_000, TABLE / 2);
+/**
+ * A* from a to goal, settling after `exactNodes` cells (see findPath). Returns
+ * the goal's node (-1 if it wasn't reached), the node that got closest, and
+ * how many cells it looked at.
+ */
+function search(
+  city: CityState, prof: MoveProfile, a: P, goal: P, maxCost: number, partial: boolean, limit: number, exactNodes: number,
+): { end: number; closest: number; nodes: number } {
   ensure(limit);
   const gen = ++generation;
-  const MASK = TABLE - 1;
+  const MASK = slots - 1;
+  const T = table;
   const gx = goal.x;
   const gy = goal.y;
-  const partial = !!opts.partial;
-
-  heap.clear();
   const h = heuristic(city, prof, goal);
+  // Ties go to the cell nearer the goal.
+  let weight = 1.001;
+  let stage = 0;
+  let settleAt = exactNodes;
+  heap.clear();
   let count = 1;
   xs[0] = a.x;
   ys[0] = a.y;
   gs[0] = 0;
   par[0] = -1;
   closed[0] = 0;
-  const k0 = (Math.imul(a.x, 73856093) ^ Math.imul(a.y, 19349663)) & MASK;
-  tstamp[k0] = gen;
-  tx[k0] = a.x;
-  ty[k0] = a.y;
-  tidx[k0] = 0;
-  heap.push(0, h ? h(a.x, a.y) : d);
-  let best = 0;
-  let bestD = d;
+  pen[0] = 0;
+  const s0 = 4 * ((Math.imul(a.x, 73856093) ^ Math.imul(a.y, 19349663)) & MASK);
+  T[s0] = a.x;
+  T[s0 + 1] = a.y;
+  T[s0 + 2] = 0;
+  T[s0 + 3] = gen;
+  heap.push(0, 0);
+  let closest = 0;
+  let bestD = cheb(a.x, a.y, gx, gy);
   const costs = new Float64Array(8);
   while (heap.size) {
+    if (count >= settleAt && stage < SETTLE.length) {
+      // Get greedier, and put the open cells back in order by the new weighting.
+      weight = SETTLE[stage][1];
+      settleAt = stage + 1 < SETTLE.length ? exactNodes * SETTLE[stage + 1][0] : Infinity;
+      stage++;
+      heap.clear();
+      for (let j = 0; j < count; j++) if (!closed[j]) heap.push(j, gs[j] + pen[j] + weight * (h ? h(xs[j], ys[j]) : cheb(xs[j], ys[j], gx, gy)));
+      continue;
+    }
     const i = heap.pop();
     if (closed[i]) continue;
     closed[i] = 1;
     const x = xs[i];
     const y = ys[i];
     const di = cheb(x, y, gx, gy);
-    if (di === 0) return reconstruct(city, xs, ys, par, i, gs[i]);
+    if (di === 0) return { end: i, closest, nodes: count };
     if (di < bestD) {
       bestD = di;
-      best = i;
+      closest = i;
     }
     for (let k = 0; k < 8; k++) costs[k] = stepCost(city, prof, x + DX[k], y + DY[k]);
     const gi = gs[i];
@@ -305,31 +376,32 @@ export function findPath(
       const nh = h ? h(nx, ny) : cheb(nx, ny, gx, gy);
       if (!partial && ng + nh > maxCost) continue;
       // Find the cell in the open-addressed table (entries from earlier searches count as empty).
-      let s = (Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663)) & MASK;
-      while (tstamp[s] === gen && (tx[s] !== nx || ty[s] !== ny)) s = (s + 1) & MASK;
+      let s = 4 * ((Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663)) & MASK);
+      while (T[s + 3] === gen && (T[s] !== nx || T[s + 1] !== ny)) s = (s + 4) & (4 * MASK + 3);
       let j: number;
-      if (tstamp[s] !== gen) {
+      if (T[s + 3] !== gen) {
         if (count >= limit) continue;
         j = count++;
-        tstamp[s] = gen;
-        tx[s] = nx;
-        ty[s] = ny;
-        tidx[s] = j;
+        T[s] = nx;
+        T[s + 1] = ny;
+        T[s + 2] = j;
+        T[s + 3] = gen;
         xs[j] = nx;
         ys[j] = ny;
         gs[j] = ng;
         par[j] = i;
         closed[j] = 0;
       } else {
-        j = tidx[s];
+        j = T[s + 2];
         if (closed[j] || ng >= gs[j]) continue;
         gs[j] = ng;
         par[j] = i;
       }
-      heap.push(j, ng + nh * 1.001);
+      pen[j] = stage && c >= WALL_BREAK_COST ? pen[i] + SMASH_PENALTY : pen[i];
+      heap.push(j, ng + pen[j] + nh * weight);
     }
   }
-  return partial && best !== 0 ? reconstruct(city, xs, ys, par, best, gs[best]) : null;
+  return { end: -1, closest, nodes: count };
 }
 
 /**
@@ -361,20 +433,18 @@ function heuristic(city: CityState, prof: MoveProfile, goal: P): ((x: number, y:
   };
 }
 
-function reconstruct(city: CityState, xs: Int32Array, ys: Int32Array, par: Int32Array, end: number, cost: number): PathResult {
+/** The cells the last search walked from its start to `end`. */
+function trace(end: number): P[] {
   const cells: P[] = [];
   for (let i = end; i !== -1; i = par[i]) cells.push({ x: xs[i], y: ys[i] });
-  cells.reverse();
-  const path: P[] = [cells[0]];
+  return cells.reverse();
+}
+
+/** The route along these cells (from the start), noting the walls smashed. */
+function toRoute(city: CityState, cells: P[], cost: number): PathResult {
   const breaks: P[] = [];
-  for (let i = 1; i < cells.length; i++) {
-    const c = cells[i];
-    if (city.cell(c.x, c.y).kind === 'wall') breaks.push(c);
-    const next = cells[i + 1];
-    const p = cells[i - 1];
-    if (!next || next.x - c.x !== c.x - p.x || next.y - c.y !== c.y - p.y) path.push(c);
-  }
-  return { path, cost, breaks };
+  for (let i = 1; i < cells.length; i++) if (city.cell(cells[i].x, cells[i].y).kind === 'wall') breaks.push(cells[i]);
+  return { path: compress(cells), cost, breaks };
 }
 
 export interface Flood {

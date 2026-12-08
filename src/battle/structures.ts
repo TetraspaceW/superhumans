@@ -5,7 +5,7 @@
 // It also keeps the terrain Shakers have left behind (see fields.ts).
 
 import { REGION_HALF } from '../core/scale';
-import { BLOCK, buildingAt, buildingsInBlock, isDoor, isWater, onRing, type Building } from '../world/city';
+import { BLOCK, buildingAt, buildingsInBlock, isDoor, isPaved, isWater, onRing, type Building } from '../world/city';
 import type { Field } from './fields';
 
 export interface StructHit {
@@ -40,10 +40,15 @@ export const FLOOR = 1;
 export const WALL = 2;
 export const DOOR = 3;
 
+/** What's underfoot on open ground (see `CityState.surface`). */
+export const Surface = { Paved: 1, Grass: 2, Water: 3 } as const;
+
 /** Which building, if any, covers each cell of a chunk, and whether the cell is floor, wall or door. */
 interface Layout {
   code: Uint16Array;
   blds: Building[];
+  /** Surface of each cell, filled in as cells are asked about (0 until then). */
+  surface: Uint8Array;
 }
 
 export const covers = (h: StructHit, x: number, y: number): boolean => {
@@ -193,6 +198,23 @@ export class CityState {
    * every cell it looks at, so the layout is cached in chunks.
    */
   layout(x: number, y: number): number {
+    return this.chunk(x, y).code[(y & 63) * LAYOUT + (x & 63)];
+  }
+
+  /**
+   * What's underfoot at the 1 m cell (x, y), ignoring buildings: a `Surface`.
+   * x and y must be integers. Cached alongside the layout, for pathfinding.
+   */
+  surface(x: number, y: number): number {
+    const chunk = this.chunk(x, y);
+    const i = (y & 63) * LAYOUT + (x & 63);
+    let s = chunk.surface[i];
+    if (!s) chunk.surface[i] = s = this.isWater(x, y) ? Surface.Water : isPaved(x, y, this.seed) ? Surface.Paved : Surface.Grass;
+    return s;
+  }
+
+  /** The layout chunk over the 1 m cell (x, y). */
+  private chunk(x: number, y: number): Layout {
     const kx = x >> 6;
     const ky = y >> 6;
     let chunk = this.lastLayout;
@@ -208,7 +230,7 @@ export class CityState {
       this.layoutKy = ky;
       this.lastLayout = chunk;
     }
-    return chunk.code[(y & 63) * LAYOUT + (x & 63)];
+    return chunk;
   }
 
   /** The building behind a nonzero code just returned by `layout`. */
@@ -248,7 +270,7 @@ export class CityState {
         }
       }
     }
-    return { code, blds };
+    return { code, blds, surface: new Uint8Array(LAYOUT * LAYOUT) };
   }
 
   /** The intact building a cell is inside of (floor or doorway), if any. */
