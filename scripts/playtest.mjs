@@ -885,8 +885,16 @@ if (scenario === 'tutorial') {
     if (!ok) console.log(`!! nothing glowing for "${name}"`);
     await sleep(wait);
   };
+  /** Which corner of the screen the coach has moved to, and whether it has gone green. */
+  const corner = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('.coach');
+      if (!el) return '(no coach)';
+      const r = el.getBoundingClientRect();
+      return `${r.top + r.height / 2 < innerHeight / 2 ? 'top' : 'bottom'}-${r.left + r.width / 2 < innerWidth / 2 ? 'left' : 'right'}${el.classList.contains('complete') ? ', green' : ''}`;
+    });
   const next = async (name) => {
-    console.log(`--- ${name}\n${await coach()}`);
+    console.log(`--- ${name} (coach ${await corner()})\n${await coach()}`);
     await shot(name);
     await clickText('.coach button', 'Next');
     await sleep(900);
@@ -938,8 +946,17 @@ if (scenario === 'tutorial') {
   await sleep(600);
   await next('investigating');
   await press('armoury');
+  console.log(`armoury: coach ${await corner()}`);
   await shot('armoury');
   await press('goggles', 300);
+  // Down to Your kit, where the goggles' menu glows: the coach should get out of its way.
+  await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    m.scrollTop = m.scrollHeight;
+  });
+  await sleep(700);
+  console.log(`your kit: coach ${await corner()}`);
+  await shot('your-kit');
   await page.evaluate(() => {
     const c = window.__sh.campaign();
     const cape = c.roster.find((h) => !h.mook);
@@ -947,6 +964,13 @@ if (scenario === 'tutorial') {
     sel.value = cape.id;
     sel.dispatchEvent(new Event('change'));
   });
+  await sleep(500);
+  // Folded, it still goes green when the step is done, and Next is still there to press.
+  await page.evaluate(() => document.querySelector('.coach .coach-head button').click());
+  await sleep(500);
+  console.log(`folded: coach ${await corner()}: ${(await coach()).replace(/\n+/g, ' | ')}`);
+  await shot('kitted-folded');
+  await page.evaluate(() => document.querySelector('.coach .coach-head button').click());
   await sleep(300);
   await next('kitted');
   const t0 = Date.now();

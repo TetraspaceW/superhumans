@@ -124,29 +124,116 @@ function judgeOnWorkers(t: Trial, settle: (crew: number) => void): () => void {
   return stop;
 }
 
-/** The panel itself, on top of whatever else is on screen. */
+/**
+ * How much the coach minds covering things, per square pixel: what you're told to press (and, less, the row it's in,
+ * which says what it's for), then the rest.
+ */
+const TO_PRESS = 10;
+const ITS_ROW = 2;
+const IN_THE_WAY: [string, number][] = [
+  ['.unit-panel, .end-turn', 3],
+  ['.squad, .log', 1],
+  ['.modal', 0.05],
+];
+
+/** The part of `el` on screen: inside the dialog it scrolls in, if any, and inside the window. */
+function onScreen(el: Element): DOMRect | null {
+  if (!(el instanceof HTMLElement) || !el.offsetParent) return null;
+  let r = el.getBoundingClientRect();
+  const clip = (c: DOMRect) => {
+    const x0 = Math.max(r.left, c.left);
+    const y0 = Math.max(r.top, c.top);
+    r = new DOMRect(x0, y0, Math.min(r.right, c.right) - x0, Math.min(r.bottom, c.bottom) - y0);
+  };
+  const dialog = el.closest('.modal');
+  if (dialog && dialog !== el) clip(dialog.getBoundingClientRect());
+  clip(new DOMRect(0, 0, innerWidth, innerHeight));
+  return r.width > 0 && r.height > 0 ? r : null;
+}
+
+/** The panel itself, on top of whatever else is on screen, in whichever corner is most out of the way. */
 class Coach {
   readonly el = h('div', { class: 'panel coach' });
   private skip: () => void;
   private folded = false;
   private last: Card | null = null;
+  /** Which corner it's in: bottom-left, bottom-right, top-right, top-left. */
+  private corner = 0;
+  private frame = 0;
+  private watch = () => {
+    this.frame ||= requestAnimationFrame(() => {
+      this.frame = 0;
+      this.place();
+    });
+  };
+  // Dialogs opening, the screen redrawing, scrolling and resizing can all put something under it.
+  private observer = new MutationObserver(this.watch);
 
   constructor(skip: () => void) {
     this.skip = skip;
     document.body.append(this.el);
+    this.observer.observe(document.body, { childList: true, subtree: true });
+    addEventListener('resize', this.watch);
+    document.addEventListener('scroll', this.watch, true);
   }
 
   show(card: Card): void {
     this.last = card;
+    // Everything the step asks for is done: it's time to move on, whether it's folded or not.
+    const complete = !!card.checks?.length && card.checks.every(([, done]) => done);
+    this.el.classList.toggle('complete', complete);
     const fold = h('button', { class: 'ghost small', title: this.folded ? 'Show the tutorial' : 'Fold the tutorial away', onclick: () => this.fold() }, this.folded ? '▴' : '▾');
     clear(this.el).append(
-      h('div', { class: 'coach-head' }, h('span', { class: 'coach-step' }, card.step ? `Tutorial · ${card.step}` : 'Tutorial'), fold),
+      h('div', { class: 'coach-head' }, h('span', { class: 'coach-step' }, `Tutorial${card.step ? ` · ${card.step}` : ''}${complete ? ' ✓' : ''}`), fold),
       h('h3', null, card.title),
     );
-    if (this.folded) return;
-    this.el.append(h('div', { class: 'coach-body' }, card.body));
-    if (card.checks?.length) this.el.append(h('ul', { class: 'coach-checks' }, card.checks.map(([text, done]) => h('li', { class: done ? 'done' : '' }, text))));
-    this.el.append(h('div', { class: 'coach-foot' }, card.last ? null : h('button', { class: 'ghost small coach-skip', onclick: this.skip }, 'Skip tutorial'), card.actions ?? []));
+    if (this.folded) {
+      if (complete) this.el.append(h('div', { class: 'coach-foot' }, card.actions ?? []));
+    } else {
+      this.el.append(h('div', { class: 'coach-body' }, card.body));
+      if (card.checks?.length) this.el.append(h('ul', { class: 'coach-checks' }, card.checks.map(([text, done]) => h('li', { class: done ? 'done' : '' }, text))));
+      this.el.append(h('div', { class: 'coach-foot' }, card.last ? null : h('button', { class: 'ghost small coach-skip', onclick: this.skip }, 'Skip tutorial'), card.actions ?? []));
+    }
+    this.place();
+  }
+
+  /**
+   * Move to whichever corner covers least of what you'll want to press: what the tutorial has glowing, the
+   * recommended picks, and in a fight the unit panel and End turn. It stays put unless another corner is clearer.
+   */
+  private place(): void {
+    if (this.el.hidden) return;
+    const m = 12;
+    const width = this.el.offsetWidth;
+    const height = this.el.offsetHeight;
+    const top = Math.max(m, ...[...document.querySelectorAll('.hud .topbar')].map((t) => t.getBoundingClientRect().bottom + 8));
+    const corners = [
+      { x: m, y: innerHeight - height - m },
+      { x: innerWidth - width - m, y: innerHeight - height - m },
+      { x: innerWidth - width - m, y: top },
+      { x: m, y: top },
+    ];
+    const avoid: [DOMRect, number][] = [];
+    const add = (el: Element | null, weight: number) => {
+      const r = el && !this.el.contains(el) && onScreen(el);
+      if (r) avoid.push([r, weight]);
+    };
+    const glowing = (document.body.dataset.tut ?? '').split(' ').filter(Boolean).map((t) => `[data-tut="${t}"]`);
+    for (const el of document.querySelectorAll([...glowing, '.recommended button'].join(', '))) {
+      add(el, TO_PRESS);
+      add(el.parentElement, ITS_ROW);
+    }
+    for (const [sel, weight] of IN_THE_WAY) for (const el of document.querySelectorAll(sel)) add(el, weight);
+    const cost = ({ x, y }: { x: number; y: number }) =>
+      avoid.reduce((sum, [r, weight]) => sum + weight * Math.max(0, Math.min(r.right, x + width) - Math.max(r.left, x)) * Math.max(0, Math.min(r.bottom, y + height) - Math.max(r.top, y)), 0);
+    const costs = corners.map(cost);
+    const best = costs.indexOf(Math.min(...costs));
+    if (costs[best] < costs[this.corner] - 1) this.corner = best;
+    const at = corners[this.corner];
+    this.el.style.left = `${Math.max(m, at.x)}px`;
+    this.el.style.top = `${Math.max(m, at.y)}px`;
+    // Slide from corner to corner, once it's been put in the first one.
+    requestAnimationFrame(() => this.el.classList.add('placed'));
   }
 
   hide(): void {
@@ -155,6 +242,7 @@ class Coach {
 
   unhide(): void {
     this.el.hidden = false;
+    this.place();
   }
 
   private fold(): void {
@@ -164,6 +252,10 @@ class Coach {
   }
 
   destroy(): void {
+    this.observer.disconnect();
+    removeEventListener('resize', this.watch);
+    document.removeEventListener('scroll', this.watch, true);
+    cancelAnimationFrame(this.frame);
     this.el.remove();
   }
 }
