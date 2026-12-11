@@ -364,7 +364,7 @@ function emerge(c: Campaign, rng: Rng, busy: Set<string>): void {
 // ------------------------------------------------------------------ jobs
 
 /** What a crew is called on the map. */
-function crewName(lead: Hero | null, f: Faction | undefined, size: number, tag: string, formerLead?: string): string {
+export function crewName(lead: Hero | null, f: Faction | undefined, size: number, tag: string, formerLead?: string): string {
   if (!lead) return f ? `${f.name} goons` : formerLead ? `${formerLead}'s goons` : 'Armed goons';
   if (!f) return size > 1 ? `${lead.name}'s crew` : `${lead.name}${tag}`;
   return size > 1 ? `${lead.name} and the ${f.name}` : `${lead.name} of the ${f.name}`;

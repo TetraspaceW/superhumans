@@ -12,6 +12,7 @@ import {
 } from './arcs';
 import { emptyDamage, repairCity, type CityDamage } from './damage';
 import { landPoint } from './places';
+import type { TutorialState } from './tutorial';
 import {
   adoptCrew, jobSucceeded, nameTaken, news, planJob, seedUnderworld, tickUnderworld, type Faction, type NewsItem, type Villain,
 } from './underworld';
@@ -102,6 +103,8 @@ export interface Campaign {
   arc?: ArcState;
   /** Consecutive days upkeep could not be covered by renown. */
   upkeepMissed?: number;
+  /** How far through the tutorial you are, if you're playing it. */
+  tutorial?: TutorialState;
 }
 
 export const MAX_SQUAD = 4;
@@ -161,6 +164,12 @@ export function totalUpkeep(c: Campaign): number {
 /** Can this cape fight today? Not laid up and not tied up analysing a lead at HQ. */
 export const fitToFight = (c: Campaign, h: Hero): boolean => (h.outUntil ?? 0) <= c.day && !isInvestigating(c, h.id);
 
+/** Who deploys unless you choose otherwise: the strongest of those fit to fight, as many as make a squad, in roster order. */
+export function defaultSquad(c: Campaign): Hero[] {
+  const picked = new Set(c.roster.filter((x) => fitToFight(c, x)).sort((a, b) => heroTier(b) - heroTier(a)).slice(0, MAX_SQUAD));
+  return c.roster.filter((x) => picked.has(x));
+}
+
 /** How far away a sighting can be noticed, before a Thinker's help. */
 export function sightingSignature(s: CitySighting, c?: Campaign): number {
   const heroes = s.kind === 'recruit' ? [s.hero] : s.threat.members;
@@ -204,8 +213,14 @@ function addRecruit(c: Campaign, rng: Rng): void {
 function addHire(c: Campaign, rng: Rng): void {
   let human = generateHuman(rng);
   for (let i = 0; i < 5 && nameTaken(c, human.hero.name); i++) human = generateHuman(rng);
-  const cost = recruitCost(human.hero) + human.kit.reduce((sum, g) => sum + gearCost(g), 0);
-  c.forHire.push({ ...human, cost, expires: c.day + rng.int(2, 5) });
+  offerHire(c, human, c.day + rng.int(2, 5));
+}
+
+/** Put someone on the hire board, asking their fee and what their kit is worth. */
+export function offerHire(c: Campaign, human: { hero: Hero; kit: Power[] }, expires: number): Hire {
+  const x: Hire = { ...human, cost: recruitCost(human.hero) + human.kit.reduce((sum, g) => sum + gearCost(g), 0), expires };
+  c.forHire.push(x);
+  return x;
 }
 
 /** Take someone on. Their kit joins the armoury, in their hands. */

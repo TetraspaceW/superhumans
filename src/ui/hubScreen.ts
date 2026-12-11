@@ -7,9 +7,10 @@ import { runningAt } from '../battle/rules';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { assignedLead } from '../campaign/arcs';
+import { GOGGLES } from '../campaign/tutorial';
 import { cityToday, liveCraters } from '../campaign/damage';
 import {
-  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, buyVehicle, canCarry, dailyUpkeep, defaultRides, dismissMember,
+  ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, buyVehicle, canCarry, dailyUpkeep, defaultRides, defaultSquad, dismissMember,
   fitToFight, gearCountsByName, gearCountsByType, hireHuman, kitFor, rosterThinker, save, seatsIn,
   sightingSignature, spotBoost, totalUpkeep, unequippedKit,
   type Campaign, type CitySighting, type GearCount, type Hire, type KitRef, type OwnedVehicle, type RecruitSighting, type ThreatSighting,
@@ -34,6 +35,8 @@ export interface HubHooks {
   startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[]): void;
   showHelp(): void;
   newGame(): void;
+  /** Something at HQ changed: the roster, the kit, the renown, the day. */
+  changed?(): void;
 }
 
 /** A cape's condition, or null if they're fighting fit and unhurt. */
@@ -262,7 +265,7 @@ export class HubScreen implements Scene {
       GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
       h('button', { title: 'Whole region', onclick: () => void this.view.flyTo(this.view.regionView()) }, 'Region'),
     );
-    const caseBtn = h('button', { class: 'case-btn', onclick: () => this.openCaseboard(), title: 'Caseboard, leads, gangs, and villains' }, 'Caseboard');
+    const caseBtn = h('button', { class: 'case-btn', 'data-tut': 'caseboard', onclick: () => this.openCaseboard(), title: 'Caseboard, leads, gangs, and villains' }, 'Caseboard');
     this.els = {
       top: h('div', { class: 'stats-line' }),
       list: h('div', { class: 'panel sightings' }),
@@ -282,8 +285,8 @@ export class HubScreen implements Scene {
         zoom,
         caseBtn,
         h('button', { onclick: () => this.openRoster() }, 'Roster'),
-        h('button', { onclick: () => this.openHire(), title: 'People looking for work' }, 'Hire'),
-        h('button', { onclick: () => this.openArmoury(), title: "Buy and manage equipment" }, 'Armoury'),
+        h('button', { 'data-tut': 'hire', onclick: () => this.openHire(), title: 'People looking for work' }, 'Hire'),
+        h('button', { 'data-tut': 'armoury', onclick: () => this.openArmoury(), title: "Buy and manage equipment" }, 'Armoury'),
         h('button', { onclick: () => this.openGarage(), title: 'Vehicles to get the squad to the fight' }, 'Garage'),
         h('button', { onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
@@ -320,6 +323,7 @@ export class HubScreen implements Scene {
     this.renderNews();
     this.renderCard();
     this.onViewChange();
+    this.hooks.changed?.();
   }
 
   private renderList(): void {
@@ -351,7 +355,7 @@ export class HubScreen implements Scene {
       el.append(
         h(
           'div',
-          { class: `srow threat${s === this.selected ? ' sel' : ''}`, onclick: () => this.select(s, true) },
+          { class: `srow threat${s === this.selected ? ' sel' : ''}`, 'data-tut': this.firstFight(s) ? 'job' : undefined, onclick: () => this.select(s, true) },
           h('span', { class: 'tierchip bad', style: f ? { boxShadow: `inset 3px 0 0 ${ELEMENT_INFO[f.element].color}` } : undefined }, `T${s.threat.tier}`),
           h('span', { class: 'nm' }, s.threat.name),
           h('span', { class: 'muted small' }, `${s.expires - this.c.day + 1}d`),
@@ -400,11 +404,14 @@ export class HubScreen implements Scene {
     this.selected = s;
     this.renderList();
     this.renderCard();
-    if (fly) {
-      const sig = sightingSignature(s, this.c);
-      const mpp = Math.min(this.view.cam.mpp, Math.max(1, (sig * spotBoost(this.c)) / (PRESENCE_PX * 2.5)));
-      void this.view.flyTo({ x: s.x, y: s.y, mpp });
-    }
+    if (fly) this.lookAt(s);
+  }
+
+  /** Fly the map to a sighting, close enough to see its presence. */
+  lookAt(s: CitySighting): void {
+    const sig = sightingSignature(s, this.c);
+    const mpp = Math.min(this.view.cam.mpp, Math.max(1, (sig * spotBoost(this.c)) / (PRESENCE_PX * 2.5)));
+    void this.view.flyTo({ x: s.x, y: s.y, mpp });
   }
 
   private renderCard(): void {
@@ -459,7 +466,7 @@ export class HubScreen implements Scene {
               ? 'Your Thinker has briefed you on all their powers.'
               : 'Small-time: their powers are common knowledge.',
         ),
-        h('div', { class: 'card-foot' }, h('button', { class: 'primary', onclick: () => this.chooseSquad(s) }, 'Deploy squad…'), h('span', { class: 'muted small' }, `Gone in ${s.expires - this.c.day + 1} day(s).`)),
+        h('div', { class: 'card-foot' }, h('button', { class: 'primary', 'data-tut': this.firstFight(s) ? 'deploy' : undefined, onclick: () => this.chooseSquad(s) }, 'Deploy squad…'), h('span', { class: 'muted small' }, `Gone in ${s.expires - this.c.day + 1} day(s).`)),
       ),
     );
   }
@@ -482,6 +489,11 @@ export class HubScreen implements Scene {
       known.length < m.powers.length ? powerChip(m.powers[0], { unknown: true }) : null,
       notes.length ? h('span', { class: 'muted small' }, notes.join(' · ')) : null,
     );
+  }
+
+  /** Is this the tutorial's first fight? */
+  private firstFight(s: CitySighting): boolean {
+    return s.id === this.c.tutorial?.jobId;
   }
 
   private recruit(s: CitySighting): void {
@@ -518,7 +530,7 @@ export class HubScreen implements Scene {
 
   private chooseSquad(s: ThreatSighting): void {
     const fit = this.c.roster.filter((x) => fitToFight(this.c, x));
-    const picked = new Set<string>(fit.slice().sort((a, b) => heroTier(b) - heroTier(a)).slice(0, MAX_SQUAD).map((x) => x.id));
+    const picked = new Set<string>(defaultSquad(this.c).map((x) => x.id));
     // Until you choose for yourself, the squad takes the fastest vehicles that seat everyone.
     let rides = new Set(defaultRides(this.c, picked.size).map((v) => v.id));
     let ridesChosen = false;
@@ -590,7 +602,7 @@ export class HubScreen implements Scene {
         h(
           'div',
           { class: 'card-foot' },
-          h('button', { class: 'primary', disabled: picked.size === 0, onclick: () => { dlg.close(); this.hooks.startBattle(s, this.c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
+          h('button', { class: 'primary', 'data-tut': this.firstFight(s) ? 'deploy' : undefined, disabled: picked.size === 0, onclick: () => { dlg.close(); this.hooks.startBattle(s, this.c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
           h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
         ),
       );
@@ -731,6 +743,7 @@ export class HubScreen implements Scene {
       this.c.equip[item.id] = to;
       save(this.c);
       redraw();
+      this.render();
     });
     return el;
   }
@@ -744,10 +757,11 @@ export class HubScreen implements Scene {
         save(this.c);
       }
       redraw();
+      this.render();
     };
     return h(
       'select',
-      { class: 'equip', title: 'Who carries this', onchange: choose },
+      { class: 'equip', 'data-tut': k.item.gear === GOGGLES ? 'goggles' : undefined, title: 'Who carries this', onchange: choose },
       h('option', { value: ARMOURY, selected: k.holderId === null }, 'In the armoury'),
       this.c.roster.map((r) => {
         const fits = canCarry(this.c, r.id, k.item, kit);
@@ -804,11 +818,11 @@ export class HubScreen implements Scene {
                 };
                 return h(
                   'div',
-                  { class: 'subrow armoury-row' },
+                  { class: `subrow armoury-row${this.c.tutorial?.step === 'gear' && g.name === GOGGLES ? ' recommended' : ''}` },
                   powerChip(gearPower(g, g.name)),
                   h('span', { class: 'muted small' }, g.desc),
                   h('span', { class: `gear-count small${ic.total ? '' : ' muted'}` }, formatItemCount(ic)),
-                  h('button', { class: 'small', disabled: this.c.renown < cost, onclick: buy }, `Buy · ◆ ${cost}`),
+                  h('button', { class: 'small', 'data-tut': g.name === GOGGLES ? 'goggles' : undefined, disabled: this.c.renown < cost, onclick: buy }, `Buy · ◆ ${cost}`),
                 );
               }),
             );
@@ -909,7 +923,7 @@ export class HubScreen implements Scene {
               { class: 'roster-grid' },
               this.c.forHire.map((x) => {
                 const poor = this.c.renown < x.cost;
-                return heroCard(x.hero, {
+                const card = heroCard(x.hero, {
                   equipped: x.kit,
                   footer: [
                     h('button', { class: 'primary', disabled: full || poor, onclick: () => { this.hire(x); draw(); } }, `Hire · ◆ ${x.cost}`),
@@ -917,6 +931,8 @@ export class HubScreen implements Scene {
                     h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Moves on in ${x.expires - this.c.day + 1}d.`),
                   ],
                 });
+                card.classList.toggle('recommended', this.c.tutorial?.step === 'hire' && this.c.tutorial.hires.includes(x.hero.id));
+                return card;
               }),
             )
           : h('div', { class: 'hint' }, 'Nobody is looking for work right now. New faces turn up every few days.'),

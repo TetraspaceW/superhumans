@@ -5,7 +5,8 @@
 // from street level out to the whole city, and along a river), hire (the hire board, the armoury, dragging kit between
 // people, and a hired badass and a cape in body armour in a fight), heist (a crew caught robbing a bank, with
 // hostages, played out on Auto), convoy (the garage, picking vehicles to deploy, swapping from the helicopter to the
-// car, driving, and an armoured-car hijacking played out on Auto).
+// car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
+// its first fight played out on Auto).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -866,6 +867,178 @@ if (scenario === 'convoy') {
   await shot('end');
   console.log(log);
   console.log('modal:', await page.evaluate(() => document.querySelector('.modal')?.textContent?.slice(0, 600)));
+}
+
+if (scenario === 'tutorial') {
+  // Through the tutorial as it counsels, clicking whatever it makes glow: a recommended cape, the three hires (and,
+  // with BADASS=1, someone dear instead of one of them, to see the backers chip in), the Thinker on a gang, goggles on
+  // the cape, then the first fight the simulator found, driven and fought on Auto.
+  const coach = () => page.evaluate(() => document.querySelector('.coach')?.innerText ?? '(no coach)');
+  const glowing = () => page.evaluate(() => [...document.querySelectorAll('[data-tut]')].filter((e) => getComputedStyle(e).animationName === 'tut-glow').map((e) => e.dataset.tut));
+  /** Click the thing the tutorial has glowing under this name: the last, as a dialog's are on top of the page's. */
+  const press = async (name, wait = 600) => {
+    const ok = await page.evaluate((n) => {
+      const el = [...document.querySelectorAll(`[data-tut="${n}"]`)].reverse().find((e) => getComputedStyle(e).animationName === 'tut-glow' && e.offsetParent && !e.disabled);
+      el?.click();
+      return !!el;
+    }, name);
+    if (!ok) console.log(`!! nothing glowing for "${name}"`);
+    await sleep(wait);
+  };
+  /** Which corner of the screen the coach has moved to, and whether it has gone green. */
+  const corner = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('.coach');
+      if (!el) return '(no coach)';
+      const r = el.getBoundingClientRect();
+      return `${r.top + r.height / 2 < innerHeight / 2 ? 'top' : 'bottom'}-${r.left + r.width / 2 < innerWidth / 2 ? 'left' : 'right'}${el.classList.contains('complete') ? ', green' : ''}`;
+    });
+  const next = async (name) => {
+    console.log(`--- ${name} (coach ${await corner()})\n${await coach()}`);
+    await shot(name);
+    await clickText('.coach button', 'Next');
+    await sleep(900);
+    console.log('glowing:', await glowing());
+  };
+  await shot('title');
+  await clickText('button', 'Tutorial');
+  await sleep(600);
+  console.log('recommended:', await page.evaluate(() => [...document.querySelectorAll('.hero-card.recommended .rec-note')].map((e) => e.textContent)));
+  console.log(`--- hero\n${await coach()}`);
+  await shot('hero');
+  await page.evaluate(() => document.querySelector('.hero-card.recommended button.primary').click());
+  await sleep(2500);
+  console.log('glowing:', await glowing());
+  await shot('hire-prompt');
+  await press('hire');
+  await shot('hire');
+  if (process.env.BADASS) {
+    // Someone dear turns up, and gets hired in place of one of the two fighters.
+    await clickText('.modal button', 'Close');
+    await page.evaluate(() => {
+      const c = window.__sh.campaign();
+      let x = window.__sh.human();
+      while (Math.max(...x.hero.powers.map((p) => p.rating)) < 4 || x.hero.powers.some((p) => p.cls === 'Thinker')) x = window.__sh.human();
+      c.forHire.push({ ...x, cost: 60, expires: c.day + 5 });
+      c.renown = 100;
+    });
+    await press('hire');
+    await page.evaluate(() => [...document.querySelectorAll('.hero-card:not(.recommended) button.primary')].find((b) => b.textContent.includes('60'))?.click());
+    await sleep(300);
+    console.log('renown after the dear hire:', await page.evaluate(() => window.__sh.campaign().renown));
+  }
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => [...document.querySelectorAll('.hero-card.recommended button.primary')].find((b) => !b.disabled)?.click());
+    await sleep(300);
+  }
+  console.log('renown after hiring:', await page.evaluate(() => window.__sh.campaign().renown), 'news:', await page.evaluate(() => window.__sh.campaign().news.slice(-1)[0]?.text));
+  await next('hired');
+  await shot('caseboard-prompt');
+  await press('caseboard');
+  await press('underworld');
+  await shot('caseboard');
+  const thinker = await page.evaluate(() => window.__sh.campaign().roster.find((h) => h.mook && h.powers.some((p) => p.cls === 'Thinker'))?.id);
+  await page.evaluate((id) => {
+    const sel = document.querySelector('select.cb-assign');
+    sel.value = id;
+    sel.dispatchEvent(new Event('change'));
+  }, thinker);
+  await sleep(600);
+  await next('investigating');
+  await press('armoury');
+  console.log(`armoury: coach ${await corner()}`);
+  await shot('armoury');
+  await press('goggles', 300);
+  // Down to Your kit, where the goggles' menu glows: the coach should get out of its way.
+  await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    m.scrollTop = m.scrollHeight;
+  });
+  await sleep(700);
+  console.log(`your kit: coach ${await corner()}`);
+  await shot('your-kit');
+  await page.evaluate(() => {
+    const c = window.__sh.campaign();
+    const cape = c.roster.find((h) => !h.mook);
+    const sel = [...document.querySelectorAll('.armoury-kit select.equip')].find((s) => s.closest('.subrow').textContent.includes('Thermal goggles'));
+    sel.value = cape.id;
+    sel.dispatchEvent(new Event('change'));
+  });
+  await sleep(500);
+  // Folded, it still goes green when the step is done, and Next is still there to press.
+  await page.evaluate(() => document.querySelector('.coach .coach-head button').click());
+  await sleep(500);
+  console.log(`folded: coach ${await corner()}: ${(await coach()).replace(/\n+/g, ' | ')}`);
+  await shot('kitted-folded');
+  await page.evaluate(() => document.querySelector('.coach .coach-head button').click());
+  await sleep(300);
+  await next('kitted');
+  const t0 = Date.now();
+  for (let i = 0; i < 200 && !(await page.evaluate(() => !!document.querySelector('.srow[data-tut="job"]'))); i++) await sleep(100);
+  console.log(`first fight found in ${Date.now() - t0} ms`);
+  await sleep(2500);
+  console.log(`--- fight\n${await coach()}`);
+  console.log('glowing:', await glowing());
+  await shot('first-fight');
+  console.log('tutorial', await page.evaluate(() => {
+    const c = window.__sh.campaign();
+    const s = c.sightings.find((x) => x.id === c.tutorial.jobId);
+    return { ...c.tutorial, crew: s.threat.members.map((m) => `${m.name}: ${m.powers.map((p) => `${p.cls} ${p.rating}`).join(', ')}`) };
+  }));
+  await press('job', 1500);
+  await shot('job-card');
+  await press('deploy');
+  await shot('deploy');
+  await press('deploy', 5000);
+  console.log(`--- battle\n${await coach()}`);
+  await shot('battle-drive');
+  await page.evaluate(() => (window.__sh.view.speed = 4));
+  const idle = async () => {
+    for (let i = 0; i < 400; i++) {
+      if (await page.evaluate(() => { const s = window.__sh.screen(); return !s || !s.busy; })) return;
+      await sleep(150);
+    }
+    console.log('!! timed out waiting for idle');
+  };
+  let said = await coach();
+  let log = '';
+  for (let turn = 0; turn < 20; turn++) {
+    if (await page.evaluate(() => { const s = window.__sh.screen(); return !s || s.ended || !s.b; })) break;
+    const ids = await page.evaluate(() => window.__sh.screen().b.units.filter((u) => u.team === 0 && !u.down).map((u) => u.id));
+    for (const id of ids) {
+      await page.evaluate((id) => {
+        const scr = window.__sh.screen();
+        const u = scr.b?.units.find((x) => x.id === id);
+        if (!u || u.down || scr.ended) return;
+        scr.select(u);
+        [...document.querySelectorAll('button')].find((b) => b.textContent === 'Auto' && !b.disabled)?.click();
+      }, id);
+      await sleep(200);
+      await idle();
+      const now = await coach();
+      if (now !== said) {
+        said = now;
+        console.log(`--- battle turn ${turn + 1}\n${now}`);
+        await shot(`battle-turn${turn + 1}`);
+      }
+    }
+    await page.evaluate(() => { const s = window.__sh.screen(); if (s?.b && !s.ended) void s.endTurn(); });
+    await sleep(300);
+    await idle();
+    log = (await page.evaluate(() => [...document.querySelectorAll('.log > div')].map((d) => d.textContent).join('\n'))) || log;
+  }
+  await sleep(2500);
+  console.log(log);
+  console.log('result:', await page.evaluate(() => document.querySelector('.modal')?.innerText?.slice(0, 400)));
+  await shot('result');
+  // A villain you beat may offer to join: turn them down.
+  await clickText('.modal button', (await page.evaluate(() => document.querySelector('.modal')?.innerText.includes('Decline'))) ? 'Decline' : 'Back to the city');
+  await sleep(2500);
+  console.log(`--- done\n${await coach()}`);
+  await shot('done');
+  await clickText('.coach button', 'Done');
+  await sleep(500);
+  console.log('after:', await page.evaluate(() => ({ coach: !!document.querySelector('.coach'), tutorial: window.__sh.campaign().tutorial ?? null })));
 }
 
 await browser.close();

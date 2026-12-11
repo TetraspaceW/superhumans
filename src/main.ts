@@ -13,6 +13,7 @@ import {
   advanceDay, clearSave, kitFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type OwnedVehicle, type ThreatSighting,
 } from './campaign/state';
+import { tutorialHires, tutorialStarters } from './campaign/tutorial';
 import { villainById } from './campaign/underworld';
 import { generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
 import { MapView } from './render/mapview';
@@ -22,16 +23,20 @@ import { heroCard } from './ui/cards';
 import { showEndgameVictory } from './ui/caseboard';
 import { h, modal, toast } from './ui/dom';
 import { HubScreen } from './ui/hubScreen';
+import { Tutorial, firstCapeNote } from './ui/tutorial';
 
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 let campaign: Campaign | null = load();
 const view = new MapView(canvas, campaign?.worldSeed ?? 1234);
 view.cam.set(view.regionView());
 let screen: HubScreen | BattleScreen | null = null;
+/** The tutorial's coach, while the campaign is playing through it. */
+let tutorial: Tutorial | null = null;
 
 const hubHooks = {
   startBattle,
   showHelp,
+  changed: () => tutorial?.refresh(),
   newGame: () => {
     const body = h('div');
     const dlg = modal(body);
@@ -46,10 +51,13 @@ const hubHooks = {
 function enterHub(focus?: { x: number; y: number }): void {
   screen?.destroy();
   const c = campaign!;
-  screen = new HubScreen(view, c, hubHooks);
+  const hub = new HubScreen(view, c, hubHooks);
+  screen = hub;
+  if (c.tutorial && !tutorial) tutorial = new Tutorial(c, () => (tutorial = null));
   // Coming back from a fight, stay close enough to see what it did to the city.
   if (focus) void view.flyTo({ ...focus, mpp: Math.min(60, Math.max(view.cam.mpp * 1.5, 1)) }, { maxMs: 2000 });
   else void view.flyTo(view.cam.fit(-20_000, -20_000, 20_000, 20_000, 40), { maxMs: 2000 });
+  tutorial?.atHq(hub);
 }
 
 function showTitle(): void {
@@ -64,43 +72,62 @@ function showTitle(): void {
       { class: 'card-foot center' },
       c && c.roster.length ? h('button', { class: 'primary', onclick: () => { dlg.close(); enterHub(); } }, `Continue · day ${c.day}, ${c.roster.length} capes`) : null,
       h('button', { class: c && c.roster.length ? '' : 'primary', onclick: () => { dlg.close(); startNew(); } }, 'New game'),
+      h('button', { onclick: () => { dlg.close(); startNew(true); } }, 'Tutorial'),
       h('button', { class: 'ghost', onclick: () => showHelp() }, 'How to play'),
     ),
   );
   const dlg = modal(body, { dismissable: false });
 }
 
-function startNew(): void {
+/** Start a new city, with the tutorial's coach if `guided`. */
+function startNew(guided = false): void {
   clearSave();
   const seed = (Math.random() * 2 ** 31) | 0;
   campaign = newCampaign(seed);
   view.setWorld(seed);
   screen?.destroy();
   screen = null;
-  const choices = starterChoices(campaign);
+  tutorial?.destroy();
+  tutorial = null;
+  if (guided) {
+    campaign.tutorial = { step: 'hero', hires: [] };
+    tutorial = new Tutorial(campaign, () => (tutorial = null));
+    tutorial.chooseCape();
+  }
+  const choices = guided ? tutorialStarters(campaign) : starterChoices(campaign);
   const body = h('div');
   const dlg = modal(body, { wide: true, dismissable: false });
   const pick = (hero: Hero) => {
     dlg.close();
-    campaign!.roster.push(hero);
-    populateCity(campaign!);
-    save(campaign!);
+    const c = campaign!;
+    c.roster.push(hero);
+    populateCity(c);
+    if (c.tutorial) Object.assign(c.tutorial, { step: 'hire', hires: tutorialHires(c) });
+    save(c);
     enterHub();
-    toast("Capes and threats you've spotted are on the map. Quiet ones take longer to find: each day you'll spot more.", 'info', 5000);
+    if (!guided) toast("Capes and threats you've spotted are on the map. Quiet ones take longer to find: each day you'll spot more.", 'info', 5000);
+  };
+  const card = (hero: Hero) => {
+    const note = guided ? firstCapeNote(hero) : null;
+    const el = heroCard(hero, { footer: [note ? h('span', { class: 'small rec-note' }, note) : null, h('button', { class: 'primary', onclick: () => pick(hero) }, 'Choose')] });
+    el.classList.toggle('recommended', !!note);
+    return el;
   };
   body.append(
     h('h2', null, 'Choose your first cape'),
     h('p', { class: 'muted' }, 'Every power has a class, a rating from 1 to 10, and one of eight elements. Any element can go with any power.'),
-    h('div', { class: 'roster-grid' }, choices.map((hero) => heroCard(hero, { footer: [h('button', { class: 'primary', onclick: () => pick(hero) }, 'Choose')] }))),
+    h('div', { class: 'roster-grid' }, choices.map(card)),
   );
 }
 
 function startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[] = []): void {
   const c = campaign!;
   screen?.destroy();
+  // The tutorial's first fight starts the way the simulator played it out.
+  const first = c.tutorial?.jobId === s.id ? c.tutorial : undefined;
   const b = createBattle({
     worldSeed: c.worldSeed,
-    seed: hashStr(`${s.id}:${c.day}:${c.nonce++}`),
+    seed: first?.seed ?? hashStr(`${s.id}:${c.day}:${c.nonce++}`),
     center: { x: s.x, y: s.y },
     player: squad.map((hero) => ({ hero, kit: kitFor(c, hero.id) })),
     enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
@@ -111,6 +138,8 @@ function startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[] = [
   const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length };
   const bs = new BattleScreen(view, b, (o) => endBattle(s, o, base));
   screen = bs;
+  if (first) tutorial?.inBattle(bs);
+  else tutorial?.away();
   void bs.start();
 }
 
@@ -156,6 +185,7 @@ function endBattle(s: ThreatSighting, o: BattleOutcome, base: ScarBase): void {
   lines.push(
     h('p', { class: 'muted' }, `${b.turn} turn(s). ${fallen} enemies down. ${biggest > 0 ? `Largest crater: ${formatMeters(biggest * 2)} across.` : ''}`),
   );
+  if (c.tutorial?.jobId === s.id) tutorial?.fought(a.won);
   advanceDay(c);
   save(c);
 
@@ -280,7 +310,7 @@ showTitle();
 if (import.meta.env.DEV) {
   const rng = makeRng(Date.now() >>> 0);
   (window as unknown as Record<string, unknown>).__sh = {
-    view, campaign: () => campaign, screen: () => screen, startBattle, startNew,
+    view, campaign: () => campaign, screen: () => screen, tutorial: () => tutorial, startBattle, startNew,
     days: (n = 1) => {
       for (let i = 0; i < n; i++) advanceDay(campaign!);
       save(campaign!);

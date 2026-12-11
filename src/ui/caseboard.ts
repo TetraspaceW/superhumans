@@ -195,7 +195,7 @@ export function openCaseboard(
           'div',
           { class: 'cb-tabs' },
           h('button', { class: tab === 'board' ? 'primary small' : 'ghost small', onclick: () => { tab = 'board'; draw(); } }, openLeads.length ? `Board (${openLeads.length})` : 'Board'),
-          h('button', { class: tab === 'underworld' ? 'primary small' : 'ghost small', onclick: () => { tab = 'underworld'; draw(); } }, `Underworld (${c.factions.length})`),
+          h('button', { class: tab === 'underworld' ? 'primary small' : 'ghost small', 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, `Underworld (${c.factions.length})`),
           arc?.archive.length
             ? h('button', { class: tab === 'archive' ? 'primary small' : 'ghost small', onclick: () => { tab = 'archive'; draw(); } }, `Archive (${arc.archive.length})`)
             : null,
@@ -256,7 +256,7 @@ export function openCaseboard(
           h('div', { class: 'cb-standby-dot' }),
           h('div', { class: 'cb-standby-title' }, 'Investigation not started.'),
           h('div', { class: 'muted small' }, 'Stop an crime in progress, or investigate a specific group on the Underworld tab.'),
-          h('button', { class: 'ghost small', style: { marginTop: '6px' }, onclick: () => { tab = 'underworld'; draw(); } }, 'Open Underworld ▸'),
+          h('button', { class: 'ghost small', style: { marginTop: '6px' }, 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, 'Open Underworld ▸'),
         ),
         h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close')),
       );
@@ -816,6 +816,7 @@ function investigatorSelect(
     'select',
     {
       class: 'cb-assign',
+      'data-tut': 'investigate',
       onclick: (e: Event) => e.stopPropagation(),
       onmousedown: (e: Event) => e.stopPropagation(),
       onchange: (e: Event) => opts.onPick((e.target as HTMLSelectElement).value),
