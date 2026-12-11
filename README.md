@@ -112,6 +112,20 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   and in later battles nearby. The city repairs it over time: each hit's force fades linearly over 2 + 4·log₁₀(1 + r)
   days, so a smashed wall is patched in about 3 days and the middle of a flattened district stays rubble for weeks.
 
+- **Tutorial** (`src/campaign/tutorial.ts`, `src/ui/tutorial.ts`): Tutorial on the title screen starts a new city with a
+  coach beside whatever's on screen, ticking off each step and making the button to press next glow, so you learn where
+  they are: choosing a first cape (at least one of the three is a Blaster, Brute or Striker 4 or better, their own or from
+  a Tinker's one gadget, breaker state or changed form, and the coach says what that rating does), hiring a private
+  investigator and two people trained to tier 3, putting the investigator on a gang from the Caseboard, buying thermal
+  goggles for the cape, and a first fight. That's a turf war on the investigated gang's patch against the toughest of
+  seven crews (a tier-3 cape and two goons, down to a single thug) the squad beats in all eight playouts, whoever goes
+  down along the way: four battle seeds, with the squad's AI taking its turns all at once and one at a time, since a cape
+  who has to transform first can win one way and lose the other. They're played out on a pool of web workers as soon as
+  the goggles are on, and the real fight starts from the first seed. During it the coach explains driving there, then
+  attacking. The tutorial can't get stuck: whoever you hire besides the Thinker counts as a fighter, anyone it still
+  needs is put back on the hire board if they've gone, and if you can't afford to finish (you hired someone dear, spent
+  it elsewhere, or let the days go by) your backers make up the difference, plus a day's upkeep.
+
 ## Dev scripts
 
 - `npm run sim -- 300 9` — simulate AI-vs-AI battles, print balance stats and one battle log.
@@ -121,5 +135,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 - `bun scripts/profile.ts 24` — time AI turns to catch slow pathfinding.
 - `bun scripts/bench-paths.ts 60` — time route previews for someone with a 3 km move; `REF=1` also counts routes
   missed and how much dearer they are than the cheapest (slow).
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy` — drive the dev server in headless Chrome (needs
+- `bun scripts/tutorial-fights.ts 8` — play the tutorial through for 8 cities as it counsels and print the first fight it
+  lays on for each, and how long choosing it took (one thread; the game uses several).
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy|tutorial` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

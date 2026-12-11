@@ -54,3 +54,8 @@ export function modal(content: HTMLElement, opts: { wide?: boolean; dismissable?
   document.body.append(back);
   return { close, el: box };
 }
+
+/** Close every dialog that can be closed. */
+export function closeModals(): void {
+  for (const back of document.querySelectorAll<HTMLElement>('.modal-back')) if (!back.dataset.locked) back.remove();
+}

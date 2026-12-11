@@ -8,7 +8,7 @@ import { flood, type PathResult } from '../battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
-  driveOptions, evasion, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  driveOptions, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
@@ -119,6 +119,8 @@ export class BattleScreen implements Scene {
   private damage = new DamageLayer();
   private ground = new FieldLayer();
   cinematic = true;
+  /** Called whenever the HUD is redrawn: the battle has moved on, or the selection has changed. */
+  onHud?: (b: Battle) => void;
 
   constructor(view: MapView, battle: Battle, onEnd: (o: BattleOutcome) => void) {
     this.view = view;
@@ -1318,6 +1320,7 @@ export class BattleScreen implements Scene {
       if (u.kind === 'vehicle') for (const r of riders(b, u)) this.els.squad.append(row(r, true));
     }
     this.renderPanel();
+    this.onHud?.(b);
   }
 
   private renderPanel(): void {
