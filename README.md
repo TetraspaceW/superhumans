@@ -21,7 +21,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Striker, Changer, Trump, Stranger), a rating 1–10, and one of the eight trigram elements 天 澤 火 雷 風 水 山 地.
   Any element combines with any class: the element supplies flavour text and the on-hit effect (Exalt, Mire, Burn,
   Shock, Gust, Drain, Bulwark, Quake). Breakers/Changers carry powers appended in their alternate state, Tinkers
-  carry gadgets you can hand to teammates, Masters carry the template for their minions.
+  carry gadgets you can hand to teammates, Masters carry the template for their minions. Suppress a Master and their
+  minions are suppressed with them, along with any they call up before it wears off.
 - **Scale** (`src/core/scale.ts`): ratings are logarithmic. Damage and HP grow ×√10 per rating; movement grows
   from 25 m to 100 km, Blaster range from 10 m to 50 km. That spread is why the grid has to zoom.
 - **Grid**: positions are integer metres and distances are Chebyshev (diagonals cost the same). Clicking snaps to the
@@ -34,6 +35,16 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Movers dodge 6% of attacks a rating and Thinkers 3% (up to 60%). A shot fired from half its range or more gives
   the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
   what is, for it, close quarters (within a seventieth of its range) never misses.
+- **AI** (`src/battle/ai.ts`): the villains, and anyone on your side you put on Auto, fight to win. A wound doesn't make
+  anyone hit softer, only putting them down does, so they go for whoever does the most harm for the share of their
+  health a hit takes, counting the minions and turrets that go down with them. Analyze, Suppress and Empower are
+  worth what the others get out of them (an exposed target turned from hurt to down, a Brute softened up), and
+  whoever has them goes first. They hit and run: whatever's left of the move after acting goes on getting out of
+  reach of anyone who could hit back, further off than they can come or behind a building from a Blaster, while
+  keeping someone in reach for next turn. Closing in, they stop short of where a foe could strike first if they
+  can still strike from there next turn, for two turns at most. Anyone who can outrun the car gets out and runs as soon
+  as it stops; everyone else gets out once it's taken them as far as it's going, or stops getting them there faster
+  than their own feet would.
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m wall ring, doors and a walkable interior, generated from the same functions the renderer
   draws. Walkers path around walls (A* on the 1 m grid) or in through doors; Movers fly over; Brutes and Breakers in
@@ -83,7 +94,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   armour and goggles are bought, not built, so unlike a Tinker's gadgets they aren't tied to anyone; people you hire
   bring their own. Anyone can carry equipment, superhumans included. It is rated like a power (a shock-rifle is a
   Thunder Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries
-  up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
+  up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more. Drones are a
+  Master power that launches minions: a recon drone (Master 2) puts up one quadcopter with Mover 2 to fly ahead and
+  look, a strike drone (Master 3) two that add a Striker 2 and dive on whoever you point them at. Each kit keeps its own
+  drones going. They fly, have no fists, fall out of the sky when whoever flies them goes down, and are machines like
+  turrets, so Trump powers can't touch them.
 - **Vehicles** (`VEHICLES` in `src/core/vehicles.ts`, the garage in `src/campaign/state.ts`): a round lasts about 4 s,
   the time it takes an ordinary human to run 25 m flat out, so vehicles go at their real speeds: a car does 100 m a round
   (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so superhumans
@@ -145,6 +160,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 ## Dev scripts
 
 - `npm run sim -- 300 9` — simulate AI-vs-AI battles, print balance stats and one battle log.
+- `bun scripts/ai-duel.ts mistress 400` — fight the sim's battles with the AI in the working tree against the AI at a
+  git ref, each seed three ways (old v old, old v new, new v old), and count the fights the change turns round.
+  `SCENE=1` fights them at crime scenes with the squad arriving by car; `SHOW=seed` prints one battle each way.
 - `bun scripts/chronicle.ts 120 1` — run the underworld for 120 days with nobody fighting back and print the news,
   the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
