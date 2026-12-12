@@ -1673,6 +1673,8 @@ export function boardError(b: Battle, u: Unit, v: Unit): string | null {
   const crew = riders(b, v);
   if (crew.some((r) => r.team !== u.team)) return `Somebody else is in ${theVehicle(v)}`;
   if (crew.length >= vehicleKind(v).seats) return `${capital(theVehicle(v))} is full`;
+  // No stepping out to shoot and ducking back in: a parked car is no bunker.
+  if (u.acted) return `Can't get into ${theVehicle(v)} after acting this turn`;
   return null;
 }
 

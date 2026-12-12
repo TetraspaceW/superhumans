@@ -82,7 +82,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Nobody can stand under one, it can be hit anywhere along its body, and it only parks where all of it fits. Cars keep
   out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over everything, but
   everyone hears them coming. Nobody can be hit inside a vehicle, or fight
-  from one: attacking gets you out first, and once the vehicle has moved you can only step out. A wrecked vehicle
+  from one: attacking gets you out first, and once the vehicle has moved you can only step out. Nobody gets in after
+  acting that turn, so a parked car is no bunker to shoot from and duck back into. A wrecked vehicle
   throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day.
 - **Momentum** (`src/battle/drive.ts`): vehicles keep their speed and heading from one round to the next, and in a
   4 s round they can only speed up, brake and turn so much: a car covers about 32 m in its first round from a

@@ -291,6 +291,14 @@ describe('vehicles', () => {
     expect(ev.map((e) => e.t)).toContain('alight');
     expect(spark.aboard).toBeUndefined();
     expect(spark.acted).toBe(true);
+    // No ducking back in after the shot: the car is no bunker. Next turn, they can get in again.
+    expect(boardError(b, spark, car)).toMatch(/after acting/);
+    expect(() => board(b, spark, car)).toThrow(/after acting/);
+    endTurn(b);
+    endTurn(b);
+    expect(boardError(b, spark, car)).toBeNull();
+    board(b, spark, car);
+    expect(spark.aboard).toBe(car.id);
   });
 
   it("gets shot at with the squad sitting in it, however little a shot does to it; an empty one is left alone", () => {

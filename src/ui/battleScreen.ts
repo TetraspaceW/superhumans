@@ -1578,7 +1578,7 @@ export class BattleScreen implements Scene {
       const sel = this.selected;
       if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
         if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, `Click: ${sel.name} gets in`));
-        else if (sel.kind !== 'vehicle' && !boardError(this.b, sel, u)) lines.push(h('div', { class: 'hint' }, `Out of ${sel.name}'s reach this turn`));
+        else if (sel.kind !== 'vehicle' && sel.aboard !== u.id) lines.push(h('div', { class: 'hint' }, boardError(this.b, sel, u) ?? `Out of ${sel.name}'s reach this turn`));
       }
       clear(tip).append(...lines);
       place();
