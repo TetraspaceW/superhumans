@@ -260,9 +260,15 @@ function bestAttack(b: Battle, u: Unit): ActionDef | null {
   return attacks.length ? attacks.reduce((x, y) => (y.range > x.range ? y : x)) : null;
 }
 
+/** Turns in a row anyone holds back out of reach before going in anyway, so two careful sides don't wait forever. */
+const PATIENCE = 2;
+/** How many turns in a row each unit has held back. */
+const holding = new WeakMap<Unit, number>();
+
 /**
  * Head toward the goal along a real route (around buildings, through doors,
- * possibly over several turns), stopping early once in range with a clear shot.
+ * possibly over several turns), stopping early once in range with a clear shot,
+ * or short of where a foe could strike first.
  */
 function advance(b: Battle, u: Unit): BattleEvent[] {
   if (u.moveLeft < 1) return [];
@@ -280,16 +286,35 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const route = findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), ADVANCE);
   if (!route) return [];
   const walked = walkPath(b.city, prof, route, u.moveLeft, inPosition);
+  const cells = walked.cells;
   // Back up along the walk until there's somewhere free to stand, out of the fire if we can help it.
+  const free = (c: P, careful: boolean) => !standError(b, u, c.x, c.y) && !(careful && hazardAt(b, c.x, c.y));
+  let stop = 0;
   for (const careful of [true, false]) {
-    for (let i = walked.cells.length - 1; i > 0; i--) {
-      const c = walked.cells[i];
-      if (standError(b, u, c.x, c.y) || (careful && hazardAt(b, c.x, c.y))) continue;
-      const r = i === walked.cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
-      return moveUnit(b, u, c, r);
+    for (let i = cells.length - 1; i > 0 && !stop; i--) if (free(cells[i], careful)) stop = i;
+    if (stop) break;
+  }
+  // If that would leave us where a foe could strike first, and there's somewhere further back it can't reach but we
+  // can still strike from next turn, wait there for it to come to us.
+  const held = holding.get(u) ?? 0;
+  holding.delete(u);
+  if (goal.visible && held < PATIENCE) {
+    const ms = menaces(b, u);
+    if (riskAt(b, ms, cells[stop]) >= WARY) {
+      const reach = strikeReach(b, u);
+      for (let i = stop, step = Math.max(1, Math.floor(stop / 48)); i >= 0; i = i > 0 ? Math.max(0, i - step) : -1) {
+        const c = cells[i];
+        if (dist(c, g) > reach || (i && !free(c, true)) || riskAt(b, ms, c) >= WARY) continue;
+        holding.set(u, held + 1);
+        stop = i;
+        break;
+      }
     }
   }
-  return [];
+  if (!stop) return [];
+  const c = cells[stop];
+  const r = stop === cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
+  return moveUnit(b, u, c, r);
 }
 
 // ------------------------------------------------------------------ keeping out of reach
