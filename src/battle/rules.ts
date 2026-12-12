@@ -794,7 +794,7 @@ export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   if (o.down || o.kind === 'vehicle') return false;
   const d = dist(o, t);
   let range = detectRange(o, t);
-  // A loud cape is felt coming whatever they're riding in.
+  // A loud superhuman is felt coming whatever they're riding in.
   if (t.kind === 'vehicle') for (const r of riders(b, t)) range = Math.max(range, detectRange(o, r));
   if (d > range) return false;
   if (d <= hearingRange(o, t) || unitStats(o).best.Thinker > 0) return true;
@@ -2102,7 +2102,7 @@ function park(b: Battle, v: Unit, p: P, facings: number[]): P {
 
 /**
  * Put the villains where they're pulling the job: inside the building if it's standing, the hostages huddled
- * together with someone standing over them, the goons on the doors and the capes wherever the job has taken them.
+ * together with someone standing over them, the goons on the doors and the superhumans wherever the job has taken them.
  * Out in the open they're gathered round the spot, with any bystanders scattered about.
  */
 function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe: P): void {

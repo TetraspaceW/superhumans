@@ -3,7 +3,7 @@
 // Scenarios: tour (title → starter → city zooms), punch (Mover 10 + Brute 10 cinematic), battle (ordinary fight),
 // underworld (days pass, gangs, a fight that goes badly, and what it leaves behind), ruins (a flattened district
 // from street level out to the whole city, and along a river), hire (the hire board, the armoury, dragging kit between
-// people, and a hired badass and a cape in body armour in a fight), heist (a crew caught robbing a bank, with
+// people, and a hired badass and a superhuman in body armour in a fight), heist (a crew caught robbing a bank, with
 // hostages, played out on Auto), convoy (the garage, picking vehicles to deploy, swapping from the helicopter to the
 // car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
 // its first fight played out on Auto).
@@ -207,14 +207,14 @@ if (scenario === 'hire') {
   }
   await shot('after-hiring');
   await page.keyboard.press('Escape');
-  // Buy body armour and a shock-rifle, and hand them to the starter cape.
+  // Buy body armour and a shock-rifle, and hand them to the starter superhuman.
   await clickText('button', 'Armoury');
   await sleep(600);
   for (const item of ['Body armour', 'Shock-rifle']) {
     await page.evaluate((name) => [...document.querySelectorAll('.modal .subrow')].find((r) => !r.querySelector('select') && r.textContent.includes(name))?.querySelector('button')?.click(), item);
     await sleep(300);
   }
-  const cape = await page.evaluate(() => window.__sh.campaign().roster[0].name);
+  const superhuman = await page.evaluate(() => window.__sh.campaign().roster[0].name);
   for (const item of ['Body armour', 'Shock-rifle']) {
     await page.evaluate((name) => {
       const id = window.__sh.campaign().roster[0].id;
@@ -253,12 +253,12 @@ if (scenario === 'hire') {
   console.log('holdings', await holdings());
   await clickText('button', 'Roster');
   await sleep(600);
-  // The shock-rifle goes from the cape to the last person hired. Then hover the cape's armour over the badass: the
-  // card lights up green if they have room, red if their hands are full.
-  console.log('roster: drag rifle to', last, await drag('Shock-rifle', cape, last));
+  // The shock-rifle goes from the superhuman to the last person hired. Then hover the superhuman's armour over the
+  // badass: the card lights up green if they have room, red if their hands are full.
+  console.log('roster: drag rifle to', last, await drag('Shock-rifle', superhuman, last));
   await sleep(300);
   console.log('holdings', await holdings());
-  console.log('roster: hover armour over', badass, await drag('Body armour', cape, badass, false));
+  console.log('roster: hover armour over', badass, await drag('Body armour', superhuman, badass, false));
   await shot('roster-dragging');
   await page.evaluate(() => document.querySelector('.draggable.dragging')?.dispatchEvent(new DragEvent('dragend', { bubbles: true })));
   await page.keyboard.press('Escape');
@@ -272,7 +272,7 @@ if (scenario === 'hire') {
   await sleep(1500);
   await clickText('button', 'Deploy squad');
   await sleep(500);
-  console.log('picker: drag rifle back to', cape, await drag('Shock-rifle', last, cape));
+  console.log('picker: drag rifle back to', superhuman, await drag('Shock-rifle', last, superhuman));
   await sleep(300);
   console.log('holdings', await holdings());
   await shot('deploy-picker');
@@ -284,7 +284,7 @@ if (scenario === 'hire') {
     sh.startBattle(s, c.roster);
   });
   await sleep(4500);
-  for (const [name, label] of [[badass, 'badass'], [cape, 'armoured-cape']]) {
+  for (const [name, label] of [[badass, 'badass'], [superhuman, 'armoured-superhuman']]) {
     await page.evaluate((nm) => [...document.querySelectorAll('.squad-row')].find((r) => r.textContent.includes(nm))?.click(), name);
     await sleep(2500);
     await shot(`battle-${label}`);
@@ -471,7 +471,7 @@ if (scenario === 'underworld') {
   await sleep(600);
   await shot('underworld');
   await page.keyboard.press('Escape');
-  // Pick a threat with a cape in it, reveal it and open its card.
+  // Pick a threat with a superhuman in it, reveal it and open its card.
   const target = await page.evaluate(() => {
     const c = window.__sh.campaign();
     const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.some((m) => !m.mook));
@@ -495,7 +495,7 @@ if (scenario === 'underworld') {
   const hurt = await page.evaluate(() => {
     const scr = window.__sh.screen();
     const b = scr.b;
-    // Rough the fight up: knock one villain down, hurt our cape, flatten the block they're on.
+    // Rough the fight up: knock one villain down, hurt our superhuman, flatten the block they're on.
     const foe = b.units.find((u) => u.team === 1 && u.kind === 'hero');
     foe.down = true; foe.health = 0;
     const me = b.units.find((u) => u.team === 0);
@@ -870,9 +870,9 @@ if (scenario === 'convoy') {
 }
 
 if (scenario === 'tutorial') {
-  // Through the tutorial as it counsels, clicking whatever it makes glow: a recommended cape, the three hires (and,
-  // with BADASS=1, someone dear instead of one of them, to see the backers chip in), the Thinker on a gang, goggles on
-  // the cape, then the first fight the simulator found, driven and fought on Auto.
+  // Through the tutorial as it counsels, clicking whatever it makes glow: a recommended superhuman, the three hires
+  // (and, with BADASS=1, someone dear instead of one of them, to see the backers chip in), the Thinker on a gang,
+  // goggles on the superhuman, then the first fight the simulator found, driven and fought on Auto.
   const coach = () => page.evaluate(() => document.querySelector('.coach')?.innerText ?? '(no coach)');
   const glowing = () => page.evaluate(() => [...document.querySelectorAll('[data-tut]')].filter((e) => getComputedStyle(e).animationName === 'tut-glow').map((e) => e.dataset.tut));
   /** Click the thing the tutorial has glowing under this name: the last, as a dialog's are on top of the page's. */
@@ -959,9 +959,9 @@ if (scenario === 'tutorial') {
   await shot('your-kit');
   await page.evaluate(() => {
     const c = window.__sh.campaign();
-    const cape = c.roster.find((h) => !h.mook);
+    const superhuman = c.roster.find((h) => !h.mook);
     const sel = [...document.querySelectorAll('.armoury-kit select.equip')].find((s) => s.closest('.subrow').textContent.includes('Thermal goggles'));
-    sel.value = cape.id;
+    sel.value = superhuman.id;
     sel.dispatchEvent(new Event('change'));
   });
   await sleep(500);

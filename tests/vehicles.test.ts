@@ -61,7 +61,7 @@ describe('vehicles', () => {
     expect(car).toBe(100);
     expect(heli).toBeGreaterThan(2 * car);
     expect(jet).toBe(1_000);
-    // Somewhere between a Mover 1 and a Mover 5: capes with real movement powers leave them all behind.
+    // Somewhere between a Mover 1 and a Mover 5: superhumans with real movement powers leave them all behind.
     for (const k of Object.values(VEHICLES)) {
       expect(vehicleSpeed(k)).toBeGreaterThan(moveRange(1));
       expect(vehicleSpeed(k)).toBeLessThan(moveRange(5));

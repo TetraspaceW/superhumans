@@ -625,7 +625,7 @@ function renderInteractiveBoard(
       stroke: isSel ? '#ffffff' : w.status === 'suspected' ? '#7fd8ff' : '#5de8ff',
     }));
     g.append(svgEl('circle', { cx: p.x - 64, cy: p.y - 12, r: 4, fill: color }));
-    const badge = w.strongholdId ? 'BASE LOCATED' : `${count} ${count === 1 ? 'CAPE' : 'CAPES'}`;
+    const badge = w.strongholdId ? 'BASE LOCATED' : `${count} ${count === 1 ? 'SUPERHUMAN' : 'SUPERHUMANS'}`;
     g.append(svgEl('text', { x: p.x + 4, y: p.y - 9, 'text-anchor': 'middle', class: 'node-kicker' }, badge));
     g.append(svgEl('text', { x: p.x, y: p.y + 6, 'text-anchor': 'middle', class: 'node-title' }, truncate(f?.name ?? 'Dissolved crew', 21)));
     g.append(svgEl('text', { x: p.x, y: p.y + 20, 'text-anchor': 'middle', class: 'node-sub' },
@@ -643,7 +643,7 @@ function renderInteractiveBoard(
     g.append(svgEl('rect', { x: p.x - 72, y: p.y - 22, width: 144, height: 44, rx: 8, class: 'node-box outer-box' }));
     g.append(svgEl('circle', { cx: p.x - 58, cy: p.y - 7, r: 3.5, fill: ELEMENT_INFO[f.element].color }));
     g.append(svgEl('text', { x: p.x + 4, y: p.y - 4, 'text-anchor': 'middle', class: 'node-kicker' },
-      `${count} ${count === 1 ? 'CAPE' : 'CAPES'}`));
+      `${count} ${count === 1 ? 'SUPERHUMAN' : 'SUPERHUMANS'}`));
     g.append(svgEl('text', { x: p.x, y: p.y + 12, 'text-anchor': 'middle', class: 'node-title' }, truncate(f.name, 20)));
     g.addEventListener('click', onNodeClick({ kind: 'faction', id: f.id }));
     nodesLayer.append(g);
@@ -945,7 +945,7 @@ function renderFactionDossier(
   // Known members & powers
   wrap.append(
     h('div', { class: 'list-head', style: { marginTop: '10px' } }, `Members (${members.length})`),
-    ...(members.length ? members.map((v) => villainRow(c, v, busy)) : [h('div', { class: 'muted small' }, 'No known capes.')]),
+    ...(members.length ? members.map((v) => villainRow(c, v, busy)) : [h('div', { class: 'muted small' }, 'No known superhumans.')]),
   );
 
   return wrap;
