@@ -34,20 +34,54 @@ const emptyVehicle = (b: Battle, t?: Unit): boolean => t?.kind === 'vehicle' && 
 const dangerOf = (b: Battle, t: Unit): number =>
   t.kind === 'vehicle' ? Math.max(0, ...riders(b, t).map((r) => unitStats(r).maxRating)) : unitStats(t).maxRating;
 
-/** How much the AI wants to deal `exp` damage to `t`. */
-function hitValue(b: Battle, t: Unit, exp: number): number {
-  const hp = Math.max(1, hpOf(t));
+const isAttack = (a: ActionDef): boolean => a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe';
+const fodder = (t: Unit): boolean => t.kind === 'minion' || t.kind === 'turret';
+
+/** How hard `t` hits: the most damage any one of its attacks does. A vehicle hits as hard as whoever is in it. */
+function firepower(b: Battle, t: Unit): number {
+  if (t.kind === 'vehicle') return Math.max(0, ...riders(b, t).map((r) => firepower(b, r)));
+  let best = 0;
+  for (const a of actionsFor(b, t)) if (isAttack(a)) best = Math.max(best, S.damageFor(a.rating) * (a.mult ?? 1));
+  return best;
+}
+
+/**
+ * How much harm `t` will go on doing until it's down: its own attacks, and its minions' and turrets', which go down
+ * with it. Minions and turrets themselves count for less, since there are more where they came from.
+ */
+function threatOf(b: Battle, t: Unit): number {
+  let sum = firepower(b, t);
+  for (const m of b.units) if (m.ownerId === t.id && !m.down) sum += firepower(b, m);
+  return fodder(t) ? sum * 0.6 : sum;
+}
+
+/**
+ * How much it matters to hit each of `foes`, from 0.25 for the least dangerous to 1 for the most. A wound doesn't
+ * make anyone hit any softer, only putting them down does, so the hits that count are the ones that bring the
+ * deadliest down soonest: damage is worth its share of the target's health times how much harm the target does.
+ */
+function weigh(b: Battle, foes: Unit[]): Map<Unit, number> {
+  const threat = new Map(foes.map((t) => [t, threatOf(b, t)]));
+  const top = Math.max(0, ...threat.values());
+  return new Map(foes.map((t) => [t, top > 0 ? 0.25 + (0.75 * threat.get(t)!) / top : 1]));
+}
+
+/** How much the AI wants to deal `exp` damage to `t`, which matters `w` much (see weigh), with `hp` left. */
+function hitValue(t: Unit, exp: number, w: number, hp = hpOf(t)): number {
+  hp = Math.max(1, hp);
   const frac = Math.min(1, exp / hp);
   const kill = exp >= hp ? 4 : 0;
-  const threat = dangerOf(b, t) * 0.15;
-  const fodder = t.kind === 'minion' || t.kind === 'turret' ? 0.6 : 1;
-  return (frac * 10 + kill + threat) * fodder;
+  return (frac * 10 + kill) * w;
 }
 
 export function planFor(b: Battle, u: Unit): Plan | null {
   if (u.acted) return null;
   const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
   const allies = alive(b).filter((o) => o.team === u.team);
+  const weights = weigh(b, enemies);
+  // Anyone else hit (a bystander, a teammate, someone out of sight) counts in full, less if they're fodder.
+  const weight = (t: Unit) => weights.get(t) ?? (fodder(t) ? 0.6 : 1);
+  const value = (t: Unit, exp: number) => hitValue(t, exp, weight(t));
   const plans: Plan[] = [];
   const consider = (p: Plan) => {
     plans.push(p);
@@ -63,7 +97,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'melee':
       case 'ranged':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: hitValue(b, t, expectedDamage(u, t, a)) * worth(b, t) });
+          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: value(t, expectedDamage(u, t, a)) * worth(b, t) });
         }
         break;
       case 'aoe':
@@ -73,7 +107,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           for (const o of alive(b)) {
             if (o === u || reachDist(c, o) > (a.radius ?? 1)) continue;
             const exp = expectedDamage(u, o, a);
-            const v = hitValue(b, o, exp) * worth(b, o);
+            const v = value(o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
             const ours = o.team === u.team || (o.team === NEUTRAL && u.team === 0);
