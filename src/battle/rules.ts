@@ -5,7 +5,7 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
 import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
-import { buildingsInRect, onStreet } from '../world/city';
+import { buildingsInRect, onStreet, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
   castFlight, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
@@ -26,25 +26,34 @@ function ratingDelta(u: Unit): number {
   return d;
 }
 
-const isEquipmentOrMundane = (p: Power): boolean => !!(p.mundane || p.gear);
+/** Equipment, mundane training and Tinkers' gadgets: Trump powers can't touch any of it. */
+const trumpProof = (p: Power): boolean => !!(p.mundane || p.gear || p.builtBy);
 const isMundaneUnit = (u: Unit): boolean => u.kind === 'mook' || u.kind === 'civilian';
+/** Unpowered people, and turrets, which are machines like gadgets. */
+const trumpProofUnit = (u: Unit): boolean => isMundaneUnit(u) || u.kind === 'turret';
 
-/** Whether Trump powers (suppress, empower, mimic) can affect this unit. Equipment and mundanes are unaffected. */
+/** Whether Trump powers (suppress, empower, mimic) can affect this unit. Equipment, gadgets and mundanes are unaffected. */
 export function trumpAffected(u: Unit): boolean {
-  if (isMundaneUnit(u)) return false;
-  return u.powers.some((p) => !isEquipmentOrMundane(p)) || (!!u.mimic && !isEquipmentOrMundane(u.mimic));
+  if (trumpProofUnit(u)) return false;
+  return u.powers.some((p) => !trumpProof(p)) || (!!u.mimic && !trumpProof(u.mimic));
+}
+
+/** The power a mimic would copy from this unit: its strongest that isn't a Trump or out of Trumps' reach. */
+export function mimicSource(u: Unit): Power | undefined {
+  if (trumpProofUnit(u)) return undefined;
+  return effectivePowers(u).filter((p) => p.cls !== 'Trump' && !trumpProof(p)).sort((x, y) => y.rating - x.rating)[0];
 }
 
 /**
  * The powers a unit can use right now: base powers, plus anything appended by
  * breaker state / changed form / mimicry, with Trump modifiers applied.
- * Powers pushed below rating 1 stop working entirely. Equipment and mundanes are unaffected.
+ * Powers pushed below rating 1 stop working entirely. Equipment, gadgets and mundanes are unaffected.
  */
 export function effectivePowers(u: Unit): Power[] {
-  const delta = isMundaneUnit(u) ? 0 : ratingDelta(u);
+  const delta = trumpProofUnit(u) ? 0 : ratingDelta(u);
   const out: Power[] = [];
   const add = (p: Power): boolean => {
-    if (isEquipmentOrMundane(p)) {
+    if (trumpProof(p)) {
       out.push(p);
       return true;
     }
@@ -847,6 +856,25 @@ export const turretCap = (rating: number): number => 1 + Math.floor(rating / 5);
 const ownedBy = (b: Battle, u: Unit, kind: Unit['kind']): Unit[] =>
   b.units.filter((m) => !m.down && m.ownerId === u.id && m.kind === kind);
 
+/** The turret `u` builds with Tinker power `p`, at `at` but not yet on the field. A probe uses up no ids. */
+function turretFor(b: Battle, u: Unit, p: Power, at: P, probe = false): Unit {
+  return newUnit(b, {
+    id: probe ? 'probe' : undefined,
+    name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
+    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
+  });
+}
+
+/** Why `u` can't set a turret from Tinker power `p` down at (x, y), wherever they stand, or null if it can. */
+export function turretSpotError(b: Battle, u: Unit, p: Power, x: number, y: number): string | null {
+  const err = standError(b, turretFor(b, u, p, { x, y }, true), x, y);
+  return err?.startsWith('Water') ? 'Water' : err;
+}
+
+/** The nearest spot to (x, y), within `maxR`, where `u` could set down a turret from Tinker power `p`. */
+export const turretSpotNear = (b: Battle, u: Unit, p: Power, x: number, y: number, maxR: number): P | null =>
+  findStandable(b, turretFor(b, u, p, { x, y }, true), x, y, maxR);
+
 const effectLine = (e: Element, chance: number): string =>
   `${ELEMENT_INFO[e].effectName} (${Math.round(chance * 100)}%): ${ELEMENT_INFO[e].effectDesc}`;
 
@@ -903,8 +931,8 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         if (have < turretCap(p.rating)) {
           out.push({
             id: `turret:${p.id}`, kind: 'turret', label: `Turret ${p.rating}`, power: p, rating: p.rating, element: p.element,
-            range: 1, target: 'self',
-            desc: `Deploy a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)}.`,
+            range: 1, target: 'point',
+            desc: `Walk over and set down a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)} on the chosen spot.`,
           });
         }
         break;
@@ -981,7 +1009,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
       if (kind !== 'wall' && kind !== 'door') return 'Pick an enemy or a wall';
       if (a.kind === 'ranged') return shotError(b, u, { x: t.x, y: t.y });
     }
-    return null;
+    return a.kind === 'turret' ? turretSpotError(b, u, a.power!, t.x, t.y) : null;
   }
   const v = t.unit;
   if (!v || v.down) return 'Pick a target';
@@ -1173,6 +1201,28 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
   return ev;
 }
 
+/** Only look at buildings near an impact: a rating-10 Shaker zone can span the whole city. */
+const NEAR_HIT = 600;
+
+/** The buildings near enough a hit to take its damage. */
+const touchedBy = (city: CityState, hit: StructHit): Building[] => {
+  const R = Math.min(hit.r, NEAR_HIT);
+  return buildingsInRect(hit.x - R, hit.y - R, hit.x + R, hit.y + R, city.seed, 5_000).filter((bd) => touchesRect(hit, bd));
+};
+
+/** Where an area attack lands on the city, aimed at `at`. */
+const aoeHit = (u: Unit, a: ActionDef, at: P): StructHit =>
+  ({ x: at.x + 0.5, y: at.y + 0.5, r: (a.radius ?? 1) + 0.5, square: true, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a) });
+
+/** How many buildings an area attack aimed at `at` would bring down, for the targeting preview. */
+export function wouldTopple(b: Battle, u: Unit, a: ActionDef, at: P): number {
+  const hit = aoeHit(u, a, at);
+  return touchedBy(b.city, hit).filter((bd) => {
+    const dmg = b.city.damageOn(bd);
+    return dmg < bd.structHp && dmg + hit.dmg >= bd.structHp;
+  }).length;
+}
+
 /**
  * Damage the city. Buildings whose accumulated damage passes their structure HP
  * collapse, crushing anyone sheltering inside.
@@ -1185,16 +1235,15 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
     .filter((s) => s.bd && touchesRect(hit, s.bd));
   city.addHit(hit);
   ev.push({ t: 'struct', count: city.hits.length });
-  // Only look at buildings near the impact: a rating-10 Shaker zone can span the whole city.
-  const R = Math.min(hit.r, 600);
-  const touched = buildingsInRect(hit.x - R, hit.y - R, hit.x + R, hit.y + R, city.seed, 5_000).filter((bd) => touchesRect(hit, bd));
+  const touched = touchedBy(city, hit);
   let fell = 0;
   let breach: P | null = null;
   for (const bd of touched) {
     const dmg = city.damageOn(bd);
     if (dmg >= bd.structHp) {
-      if (dmg - hit.dmg < bd.structHp && ++fell <= 24) {
-        ev.push({ t: 'collapse', x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1, height: bd.height });
+      if (dmg - hit.dmg < bd.structHp) {
+        if (++fell <= 24) ev.push({ t: 'collapse', x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1, height: bd.height });
+        if (b.actor !== undefined) b.razed[b.actor].push(bd);
       }
       continue;
     }
@@ -1215,7 +1264,7 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
   if (breach) ev.push({ t: 'breach', ...breach });
   b.toppled += fell;
   if (fell) {
-    const wide = hit.r > R;
+    const wide = hit.r > NEAR_HIT;
     log(b, ev, fell === 1 && !wide ? 'A building collapses.' : `${fell}${wide ? '+' : ''} buildings collapse${wide ? ` across ${S.formatMeters(2 * hit.r)}` : ''}.`);
   }
   for (const { u, bd } of sheltering) {
@@ -1226,10 +1275,11 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
   }
 }
 
-function newUnit(b: Battle, partial: Omit<Unit, 'id' | 'statuses' | 'moveLeft' | 'acted' | 'hidden' | 'revealed' | 'down' | 'known' | 'analyzed' | 'breaker' | 'changed' | 'health'>): Unit {
+/** A fresh unit; it takes the next free id unless given one. */
+function newUnit(b: Battle, partial: Omit<Unit, 'id' | 'statuses' | 'moveLeft' | 'acted' | 'hidden' | 'revealed' | 'down' | 'known' | 'analyzed' | 'breaker' | 'changed' | 'health'> & { id?: string }): Unit {
   return {
-    id: `u${b.nextId++}`, statuses: [], moveLeft: 0, acted: true, hidden: false, revealed: 0, down: false,
-    known: new Set(), analyzed: false, breaker: false, changed: false, health: 1, ...partial,
+    statuses: [], moveLeft: 0, acted: true, hidden: false, revealed: 0, down: false,
+    known: new Set(), analyzed: false, breaker: false, changed: false, health: 1, ...partial, id: partial.id ?? `u${b.nextId++}`,
   };
 }
 
@@ -1662,7 +1712,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         if (o === u) continue;
         if (reachDist(at, o) <= r) strike(b, u, o, a, ev);
       }
-      structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: r + 0.5, square: true, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a) });
+      structural(b, ev, aoeHit(u, a, at));
       if (a.element) raiseField(b, u, a, at, ev);
       break;
     }
@@ -1683,16 +1733,10 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       break;
     }
     case 'turret': {
-      const p = a.power!;
-      const m = newUnit(b, {
-        name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: u.x, y: u.y,
-        powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
-      });
-      if (placeNear(b, m, u)) {
-        b.units.push(m);
-        ev.push({ t: 'spawn', id: m.id });
-        log(b, ev, `${u.name} deploys a turret.`, u.id);
-      }
+      const m = turretFor(b, u, a.power!, at);
+      b.units.push(m);
+      ev.push({ t: 'spawn', id: m.id });
+      log(b, ev, `${u.name} deploys a turret.`, u.id);
       break;
     }
     case 'analyze': {
@@ -1721,9 +1765,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     }
     case 'mimic': {
       const v = t.unit!;
-      const src = isMundaneUnit(v)
-        ? undefined
-        : effectivePowers(v).filter((p) => p.cls !== 'Trump' && !isEquipmentOrMundane(p)).sort((x, y) => y.rating - x.rating)[0];
+      const src = mimicSource(v);
       if (src) {
         // Nested powers (breaker state, changed form, minions) are rated relative to their parent, so shift them along with it.
         const base = [...v.powers, v.mimic].find((p) => p?.id === src.id)?.rating ?? src.rating;
@@ -1777,6 +1819,9 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
 export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target, orders = false): BattleEvent[] {
   const tp: P | null = t.unit ? t.unit : t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null;
   const ev: BattleEvent[] = [];
+  // No walking all the way over only to find there's no room for the turret.
+  const spot = a.kind === 'turret' && tp ? turretSpotError(b, u, a.power!, tp.x, tp.y) : null;
+  if (spot) throw new Error(spot);
   if (tp && a.target !== 'self') {
     const at = approachFor(b, u, a, tp, orders);
     if (!at) throw new Error(a.kind === 'ranged' ? 'No line of fire within reach this turn' : 'Out of reach this turn');
@@ -2048,7 +2093,7 @@ export function createBattle(opts: BattleSetup): Battle {
   const rng = makeRng(opts.seed);
   const b: Battle = {
     worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [...(opts.scars?.craters ?? [])], log: [], winner: null,
-    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, version: 0,
+    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
   };
   for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
   for (const f of opts.scars?.fields ?? []) b.city.addField({ ...f });

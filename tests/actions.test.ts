@@ -5,8 +5,9 @@ import type { Power, PowerClass } from '../src/core/powers';
 import { damageFor, hpFor, moveRange } from '../src/core/scale';
 import {
   actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
-  minionCap, targetError, trumpAffected, unitStats,
+  minionCap, targetError, trumpAffected, turretSpotError, turretSpotNear, unitStats,
 } from '../src/battle/rules';
+import { planFor } from '../src/battle/ai';
 import type { Battle, Unit } from '../src/battle/types';
 
 let n = 0;
@@ -134,6 +135,68 @@ describe('actions', () => {
     expect(afterEmp.filter((p) => p.gear).map((p) => [p.gear, p.rating])).toEqual([['Body armour', 3], ['Shock-rifle', 3]]);
   });
 
+  it('gadgets are unaffected by suppress, empower, and mimic, but the Tinker power itself is not', () => {
+    const rigger = H('Rigger', P('Tinker', 5, '山'));
+    const gadget = () => P('Blaster', 7, '火', { builtBy: 'Rigger' });
+    const sup = H('Null', P('Trump', 9, '天', { variant: 'suppress' }));
+    const emp = H('Boost', P('Trump', 8, '天', { variant: 'empower' }));
+    const mim = H('Echo', P('Trump', 9, '水', { variant: 'mimic' }));
+
+    const b = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: sup }, { hero: mim }],
+      enemy: [{ hero: rigger, kit: [gadget()] }],
+    });
+    const [supU, mimU, rig] = b.units;
+    expect(trumpAffected(rig)).toBe(true);
+    rig.x = supU.x + 1;
+    rig.y = supU.y;
+    mimU.x = supU.x;
+    mimU.y = supU.y + 1;
+
+    // Mimic skips the stronger Blaster 7 gadget and copies the Tinker 5.
+    doAction(b, mimU, act(b, mimU, 'mimic'), { unit: rig });
+    expect(mimU.mimic?.cls).toBe('Tinker');
+    expect(mimU.mimic?.rating).toBe(5);
+
+    // Suppress drags the Tinker power down, and the turrets it deploys with it, but the gadget keeps its rating.
+    doAction(b, supU, act(b, supU, 'suppress'), { unit: rig });
+    expect(effectivePowers(rig).map((p) => [p.cls, p.rating])).toEqual([['Tinker', 2], ['Blaster', 7]]);
+    expect(act(b, rig, 'turret').rating).toBe(2);
+
+    // Empower boosts an ally's Tinker power, but not the gadget they carry.
+    const bEmp = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: emp }, { hero: rigger, kit: [gadget()] }],
+      enemy: [{ hero: H('Foe', P('Brute', 4)) }],
+    });
+    const [empU, ally] = bEmp.units;
+    ally.x = empU.x + 1;
+    ally.y = empU.y;
+    doAction(bEmp, empU, act(bEmp, empU, 'empower'), { unit: ally });
+    expect(effectivePowers(ally).map((p) => [p.cls, p.rating])).toEqual([['Tinker', 7], ['Blaster', 7]]);
+  });
+
+  it('Trump powers cannot affect turrets, but can affect minions', () => {
+    const sup = H('Null', P('Trump', 9, '天', { variant: 'suppress' }));
+
+    const t = duel(sup, H('Gearwright', P('Tinker', 7, '山')));
+    t.v.acted = false;
+    const deploy = act(t.b, t.v, 'turret');
+    doAction(t.b, t.v, deploy, turretSpotNear(t.b, t.v, deploy.power!, t.v.x, t.v.y, 1)!);
+    const turret = t.b.units.find((x) => x.kind === 'turret')!;
+    expect(trumpAffected(turret)).toBe(false);
+    expect(targetError(t.b, t.u, act(t.b, t.u, 'suppress'), { unit: turret })).toBe('Unaffected by Trump powers');
+
+    const m = duel(sup, H('Herder', P('Master', 7, '山', { sub: [P('Brute', 6)] })));
+    m.v.acted = false;
+    doAction(m.b, m.v, act(m.b, m.v, 'summon'), {});
+    const minion = m.b.units.find((x) => x.kind === 'minion')!;
+    expect(trumpAffected(minion)).toBe(true);
+    doAction(m.b, m.u, act(m.b, m.u, 'suppress'), { unit: minion });
+    expect(effectivePowers(minion)[0].rating).toBe(3);
+  });
+
   it('vanish hides and shrinks detection', () => {
     const { b, u, v } = duel(H('Shade', P('Stranger', 6)), H('Watcher', P('Blaster', 5)));
     const open = detectRange(v, u);
@@ -165,6 +228,56 @@ describe('actions', () => {
     expect(minions.length).toBe(minionCap(7));
     expect(minions[0].powers.map((p) => p.cls)).toEqual(['Brute', 'Striker']);
     expect(new Set(minions.map((m) => `${m.x},${m.y}`)).size).toBe(minions.length);
+  });
+
+  it('a Tinker walks over to the chosen spot and sets the turret down right there', () => {
+    const { b, u } = duel(H('Smith', P('Tinker', 6, '火')), H('Target', P('Blaster', 3)));
+    const a = act(b, u, 'turret');
+    expect(a.target).toBe('point');
+    const spot = findStandable(b, u, u.x - 6, u.y + 3, 3)!;
+    approachAndAct(b, u, a, spot, true);
+    const turret = b.units.find((m) => m.kind === 'turret' && m.ownerId === u.id)!;
+    expect({ x: turret.x, y: turret.y }).toEqual(spot);
+    expect(Math.max(Math.abs(u.x - spot.x), Math.abs(u.y - spot.y))).toBe(1);
+    expect(u.acted).toBe(true);
+  });
+
+  it("won't walk over to put a turret where it can't go", () => {
+    const { b, u, v } = duel(H('Smith', P('Tinker', 6, '火')), H('Target', P('Blaster', 3)));
+    const a = act(b, u, 'turret');
+    const from = { x: u.x, y: u.y, moveLeft: u.moveLeft };
+    expect(() => approachAndAct(b, u, a, { x: v.x, y: v.y }, true)).toThrow('Occupied');
+    expect(targetError(b, u, a, { x: u.x, y: u.y })).toBe('Occupied');
+    expect({ x: u.x, y: u.y, moveLeft: u.moveLeft }).toEqual(from);
+    expect(u.acted).toBe(false);
+    expect(b.units.some((m) => m.kind === 'turret')).toBe(false);
+  });
+
+  it('only a water turret can stand on water', () => {
+    const b = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: H('Smith', P('Tinker', 6, '火')) }, { hero: H('Tide', P('Tinker', 6, '水')) }], enemy: [{ hero: H('Target', P('Blaster', 3)) }],
+    });
+    const [dry, wet] = b.units;
+    const water = { x: -2_800, y: 3_850 };
+    expect(b.city.cell(water.x, water.y).kind === 'open' && b.city.isWater(water.x, water.y)).toBe(true);
+    expect(turretSpotError(b, dry, act(b, dry, 'turret').power!, water.x, water.y)).toBe('Water');
+    expect(turretSpotError(b, wet, act(b, wet, 'turret').power!, water.x, water.y)).toBeNull();
+  });
+
+  it('the AI sets its turret down beside it, toward the enemy', () => {
+    const b = createBattle({ worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 }, player: [{ hero: H('Target', P('Brute', 9)) }], enemy: [{ hero: H('Smith', P('Tinker', 6, '火')) }] });
+    const [v, u] = b.units;
+    const spot = findStandable(b, v, u.x + 20, u.y, 4)!;
+    v.x = spot.x;
+    v.y = spot.y;
+    b.lastSeen[1].set(v.id, { x: v.x, y: v.y, turn: b.turn });
+    u.acted = false;
+    const plan = planFor(b, u)!;
+    expect(plan.action?.kind).toBe('turret');
+    const at = plan.target as { x: number; y: number };
+    expect(Math.max(Math.abs(at.x - u.x), Math.abs(at.y - u.y))).toBe(1);
+    expect(at.x).toBe(u.x + 1);
   });
 
   it('breaker state appends its powers', () => {

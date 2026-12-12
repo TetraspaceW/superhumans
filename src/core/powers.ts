@@ -47,7 +47,7 @@ export const CLASS_INFO: Record<PowerClass, ClassInfo> = {
   Brute: { symbol: '■', summary: 'Durability (HP) and a heavy melee smash. Grants some leaping movement.', words: ['Anvil', 'Ram', 'Titan', 'Hulk', 'Juggernaut', 'Brick', 'Bruiser', 'Maul'] },
   Breaker: { symbol: '◈', summary: 'Enter a breaker state (costs the action) that appends extra powers. Nothing can knock them back while in it.', words: ['Shift', 'Phase', 'Flux', 'Ghost', 'State', 'Veil', 'Wraith'] },
   Master: { symbol: '♛', summary: 'Summons minions that fight under your command.', words: ['Lord', 'Herder', 'Puppeteer', 'Caller', 'Shepherd', 'Monarch', 'Warden'] },
-  Tinker: { symbol: '⚙', summary: 'Builds gadgets (powers that can be equipped on any teammate) and deploys turrets.', words: ['Smith', 'Wright', 'Gear', 'Forge', 'Works', 'Engine', 'Rig'] },
+  Tinker: { symbol: '⚙', summary: "Builds gadgets (powers that can be equipped on any teammate) and deploys turrets. Trumps can't affect gadgets or turrets once built.", words: ['Smith', 'Wright', 'Gear', 'Forge', 'Works', 'Engine', 'Rig'] },
   Blaster: { symbol: '✦', summary: 'Ranged attack. Range grows enormously with rating.', words: ['Lance', 'Shot', 'Bolt', 'Ray', 'Volley', 'Arrow', 'Flare', 'Gunner'] },
   Thinker: { symbol: '◉', summary: 'Vision, crits, dodging, and Analyze: expose a target to extra damage.', words: ['Sage', 'Oracle', 'Seer', 'Augur', 'Watch', 'Mind', 'Sight'] },
   Striker: { symbol: '✋', summary: 'Touch attack. Hits hard and always applies its element effect.', words: ['Touch', 'Hand', 'Palm', 'Grip', 'Fist', 'Edge', 'Kiss'] },
@@ -158,7 +158,7 @@ export function describePower(
 }
 
 export const TRUMP_VARIANT_DESC: Record<TrumpVariant, string> = {
-  suppress: 'Suppress: an enemy loses rating on all powers for 2 turns (powers at 0 stop working; equipment and mundanes are unaffected).',
-  empower: "Empower: an ally's powers gain rating for 2 turns (equipment and mundanes are unaffected).",
-  mimic: "Mimic: copy a target's strongest power for the rest of the fight (capped at this rating; equipment and mundanes cannot be copied).",
+  suppress: 'Suppress: an enemy loses rating on all powers for 2 turns (powers at 0 stop working; equipment, gadgets and mundanes are unaffected).',
+  empower: "Empower: an ally's powers gain rating for 2 turns (equipment, gadgets and mundanes are unaffected).",
+  mimic: "Mimic: copy a target's strongest power for the rest of the fight (capped at this rating; equipment, gadgets and mundanes cannot be copied).",
 };

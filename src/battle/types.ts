@@ -125,6 +125,8 @@ export interface Battle {
   city: CityState;
   /** Buildings brought down during this battle. */
   toppled: number;
+  /** The buildings each side brought down, for the papers to hold against them. */
+  razed: [Building[], Building[]];
   /** Bumped on every state change, for caches. */
   version: number;
   /** The crime the villains were caught in the middle of, if any. */
