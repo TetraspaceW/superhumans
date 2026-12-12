@@ -6,7 +6,7 @@
 // people, and a hired badass and a superhuman in body armour in a fight), heist (a crew caught robbing a bank, with
 // hostages, played out on Auto), convoy (the garage, picking vehicles to deploy, swapping from the helicopter to the
 // car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
-// its first fight played out on Auto).
+// its first fight played out on Auto), saves (saving to slots, loading them, deleting them, and a great many of them).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -1039,6 +1039,134 @@ if (scenario === 'tutorial') {
   await clickText('.coach button', 'Done');
   await sleep(500);
   console.log('after:', await page.evaluate(() => ({ coach: !!document.querySelector('.coach'), tutorial: window.__sh.campaign().tutorial ?? null })));
+}
+
+if (scenario === 'saves') {
+  // Save slots: none at first, two saved from the city days apart, one saved over, one loaded over the game in progress
+  // (asking first), the tutorial's coach coming and going with the save it belongs to, one deleted, a reload to load
+  // from the title, then four hundred more, far more than localStorage would hold.
+  const state = () =>
+    page.evaluate(() => {
+      const c = window.__sh.campaign();
+      return c && { day: c.day, seed: c.worldSeed, roster: c.roster.length, tutorial: c.tutorial?.step ?? null, coach: !!document.querySelector('.coach') };
+    });
+  const slots = () => page.evaluate(() => [...document.querySelectorAll('.slot')].map((e) => `${e.querySelector('b').textContent} | ${e.querySelector('.slot-main div').textContent}`));
+  const top = () => page.evaluate(() => [...document.querySelectorAll('.modal')].pop()?.innerText.replace(/\s+/g, ' ') ?? '(no dialog)');
+  const toasts = () => page.evaluate(() => [...document.querySelectorAll('.toast')].map((e) => e.textContent).join(' / '));
+  /** Click a button in the row for the slot called `name`. */
+  const onSlot = async (name, label) => {
+    const ok = await page.evaluate((n, l) => {
+      const row = [...document.querySelectorAll('.slot')].find((e) => e.querySelector('b').textContent === n);
+      const b = row && [...row.querySelectorAll('button')].find((x) => x.textContent === l);
+      b?.click();
+      return !!b;
+    }, name, label);
+    if (!ok) console.log(`!! no "${label}" for slot "${name}"`);
+    await sleep(500);
+  };
+  /** Say yes to the dialog on top. */
+  const yes = async (label) => {
+    console.log('  asked:', await top());
+    await clickText('.modal-back:last-child .modal button', label);
+    await sleep(700);
+  };
+  const open = async () => {
+    await clickText('.topbar button', 'Save / load');
+    await sleep(600);
+  };
+  /** Save from the city, typing `name` over the one it suggests, or keeping it. */
+  const saveAs = async (name) => {
+    await open();
+    if (name) await page.keyboard.type(name);
+    await page.keyboard.press('Enter');
+    await sleep(600);
+    console.log(`saved: ${await toasts()}`);
+  };
+
+  await shot('title');
+  await clickText('button', 'Load game');
+  await sleep(600);
+  console.log('title, load:', await top());
+  await shot('none-yet');
+  await clickText('.modal button', 'Close');
+  await newGame();
+  console.log('new game:', await state());
+  await saveAs('Day one');
+  await page.evaluate(() => window.__sh.days(3));
+  await saveAs();
+  await open();
+  console.log('slots:', await slots());
+  await shot('two-slots');
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  console.log('esc closes it:', !(await page.evaluate(() => document.querySelector('.modal'))));
+
+  await page.evaluate(() => window.__sh.days(1));
+  await open();
+  await onSlot('Day 4', 'Save here');
+  await yes('Save');
+  await open();
+  console.log('saved over "Day 4" on day 5:', await slots());
+  await onSlot('Day one', 'Load');
+  await yes('Load');
+  console.log('loaded "Day one":', await state(), await toasts());
+  await shot('loaded');
+
+  await page.evaluate(() => window.__sh.startNew(true));
+  await sleep(600);
+  await clickText('.modal button', 'Choose');
+  await sleep(2500);
+  console.log('tutorial:', await state());
+  await saveAs('Tutorial');
+  await open();
+  await onSlot('Day one', 'Load');
+  await yes('Load');
+  console.log('loaded "Day one" over the tutorial:', await state());
+  await open();
+  await onSlot('Tutorial', 'Load');
+  await yes('Load');
+  console.log('loaded "Tutorial":', await state());
+  await shot('tutorial-back');
+
+  await open();
+  await onSlot('Day 4', 'Delete');
+  await yes('Delete');
+  console.log('deleted "Day 4":', await slots());
+  await clickText('.modal button', 'New game…');
+  await sleep(400);
+  console.log('new game from here:', await top());
+  await clickText('.modal button', 'Cancel');
+  await sleep(300);
+  console.log('cancelled, still:', await state(), 'dialogs open:', await page.evaluate(() => document.querySelectorAll('.modal').length));
+
+  // A fresh page clears localStorage (see above), so there's no game to continue, but the slots are still there.
+  await page.reload({ waitUntil: 'networkidle0' });
+  await sleep(1500);
+  console.log('reloaded, title:', await top());
+  await clickText('button', 'Load game');
+  await sleep(600);
+  console.log('slots:', await slots());
+  await onSlot('Day one', 'Load');
+  await sleep(2000);
+  console.log('loaded from the title without asking:', await state());
+  await shot('from-title');
+
+  const bulk = await page.evaluate(async () => {
+    const { saveSlot } = await import('/superhumans/src/campaign/slots.ts');
+    const c = window.__sh.campaign();
+    const t0 = performance.now();
+    for (let i = 1; i <= 400; i++) await saveSlot(c, `Copy ${i}`);
+    return { ms: Math.round(performance.now() - t0), mb: +((JSON.stringify(c).length * 400) / 1e6).toFixed(1) };
+  });
+  console.log(`400 more slots, ${bulk.mb} MB of saves, in ${bulk.ms} ms`);
+  const t0 = Date.now();
+  await open();
+  await page.waitForFunction(() => document.querySelectorAll('.slot').length > 400);
+  console.log(`listed ${await page.evaluate(() => document.querySelectorAll('.slot').length)} slots in ${Date.now() - t0} ms`);
+  await shot('many');
+  await onSlot('Copy 1', 'Load');
+  await yes('Load');
+  console.log('loaded "Copy 1":', await state());
 }
 
 await browser.close();

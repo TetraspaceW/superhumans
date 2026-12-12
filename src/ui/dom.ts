@@ -59,3 +59,16 @@ export function modal(content: HTMLElement, opts: { wide?: boolean; dismissable?
 export function closeModals(): void {
   for (const back of document.querySelectorAll<HTMLElement>('.modal-back')) if (!back.dataset.locked) back.remove();
 }
+
+/** Ask before doing something that can't be undone. */
+export function ask(title: string, text: string, yes: string, act: () => void): void {
+  const dlg = modal(
+    h(
+      'div',
+      null,
+      h('h2', null, title),
+      h('p', null, text),
+      h('div', { class: 'card-foot' }, h('button', { class: 'primary', onclick: () => { dlg.close(); act(); } }, yes), h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel')),
+    ),
+  );
+}
