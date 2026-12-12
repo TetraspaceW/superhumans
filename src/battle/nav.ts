@@ -13,7 +13,7 @@
 
 import { cheb } from '../core/scale';
 import { BLOCK, buildingsInBlock, isPaved, onRing } from '../world/city';
-import { groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
+import { blockedAt, groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
 import { Surface, WALL, type CityState } from './structures';
 import type { P } from './types';
 
@@ -637,18 +637,44 @@ function compress(cells: P[]): P[] {
   return out;
 }
 
-/** Walk a straight line from a for up to `dist` cells, stopping at anything impassable. */
-export function castLine(city: CityState, prof: MoveProfile, a: P, toward: P, dist: number): { end: P; breaks: P[] } {
+/** Something a flung body hit on its way: a wall it crashed through, or what stopped it. */
+export interface Impact {
+  at: P;
+  /** How much of the force behind the body this took out of it. */
+  force: number;
+  /** It crashed on through. */
+  broke: boolean;
+}
+
+/**
+ * Fling a body in a straight line from a for up to `dist` cells, with `force` behind it that wears off evenly along
+ * the way. Every wall it hits takes force out of it: it crashes through the walls it still has the force to break,
+ * each taking as much as it had left to give, and is stopped by the first it doesn't, which takes the lot. Rock
+ * stops it dead too, and it fetches up at the edge of a fissure. Anything flying is over all of that.
+ */
+export function castFlight(city: CityState, prof: MoveProfile, a: P, toward: P, dist: number, force: number): { end: P; hits: Impact[] } {
   const n = Math.max(1, cheb(a.x, a.y, toward.x, toward.y));
   const steps = Math.min(n, Math.floor(dist));
+  if (prof.fly) return { end: steps ? lineCell(a, toward, n, steps) : { x: a.x, y: a.y }, hits: [] };
   let end: P = { x: a.x, y: a.y };
-  const breaks: P[] = [];
+  const hits: Impact[] = [];
+  let spent = 0;
   for (let i = 1; i <= steps; i++) {
     const c = lineCell(a, toward, n, i);
-    const k = stepCost(city, prof, c.x, c.y);
-    if (!k) break;
-    if (smashes(city, k, c)) breaks.push(c);
+    // What's behind it as it reaches the near side of this cell.
+    const left = force * (1 - (i - 0.5) / dist) - spent;
+    if (left <= 0) break;
+    const k = stepCost(city, { ...prof, breakPower: left }, c.x, c.y);
+    if (!k) {
+      if (city.cell(c.x, c.y).kind === 'wall' || (city.ground.length && blockedAt(city.ground, c.x, c.y) === 'Rock')) hits.push({ at: c, force: left, broke: false });
+      break;
+    }
+    if (smashes(city, k, c)) {
+      const took = city.wallLeft(city.cell(c.x, c.y).building!, c.x, c.y);
+      spent += took;
+      hits.push({ at: c, force: took, broke: true });
+    }
     end = c;
   }
-  return { end, breaks };
+  return { end, hits };
 }

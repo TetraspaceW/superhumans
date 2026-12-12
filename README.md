@@ -56,6 +56,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 - **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone
   (superhumans and hired humans alike) drains renown every day scaled by rating. If reputation runs dry, members walk
   out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.
+- **Saves** (`src/campaign/slots.ts`, `src/ui/saves.ts`): the game in progress autosaves to localStorage. Save / load
+  copies it into named slots, as many as you like, kept in IndexedDB: a save runs to tens of kilobytes, and
+  localStorage's 5 MB would only hold a hundred or so. Loading a slot runs it through `parseSave`, so old slots are
+  upgraded like the autosave.
 - **Crime scenes** (`src/campaign/scenes.ts`, `CRIMES` in `src/core/generate.ts`): every job happens somewhere that
   suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
   waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the
@@ -139,5 +143,5 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   missed and how much dearer they are than the cheapest (slow).
 - `bun scripts/tutorial-fights.ts 8` — play the tutorial through for 8 cities as it counsels and print the first fight it
   lays on for each, and how long choosing it took (one thread; the game uses several).
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy|tutorial` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy|tutorial|saves` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

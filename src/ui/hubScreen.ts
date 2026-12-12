@@ -35,7 +35,8 @@ const PRESENCE_PX = 9;
 export interface HubHooks {
   startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[]): void;
   showHelp(): void;
-  newGame(): void;
+  /** Save the game to a slot, load another, or start over. */
+  saves(): void;
   /** Something at HQ changed: the roster, the kit, the renown, the day. */
   changed?(): void;
 }
@@ -296,7 +297,7 @@ export class HubScreen implements Scene {
         h('button', { onclick: () => this.openGarage(), title: 'Vehicles to get the squad to the fight' }, 'Garage'),
         h('button', { onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
-        h('button', { class: 'ghost', onclick: () => this.hooks.newGame() }, 'New game'),
+        h('button', { class: 'ghost', onclick: () => this.hooks.saves(), title: 'Save the game to a slot, load another, or start a new one' }, 'Save / load'),
       ),
       h(
         'div',

@@ -1022,11 +1022,16 @@ export class BattleScreen implements Scene {
             d.x = e.from.x;
             d.y = e.from.y;
           }
+          const facing = e.t === 'knockback' ? e.facing : undefined;
           if (!this.seen(u, d)) {
             d.x = e.to.x;
             d.y = e.to.y;
+            if (facing !== undefined) d.facing = facing;
             break;
           }
+          // A vehicle knocked off its line swings round the short way while it's flung.
+          const turnFrom = d.facing ?? 0;
+          const turnBy = facing === undefined ? 0 : Math.atan2(Math.sin(facing - turnFrom), Math.cos(facing - turnFrom));
           const pts = e.t !== 'knockback' && e.path ? e.path : [e.from, e.to];
           const wpts = pts.map(center);
           await this.frame(wpts, e.t === 'knockback' ? 1 / 8 : 1 / 25);
@@ -1034,6 +1039,7 @@ export class BattleScreen implements Scene {
           const total = lens.reduce((x, y) => x + y, 0) || 1;
           this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : TEAM_COLORS[u.team]));
           await this.tween(Math.min(1100, 260 + (total / cam.mpp) * 0.9) * (e.t === 'knockback' ? 0.6 : 1), (t) => {
+            if (turnBy) d.facing = turnFrom + turnBy * t;
             let along = t * total;
             for (let i = 0; i < lens.length; i++) {
               if (along <= lens[i] || i === lens.length - 1) {
