@@ -17,7 +17,7 @@ export interface Aftermath {
   captured: Villain[];
   /** Villains who went down but were carried off by their crew. */
   carriedOff: Hero[];
-  /** Your capes who got hurt: laid up if they went down, otherwise just wounded. */
+  /** Your superhumans who got hurt: laid up if they went down, otherwise just wounded. */
   hurt: Hero[];
   /** Your vehicles that came back damaged. */
   dented: OwnedVehicle[];
@@ -27,7 +27,7 @@ export interface Aftermath {
   toppled: number;
   /** Days until the worst of the new damage is repaired (0 if there was none). */
   repair: number;
-  /** A beaten cape willing to switch sides. */
+  /** A beaten superhuman willing to switch sides. */
   offer: Hero | null;
   /** The threat is still on the map. */
   ongoing: boolean;
@@ -178,8 +178,8 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
 
   // The crew saw you off. Whoever went down is carried away to recover; the rest stay on the job.
   out.carriedOff = beaten;
-  const capes = s.threat.members.filter((m) => !m.mook);
-  const formerLead = capes.length ? capes.reduce((x, y) => (heroTier(y) > heroTier(x) ? y : x)).name : undefined;
+  const superhumans = s.threat.members.filter((m) => !m.mook);
+  const formerLead = superhumans.length ? superhumans.reduce((x, y) => (heroTier(y) > heroTier(x) ? y : x)).name : undefined;
   s.threat.members = s.threat.members.filter((m) => standing.has(m.id));
   for (const m of s.threat.members) {
     const v = villainById(c, m.id);

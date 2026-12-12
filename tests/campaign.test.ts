@@ -20,14 +20,14 @@ function campaign(seed: number): Campaign {
   return c;
 }
 
-/** A threat with at least one cape in it. */
-function capeThreat(c: Campaign): ThreatSighting {
+/** A threat with at least one superhuman in it. */
+function superhumanThreat(c: Campaign): ThreatSighting {
   for (let i = 0; i < 30; i++) {
     const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.threat.members.filter((m) => !m.mook).length >= 1 && x.threat.members.length >= 2);
     if (s) return s;
     advanceDay(c);
   }
-  throw new Error('no cape threat');
+  throw new Error('no superhuman threat');
 }
 
 function fight(c: Campaign, s: ThreatSighting): { b: Battle; base: ScarBase } {
@@ -161,7 +161,7 @@ describe('city damage', () => {
 describe('battle aftermath', () => {
   it('a lost fight keeps its wounds, its rubble and the threat on the map', () => {
     const c = campaign(7);
-    const s = capeThreat(c);
+    const s = superhumanThreat(c);
     const { b, base } = fight(c, s);
     const foe = b.units.find((u) => u.team === 1 && u.kind === 'hero')!;
     const others = b.units.filter((u) => u.team === 1 && u !== foe);
@@ -200,7 +200,7 @@ describe('battle aftermath', () => {
 
   it('a won fight puts the villains away, and they remember nothing of being reset', () => {
     const c = campaign(11);
-    const s = capeThreat(c);
+    const s = superhumanThreat(c);
     const { b, base } = fight(c, s);
     for (const u of b.units) if (u.team === 1) u.down = true;
     b.winner = 0;
@@ -209,8 +209,8 @@ describe('battle aftermath', () => {
     expect(a.won).toBe(true);
     expect(c.renown).toBe(renown + s.threat.reward);
     expect(c.sightings).not.toContain(s);
-    const capes = s.threat.members.filter((m) => !m.mook);
-    expect(a.captured.length).toBe(capes.filter((m) => villainById(c, m.id)).length);
+    const superhumans = s.threat.members.filter((m) => !m.mook);
+    expect(a.captured.length).toBe(superhumans.filter((m) => villainById(c, m.id)).length);
     for (const v of a.captured) {
       expect(inCustody(v)).toBe(true);
       expect(v.beaten).toBe(1);
@@ -224,7 +224,7 @@ describe('battle aftermath', () => {
 
   it('wounds and old damage carry into the next battle', () => {
     const c = campaign(3);
-    const s = capeThreat(c);
+    const s = superhumanThreat(c);
     c.roster[0].health = 0.4;
     recordDamage(c.damage, c.day, [{ x: s.x, y: s.y, r: 5, square: false, dmg: 1e6 }], [{ x: s.x, y: s.y, r: 5 }]);
     const { b } = fight(c, s);
@@ -257,7 +257,7 @@ describe('hiring', () => {
     const c = campaign(11);
     const hire = c.forHire[0].hero;
     c.roster.push(hire);
-    const s = capeThreat(c);
+    const s = superhumanThreat(c);
     const { b, base } = fight(c, s);
     const u = b.units.find((x) => x.heroId === hire.id)!;
     expect(u.kind).toBe('mook');

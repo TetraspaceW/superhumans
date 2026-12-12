@@ -1642,7 +1642,7 @@ function hpBar(frac: number, big = false): HTMLElement {
 }
 
 function unitSummary(u: Unit): string {
-  const kind = u.kind === 'hero' ? 'cape' : u.kind === 'mook' ? 'unpowered human' : u.kind === 'vehicle' ? vehicleKind(u).noun : u.kind;
+  const kind = u.kind === 'hero' ? 'superhuman' : u.kind === 'mook' ? 'unpowered human' : u.kind === 'vehicle' ? vehicleKind(u).noun : u.kind;
   const state = [u.breaker ? 'breaker state' : '', u.changed ? 'changed form' : '', u.mimic ? `mimicking ${u.mimic.cls}` : ''].filter(Boolean).join(', ');
   return `${kind}${state ? ` · ${state}` : ''}`;
 }
