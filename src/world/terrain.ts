@@ -6,11 +6,11 @@
 import { hash2 } from '../core/rng';
 import { REGION_HALF } from '../core/scale';
 import {
-  BEACH_MARGIN, BLOCK, CORE_IN, CORE_OUT, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SUBURB_IN, Zone, bigPark, blockZone,
-  buildingsInBlock, elevation, elevationSlope, isDoor, majorRoadAt, onRing, riverSlope, riverValue, streetHalfWidth,
-  type Building,
+  BEACH_MARGIN, BLOCK, CORE_IN, CORE_OUT, Cover, FIELD, HEDGEROW, LOT_D, LOT_W, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
+  SUBURB_IN, Zone, bigPark, blockZone, buildingsInBlock, elevation, elevationSlope, fieldEdge, forestAt, isDoor,
+  majorRoadAt, onRing, riverSlope, riverValue, streetHalfWidth, treeAt, yardEdge, type Building,
 } from './city';
-import { fbm, gridDist } from './noise';
+import { gridDist } from './noise';
 
 // ---------------------------------------------------------------- colours
 
@@ -38,6 +38,7 @@ const C = {
   forest: rgb(40, 66, 40),
   canopy: rgb(52, 86, 48),
   hedge: rgb(44, 70, 42),
+  fence: rgb(138, 112, 80),
   park: rgb(70, 112, 58),
   yard: rgb(86, 116, 70),
   street: rgb(58, 58, 64),
@@ -70,21 +71,12 @@ function roadColor(road: Road, x: number, y: number, s: number): RGB {
   return road === Road.Highway ? C.highway : road === Road.Arterial ? C.arterial : C.street;
 }
 
-function trees(x: number, y: number, seed: number, cell: number, density: number): boolean {
-  const cx = Math.floor(x / cell);
-  const cy = Math.floor(y / cell);
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      const h = hash2(cx + dx, cy + dy, seed + 31);
-      if (h > density) continue;
-      const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 32)) * cell;
-      const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 33)) * cell;
-      const tr = cell * (0.35 + 0.25 * h / density);
-      if ((x - tx) ** 2 + (y - ty) ** 2 < tr * tr) return true;
-    }
-  }
-  return false;
-}
+/**
+ * Where trees, hedges and fences are drawn from. At a metre a sample or finer
+ * they're decided cell by cell, at the centre of the 1 m cell the sample is in,
+ * just as `coverAt` decides what hides people.
+ */
+const onCell = (v: number, s: number): number => (s <= 1 ? Math.floor(v) + 0.5 : v);
 
 /** The building covering (x, y) in this block, if any. */
 function buildingHit(list: Building[], x: number, y: number): Building | null {
@@ -131,7 +123,7 @@ function coreBlock(x: number, y: number, seed: number, s: number): RGB {
     return shade(ROOFS[Math.floor(hb * 997) % ROOFS.length], 0.72 + 0.25 * hash2(bx, by, seed + 12));
   }
   if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return C.sidewalk;
-  if (hb < 0.06) return trees(x, y, seed, 9, 0.5) ? C.canopy : C.park;
+  if (hb < 0.06) return treeAt(onCell(x, s), onCell(y, s), seed, 9, 0.5) ? C.canopy : C.park;
   if (hb < 0.09) return C.paved;
   for (const o of buildingsInBlock(bx, by, seed)) {
     const shadow = 1.5 + (7 * (o.height - 10)) / 60;
@@ -147,25 +139,47 @@ function suburbBlock(x: number, y: number, seed: number, s: number): RGB {
   const ly = y - by * BLOCK;
   if (s > 6) return shade(C.suburbAvg, 0.85 + 0.25 * hash2(bx, by, seed + 21));
   if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN) return C.sidewalk;
+  const cx = onCell(x, s);
+  const cy = onCell(y, s);
   for (const o of buildingsInBlock(bx, by, seed)) {
-    if (x > o.x0 + 1.5 && x < o.x1 + 2 && y > o.y0 + 1.5 && y < o.y1 + 2) return shade(C.yard, 0.7);
+    if (cx > o.x0 + 1.5 && cx < o.x1 + 2 && cy > o.y0 + 1.5 && cy < o.y1 + 2) return shade(C.yard, 0.7);
   }
-  return trees(x, y, seed, 8, 0.22) ? C.canopy : C.yard;
+  return yardEdgeColor(treeAt(cx, cy, seed, 8, 0.22) ? C.canopy : C.yard, bx, by, lx, ly, seed, s);
+}
+
+/**
+ * The fences and hedges between back yards, over `ground`. Coarser than a
+ * metre a sample, they're blended in by how much of the sample they cover.
+ */
+function yardEdgeColor(ground: RGB, bx: number, by: number, lx: number, ly: number, seed: number, s: number): RGB {
+  let k: Cover;
+  if (s <= 1) {
+    k = yardEdge(bx, by, Math.floor(lx), Math.floor(ly), seed);
+  } else {
+    const reach = (1 + s) / 2;
+    const back = SUBURB_IN + LOT_D;
+    const side = SUBURB_IN + LOT_W * Math.round((lx - 0.5 - SUBURB_IN) / LOT_W);
+    k = Math.abs(ly - back - 0.5) < reach ? yardEdge(bx, by, Math.floor(lx), back, seed) : Cover.None;
+    if (!k && Math.abs(lx - side - 0.5) < reach) k = yardEdge(bx, by, side, Math.floor(ly), seed);
+  }
+  if (!k) return ground;
+  const c = k === Cover.Fence ? C.fence : C.hedge;
+  return s <= 1 ? c : mix(ground, c, Math.min(1, 1 / s));
 }
 
 function rural(x: number, y: number, seed: number, s: number): RGB {
-  if (fbm(x, y, seed + 20, 4_000, Math.max(250, 2 * s), 4) > 0.6) {
+  const cx = onCell(x, s);
+  const cy = onCell(y, s);
+  if (forestAt(cx, cy, seed, s)) {
     if (s > 2) return C.forest;
-    return trees(x, y, seed + 7, 6, 0.85) ? C.canopy : C.forest;
+    return treeAt(cx, cy, seed + 7, 6, 0.85) ? C.canopy : C.forest;
   }
-  const fx = Math.floor(x / 400);
-  const fy = Math.floor(y / 400);
+  const fx = Math.floor(x / FIELD);
+  const fy = Math.floor(y / FIELD);
   const h = hash2(fx, fy, seed + 23);
   const field = FIELDS[Math.floor(h * 983) % FIELDS.length];
-  if (s <= 50) {
-    const ex = Math.min(x - fx * 400, (fx + 1) * 400 - x);
-    const ey = Math.min(y - fy * 400, (fy + 1) * 400 - y);
-    if (Math.min(ex, ey) < 2.5 + s / 2) return s <= 4 ? C.hedge : mix(field, C.hedge, Math.min(1, 5 / s) * 0.9);
+  if (s <= 50 && fieldEdge(cx, cy) < HEDGEROW + (s <= 1 ? 0 : s / 2)) {
+    return s <= 4 ? C.hedge : mix(field, C.hedge, Math.min(1, 5 / s) * 0.9);
   }
   if (s <= 0.8) {
     const stripe = h < 0.5 ? x : y;
@@ -190,7 +204,11 @@ export function sampleColor(x: number, y: number, seed: number, s: number, facts
   return c;
 }
 
-function baseColor(x: number, y: number, seed: number, s: number, facts: number): RGB {
+/** What each kind of cover looks like close up, where the map draws it a cell at a time. */
+export const COVER_COLOR: readonly RGB[] = [-1, C.canopy, C.hedge, C.fence];
+
+/** Colour of the world at (x, y) before the grain, with `facts` already known to hold there. */
+export function baseColor(x: number, y: number, seed: number, s: number, facts = 0): RGB {
   const zone = blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
   const major = majorRoadAt(x, y, zone, s);
   if (major === Road.Highway) return roadColor(major, x, y, s);
@@ -213,7 +231,7 @@ function baseColor(x: number, y: number, seed: number, s: number, facts: number)
   if (zone === Zone.Rural) return rural(x, y, seed, s);
   if (zone === Zone.Core && bigPark(Math.floor(x / BLOCK) * BLOCK + 50, Math.floor(y / BLOCK) * BLOCK + 50, seed)) {
     if (s > 3) return C.park;
-    return trees(x, y, seed, 9, 0.45) ? C.canopy : C.park;
+    return treeAt(onCell(x, s), onCell(y, s), seed, 9, 0.45) ? C.canopy : C.park;
   }
 
   const streetW = streetHalfWidth(zone);

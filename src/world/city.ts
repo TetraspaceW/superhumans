@@ -375,3 +375,118 @@ export function buildingsInRect(x0: number, y0: number, x1: number, y1: number, 
   }
   return out;
 }
+
+// ------------------------------------------------------------------ cover
+
+/**
+ * What grows or stands on open ground that hides whoever is behind it without
+ * stopping a shot or anyone walking through: tree canopies in parks, yards and
+ * woods, hedgerows round the fields, and the fences and hedges between back yards.
+ */
+export const Cover = { None: 0, Tree: 1, Hedge: 2, Fence: 3 } as const;
+export type Cover = (typeof Cover)[keyof typeof Cover];
+/** Damage that clears a cell of each: a tree's branches shot away, a hedge torn through, a fence panel kicked in. */
+export const COVER_HP: readonly number[] = [0, 80, 40, 20];
+export const COVER_NAME: readonly string[] = ['', 'tree', 'hedge', 'fence'];
+
+/** Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares with one? */
+export function treeAt(x: number, y: number, seed: number, cell: number, density: number): boolean {
+  const cx = Math.floor(x / cell);
+  const cy = Math.floor(y / cell);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const h = hash2(cx + dx, cy + dy, seed + 31);
+      if (h > density) continue;
+      const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 32)) * cell;
+      const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 33)) * cell;
+      const tr = cell * (0.35 + 0.25 * h / density);
+      if ((x - tx) ** 2 + (y - ty) ** 2 < tr * tr) return true;
+    }
+  }
+  return false;
+}
+
+/** Woods in the countryside, sampled `s` metres at a time. */
+export const forestAt = (x: number, y: number, seed: number, s = 1): boolean => fbm(x, y, seed + 20, 4_000, Math.max(250, 2 * s), 4) > 0.6;
+
+/** The countryside is farmed in squares this many metres across, with hedgerows round them. */
+export const FIELD = 400;
+/** Half the width of a hedgerow. */
+export const HEDGEROW = 2.5;
+
+/** How far (x, y) is from the nearest edge of the field it's in. */
+export function fieldEdge(x: number, y: number): number {
+  const fx = Math.floor(x / FIELD);
+  const fy = Math.floor(y / FIELD);
+  return Math.min(x - fx * FIELD, (fx + 1) * FIELD - x, y - fy * FIELD, (fy + 1) * FIELD - y);
+}
+
+/** A suburban block is four lots across and two deep inside its sidewalks, each with its house set back from the street. */
+export const LOT_W = 22;
+export const LOT_D = 44;
+/** Front gardens are open to the street: the fences between neighbours start this far back from the sidewalk. */
+const FRONT_YARD = 8;
+
+/**
+ * The fence or hedge, if any, on cell (lx, ly) of suburban block (bx, by), in
+ * whole metres from the block's corner. One runs along the backs of the lots,
+ * where the two rows meet, and one between each pair of neighbours from behind
+ * their front gardens. Each stretch of it is a fence, a hedge or nothing.
+ */
+export function yardEdge(bx: number, by: number, lx: number, ly: number, seed: number): Cover {
+  const back = SUBURB_IN + LOT_D;
+  let stretch: number;
+  if (ly === back) {
+    if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN) return Cover.None;
+    stretch = Math.floor((lx - SUBURB_IN) / LOT_W);
+  } else {
+    const i = lx - SUBURB_IN;
+    if (i <= 0 || i >= 4 * LOT_W || i % LOT_W) return Cover.None;
+    if (ly < SUBURB_IN + FRONT_YARD || ly >= BLOCK - SUBURB_IN - FRONT_YARD) return Cover.None;
+    stretch = 2 + 2 * (i / LOT_W) + (ly > back ? 1 : 0);
+  }
+  const h = hash2(bx * 16 + stretch, by, seed + 25);
+  return h < 0.5 ? Cover.Fence : h < 0.75 ? Cover.Hedge : Cover.None;
+}
+
+/**
+ * The cover on the 1 m cell (x, y) as the city was built. It's decided at the
+ * cell's centre the way the map draws it there (see `baseColor` in terrain.ts),
+ * so whatever looks like a tree, a hedge or a fence on the map hides people.
+ * Water, beaches, roads, sidewalks and buildings have none.
+ */
+export function coverAt(x: number, y: number, seed: number): Cover {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const bx = Math.floor(px / BLOCK);
+  const by = Math.floor(py / BLOCK);
+  const zone = blockZone(bx, by, seed);
+  if (majorRoadAt(px, py, zone, 1) !== Road.None) return Cover.None;
+  let c: Cover = Cover.None;
+  if (zone === Zone.Rural) {
+    if (forestAt(px, py, seed)) c = treeAt(px, py, seed + 7, 6, 0.85) ? Cover.Tree : Cover.None;
+    else if (fieldEdge(px, py) < HEDGEROW) c = Cover.Hedge;
+  } else if (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed)) {
+    if (treeAt(px, py, seed, 9, 0.45)) c = Cover.Tree;
+  } else {
+    const lx = x - bx * BLOCK;
+    const ly = y - by * BLOCK;
+    if (zone === Zone.Core) {
+      // Inside the sidewalks of a small park; any other block in the core is paved.
+      if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return Cover.None;
+      if (hash2(bx, by, seed + 11) < 0.06 && treeAt(px, py, seed, 9, 0.5)) c = Cover.Tree;
+    } else {
+      if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN) return Cover.None;
+      for (const o of buildingsInBlock(bx, by, seed)) {
+        // The house, and the shadow it casts.
+        if (px >= o.x0 && px < o.x1 && py >= o.y0 && py < o.y1) return Cover.None;
+        if (px > o.x0 + 1.5 && px < o.x1 + 2 && py > o.y0 + 1.5 && py < o.y1 + 2) return Cover.None;
+      }
+      c = yardEdge(bx, by, lx, ly, seed) || (treeAt(px, py, seed, 8, 0.22) ? Cover.Tree : Cover.None);
+    }
+  }
+  if (!c) return c;
+  // Nothing grows in the water or on the beach.
+  if (elevation(px, py, seed) < SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN)) return Cover.None;
+  return riverValue(px, py, seed, 1) < RIVER_HALF_WIDTH ? Cover.None : c;
+}

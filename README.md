@@ -41,6 +41,13 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   earshot still notice you) and Blasters need a clear line of fire. Damage to the city is a list of structural hits:
   a wall cell is breached when the hits on it exceed its wall HP, and a building collapses, crushing anyone inside,
   when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
+- **Cover** (`coverAt` in `src/world/city.ts`): tree canopies in parks, yards and woods, hedgerows round the fields,
+  and the fences and hedges between suburban back yards block sight but not shots or anyone walking through. Someone
+  behind a hedge can't be seen from beyond earshot, but a Blaster can shoot straight through it at anyone their side
+  has spotted. The cells people stand in don't count, so from the edge of a wood you can see out, and be seen. Cover
+  is decided cell by cell the way the map draws it close up, so what looks like a hedge hides people. It has a little
+  HP (fence 20, hedge 40, tree 80): blasts, craters and wildfire tear through it like any structural hit, and you can
+  aim a punch or a shot at a cell of it to open a sight line.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
   so the same city stays consistent from region view down to lane markings.
 - **Underworld & Caseboard** (`src/campaign/underworld.ts`, `src/campaign/arcs.ts`, `src/ui/caseboard.ts`): villains are a persistent cast. Each has a record that outlives any
