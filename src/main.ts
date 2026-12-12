@@ -21,8 +21,9 @@ import { buildingAt, buildingsInBlock } from './world/city';
 import { BattleScreen, type BattleOutcome } from './ui/battleScreen';
 import { heroCard } from './ui/cards';
 import { showEndgameVictory } from './ui/caseboard';
-import { h, modal, toast } from './ui/dom';
+import { ask, h, modal, toast } from './ui/dom';
 import { HubScreen } from './ui/hubScreen';
+import { openSaves } from './ui/saves';
 import { Tutorial, firstSuperhumanNote } from './ui/tutorial';
 
 const canvas = document.getElementById('map') as HTMLCanvasElement;
@@ -37,15 +38,11 @@ const hubHooks = {
   startBattle,
   showHelp,
   changed: () => tutorial?.refresh(),
-  newGame: () => {
-    const body = h('div');
-    const dlg = modal(body);
-    body.append(
-      h('h2', null, 'Start over?'),
-      h('p', null, 'Your current city, roster and renown will be lost.'),
-      h('div', { class: 'card-foot' }, h('button', { class: 'primary', onclick: () => { dlg.close(); startNew(); } }, 'New game'), h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel')),
-    );
-  },
+  saves: () =>
+    openSaves({
+      current: campaign!, replaces: true, load: resume,
+      newGame: () => ask('Start over?', "Your current city, roster and renown will be lost, unless you've saved them to a slot.", 'New game', () => startNew()),
+    }),
 };
 
 function enterHub(focus?: { x: number; y: number }): void {
@@ -72,11 +69,22 @@ function showTitle(): void {
       { class: 'card-foot center' },
       c && c.roster.length ? h('button', { class: 'primary', onclick: () => { dlg.close(); enterHub(); } }, `Continue · day ${c.day}, ${c.roster.length} superhumans`) : null,
       h('button', { class: c && c.roster.length ? '' : 'primary', onclick: () => { dlg.close(); startNew(); } }, 'New game'),
+      h('button', { onclick: () => openSaves({ replaces: !!c?.roster.length, load: (loaded) => { dlg.close(); resume(loaded); } }) }, 'Load game'),
       h('button', { onclick: () => { dlg.close(); startNew(true); } }, 'Tutorial'),
       h('button', { class: 'ghost', onclick: () => showHelp() }, 'How to play'),
     ),
   );
   const dlg = modal(body, { dismissable: false });
+}
+
+/** Pick up a campaign loaded from a save slot. */
+function resume(c: Campaign): void {
+  if (c.worldSeed !== campaign?.worldSeed) view.setWorld(c.worldSeed);
+  campaign = c;
+  save(c);
+  tutorial?.destroy();
+  tutorial = null;
+  enterHub();
 }
 
 /** Start a new city, with the tutorial's coach if `guided`. */
@@ -256,6 +264,7 @@ function showHelp(): void {
       h('li', null, h('b', null, 'Roster & Retention: '), 'your team can grow up to 16 members, but retaining everyone (superhumans and hired humans alike) drains renown every day, scaling with rating. If your reputation runs dry, people walk out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.'),
       h('li', null, h('b', null, 'Crime scenes: '), "go after a crew and you catch them in the act: robbing the bank they're inside, holding a family hostage in their house, tearing up the docks. They get on with the job until they spot you or hear a fight. Hostages stay put while a villain stands over them; take the guard down or draw the crew off and they run for it. Civilians can be targeted like any other NPC, and blasts, fire and falling buildings hurt them too. Every civilian who gets out safe earns renown; every one your team hurts costs it."),
       h('li', null, h('b', null, 'Aftermath: '), 'nothing resets after a fight. Wounds carry over and heal a quarter a day; anyone who went down is laid up for a few days. Lose and the crew stays on the job, still hurt. Rubble and craters stay on the map, in later fights too, until the city has repaired them: days for a wall, weeks for a flattened district.'),
+      h('li', null, h('b', null, 'Saving: '), 'the game saves itself as you go, and Continue picks up where you left off. To keep a game to come back to, Save / load puts a copy in a slot with a name of your choosing, as many slots as you like; load one from the city or the title screen.'),
       h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · click a vehicle to get in · V drive arrives slowest/fastest · B toggle wall-smashing · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),
     ),
     h('h3', null, 'Ratings'),
