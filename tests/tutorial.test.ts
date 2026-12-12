@@ -80,9 +80,10 @@ describe('tutorial', () => {
         settle();
         expect(c.renown).toBeGreaterThanOrEqual(stillToPay(c));
       }
-      // Now do as the coach says: a Thinker and two to fight, cheapest first, then the goggles.
+      // Now do as the coach says, the only thing it lets you do: a Thinker and two to fight, of those it recommends,
+      // cheapest first, then the goggles.
       for (let i = 0; i < 4 && (!hiredThinker(c) || hiredHands(c).length < HANDS); i++) {
-        const board = [...c.forHire].sort((a, b) => a.cost - b.cost);
+        const board = c.forHire.filter((x) => c.tutorial!.hires.includes(x.hero.id)).sort((a, b) => a.cost - b.cost);
         const x = hiredThinker(c) ? board[0] : board.find((y) => thinks(y.hero));
         expect(x, `city ${seed}: someone to hire`).toBeDefined();
         expect(hireHuman(c, x!), `city ${seed}: can afford ${x!.hero.name}`).toBe(true);

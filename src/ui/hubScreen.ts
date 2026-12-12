@@ -7,7 +7,7 @@ import { runningAt } from '../battle/rules';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { assignedLead } from '../campaign/arcs';
-import { GOGGLES } from '../campaign/tutorial';
+import { GOGGLES, gogglesFor, railroaded } from '../campaign/tutorial';
 import { cityToday, liveCraters } from '../campaign/damage';
 import {
   ARMOURY, MAX_KIT, MAX_ROSTER, MAX_SQUAD, advanceDay, allKit, buyGear, buyVehicle, canCarry, dailyUpkeep, defaultRides, defaultSquad, dismissMember,
@@ -251,12 +251,18 @@ export class HubScreen implements Scene {
   }
 
   onHover(p: PointerInfo | null): void {
-    this.view.canvas.style.cursor = p && this.hit(p) ? 'pointer' : '';
+    const s = p && this.hit(p);
+    this.view.canvas.style.cursor = s && this.pickable(s) ? 'pointer' : '';
   }
 
   onClick(p: PointerInfo): void {
     const s = this.hit(p);
-    if (s) this.select(s, false);
+    if (s && this.pickable(s)) this.select(s, false);
+  }
+
+  /** Can this be picked out on the map? While the tutorial is showing you round, only its first fight can. */
+  private pickable(s: CitySighting): boolean {
+    return !railroaded(this.c) || this.firstFight(s);
   }
 
   onKey(): boolean {
@@ -295,7 +301,7 @@ export class HubScreen implements Scene {
         h('button', { 'data-tut': 'hire', onclick: () => this.openHire(), title: 'People looking for work' }, 'Hire'),
         h('button', { 'data-tut': 'armoury', onclick: () => this.openArmoury(), title: "Buy and manage equipment" }, 'Armoury'),
         h('button', { onclick: () => this.openGarage(), title: 'Vehicles to get the squad to the fight' }, 'Garage'),
-        h('button', { onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
+        h('button', { 'data-tut': 'next-day', onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
         h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
         h('button', { class: 'ghost', onclick: () => this.hooks.saves(), title: 'Save the game to a slot, load another, or start a new one' }, 'Save / load'),
       ),
@@ -428,7 +434,7 @@ export class HubScreen implements Scene {
     const s = this.selected;
     el.classList.toggle('empty', !s);
     if (!s) return;
-    const close = h('button', { class: 'close ghost', onclick: () => { this.selected = null; this.renderCard(); this.renderList(); } }, '×');
+    const close = h('button', { class: 'close ghost', 'data-tut': 'close', onclick: () => { this.selected = null; this.renderCard(); this.renderList(); } }, '×');
     if (s.kind === 'recruit') {
       const full = this.c.roster.length >= MAX_ROSTER;
       const poor = this.c.renown < s.cost;
@@ -612,7 +618,7 @@ export class HubScreen implements Scene {
           'div',
           { class: 'card-foot' },
           h('button', { class: 'primary', 'data-tut': this.firstFight(s) ? 'deploy' : undefined, disabled: picked.size === 0, onclick: () => { dlg.close(); this.hooks.startBattle(s, this.c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
-          h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+          h('button', { class: 'ghost', 'data-tut': 'close', onclick: () => dlg.close() }, 'Cancel'),
         ),
       );
     };
@@ -671,7 +677,7 @@ export class HubScreen implements Scene {
             return this.dropZone(card, hero.id, draw);
           }),
         ),
-        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
     };
     draw();
@@ -768,13 +774,15 @@ export class HubScreen implements Scene {
       redraw();
       this.render();
     };
+    // The tutorial says who to give the goggles to, and they can go to nobody else.
+    const counselled = this.c.tutorial?.step === 'gear' && k.item.gear === GOGGLES ? gogglesFor(this.c)?.id : undefined;
     return h(
       'select',
       { class: 'equip', 'data-tut': k.item.gear === GOGGLES ? 'goggles' : undefined, title: 'Who carries this', onchange: choose },
-      h('option', { value: ARMOURY, selected: k.holderId === null }, 'In the armoury'),
+      h('option', { value: ARMOURY, selected: k.holderId === null, disabled: !!counselled }, 'In the armoury'),
       this.c.roster.map((r) => {
         const fits = canCarry(this.c, r.id, k.item, kit);
-        return h('option', { value: r.id, selected: r.id === k.holderId, disabled: !fits }, `→ ${r.name}${fits ? '' : ' (hands full)'}`);
+        return h('option', { value: r.id, selected: r.id === k.holderId, disabled: !fits || (!!counselled && r.id !== counselled) }, `→ ${r.name}${fits ? '' : ' (hands full)'}`);
       }),
     );
   }
@@ -831,7 +839,7 @@ export class HubScreen implements Scene {
                   powerChip(gearPower(g, g.name)),
                   h('span', { class: 'muted small' }, g.desc),
                   h('span', { class: `gear-count small${ic.total ? '' : ' muted'}` }, formatItemCount(ic)),
-                  h('button', { class: 'small', 'data-tut': g.name === GOGGLES ? 'goggles' : undefined, disabled: this.c.renown < cost, onclick: buy }, `Buy · ◆ ${cost}`),
+                  h('button', { class: 'small', 'data-tut': g.name === GOGGLES ? 'buy-goggles' : undefined, disabled: this.c.renown < cost, onclick: buy }, `Buy · ◆ ${cost}`),
                 );
               }),
             );
@@ -854,7 +862,7 @@ export class HubScreen implements Scene {
               )
             : h('div', { class: 'hint' }, 'Nothing yet. Buy equipment above, hire people who bring their own, or recruit a Tinker.'),
         ),
-        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
     };
     draw();
@@ -907,7 +915,7 @@ export class HubScreen implements Scene {
             );
           }),
         ),
-        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
     };
     draw();
@@ -945,7 +953,7 @@ export class HubScreen implements Scene {
               }),
             )
           : h('div', { class: 'hint' }, 'Nobody is looking for work right now. New faces turn up every few days.'),
-        h('div', { class: 'card-foot' }, h('button', { onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
     };
     draw();

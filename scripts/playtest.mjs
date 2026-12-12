@@ -871,8 +871,9 @@ if (scenario === 'convoy') {
 
 if (scenario === 'tutorial') {
   // Through the tutorial as it counsels, clicking whatever it makes glow: a recommended superhuman, the three hires
-  // (and, with BADASS=1, someone dear instead of one of them, to see the backers chip in), the Thinker on a gang,
-  // goggles on the superhuman, then the first fight the simulator found, driven and fought on Auto.
+  // (with BADASS=1, after renown runs short, to see the backers chip in), the Thinker on a gang, goggles on the
+  // superhuman, then the first fight the simulator found, driven and fought on Auto. Along the way it tries what the
+  // tutorial doesn't counsel, which should do nothing but shake the coach.
   const coach = () => page.evaluate(() => document.querySelector('.coach')?.innerText ?? '(no coach)');
   const glowing = () => page.evaluate(() => [...document.querySelectorAll('[data-tut]')].filter((e) => getComputedStyle(e).animationName === 'tut-glow').map((e) => e.dataset.tut));
   /** Click the thing the tutorial has glowing under this name: the last, as a dialog's are on top of the page's. */
@@ -893,6 +894,21 @@ if (scenario === 'tutorial') {
       const r = el.getBoundingClientRect();
       return `${r.top + r.height / 2 < innerHeight / 2 ? 'top' : 'bottom'}-${r.left + r.width / 2 < innerWidth / 2 ? 'left' : 'right'}${el.classList.contains('complete') ? ', green' : ''}`;
     });
+  /** Click something the tutorial doesn't counsel: it should be dimmed, and shake the coach instead. */
+  const locked = async (selector, text) => {
+    const r = await page.evaluate((sel, t) => {
+      const el = [...document.querySelectorAll(sel)].find((e) => e.textContent.includes(t));
+      if (!el) return null;
+      if (el.disabled) return { disabled: true };
+      const coach = document.querySelector('.coach');
+      coach.classList.remove('nudge');
+      const modals = document.querySelectorAll('.modal').length;
+      el.click();
+      return { dimmed: el.classList.contains('tut-locked'), nudged: coach.classList.contains('nudge'), opened: document.querySelectorAll('.modal').length - modals };
+    }, selector, text);
+    console.log(`locked ${selector} "${text}":`, !r ? '!! not found' : r.disabled ? 'disabled anyway' : `${r.dimmed ? 'dimmed' : '!! not dimmed'}, ${r.nudged ? 'nudged' : '!! no nudge'}${r.opened ? ', !! opened a dialog' : ''}`);
+    await sleep(300);
+  };
   const next = async (name) => {
     console.log(`--- ${name} (coach ${await corner()})\n${await coach()}`);
     await shot(name);
@@ -910,23 +926,22 @@ if (scenario === 'tutorial') {
   await sleep(2500);
   console.log('glowing:', await glowing());
   await shot('hire-prompt');
+  await locked('.topbar button', 'Garage');
+  await locked('.topbar button', 'Next day');
+  if (process.env.BADASS) {
+    // Renown runs short (as it could in a save from before the tutorial locked everything else): the backers chip in.
+    await page.evaluate(() => {
+      window.__sh.campaign().renown = 5;
+      window.__sh.screen().render();
+    });
+    console.log('renown after running short:', await page.evaluate(() => window.__sh.campaign().renown));
+  }
   await press('hire');
   await shot('hire');
-  if (process.env.BADASS) {
-    // Someone dear turns up, and gets hired in place of one of the two fighters.
-    await clickText('.modal button', 'Close');
-    await page.evaluate(() => {
-      const c = window.__sh.campaign();
-      let x = window.__sh.human();
-      while (Math.max(...x.hero.powers.map((p) => p.rating)) < 4 || x.hero.powers.some((p) => p.cls === 'Thinker')) x = window.__sh.human();
-      c.forHire.push({ ...x, cost: 60, expires: c.day + 5 });
-      c.renown = 100;
-    });
-    await press('hire');
-    await page.evaluate(() => [...document.querySelectorAll('.hero-card:not(.recommended) button.primary')].find((b) => b.textContent.includes('60'))?.click());
-    await sleep(300);
-    console.log('renown after the dear hire:', await page.evaluate(() => window.__sh.campaign().renown));
-  }
+  const roster = () => page.evaluate(() => window.__sh.campaign().roster.length);
+  const before = await roster();
+  await locked('.hero-card:not(.recommended) button', 'Hire');
+  if ((await roster()) !== before) console.log('!! hired someone the tutorial does not recommend');
   for (let i = 0; i < 3; i++) {
     await page.evaluate(() => [...document.querySelectorAll('.hero-card.recommended button.primary')].find((b) => !b.disabled)?.click());
     await sleep(300);
@@ -935,8 +950,10 @@ if (scenario === 'tutorial') {
   await next('hired');
   await shot('caseboard-prompt');
   await press('caseboard');
+  await locked('.cb-tabs button', 'Board');
   await press('underworld');
   await shot('caseboard');
+  console.log('investigate menu:', await page.evaluate(() => [...document.querySelector('select.cb-assign').options].map((o) => `${o.text}${o.disabled ? ' (locked)' : ''}`)));
   const thinker = await page.evaluate(() => window.__sh.campaign().roster.find((h) => h.mook && h.powers.some((p) => p.cls === 'Thinker'))?.id);
   await page.evaluate((id) => {
     const sel = document.querySelector('select.cb-assign');
@@ -948,7 +965,8 @@ if (scenario === 'tutorial') {
   await press('armoury');
   console.log(`armoury: coach ${await corner()}`);
   await shot('armoury');
-  await press('goggles', 300);
+  await press('buy-goggles', 300);
+  await locked('.armoury-row button', 'Buy');
   // Down to Your kit, where the goggles' menu glows: the coach should get out of its way.
   await page.evaluate(() => {
     const m = document.querySelector('.modal');
@@ -985,10 +1003,22 @@ if (scenario === 'tutorial') {
     const s = c.sightings.find((x) => x.id === c.tutorial.jobId);
     return { ...c.tutorial, crew: s.threat.members.map((m) => `${m.name}: ${m.powers.map((p) => `${p.cls} ${p.rating}`).join(', ')}`) };
   }));
+  // Any other threat's marker on the map can't be picked.
+  console.log('other marker picked:', await page.evaluate(() => {
+    const hub = window.__sh.screen();
+    const other = hub.placed.find((q) => q.s.kind === 'threat' && q.s.id !== window.__sh.campaign().tutorial.jobId);
+    if (!other) return '(no other threat on the map)';
+    hub.onClick({ sx: other.sx, sy: other.sy, button: 0 });
+    return hub.selected ? `!! ${hub.selected.threat.name}` : 'no';
+  }));
   await press('job', 1500);
   await shot('job-card');
   await press('deploy');
   await shot('deploy');
+  const deploying = () => page.evaluate(() => document.querySelector('.modal [data-tut="deploy"]')?.textContent);
+  const squad = await deploying();
+  await locked('.modal .pick', '');
+  if ((await deploying()) !== squad) console.log(`!! the squad changed: ${squad} → ${await deploying()}`);
   await press('deploy', 5000);
   console.log(`--- battle\n${await coach()}`);
   await shot('battle-drive');

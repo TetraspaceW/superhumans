@@ -7,7 +7,7 @@ import { placeName } from '../campaign/places';
 import { defaultSquad, save, type Campaign, type ThreatSighting } from '../campaign/state';
 import {
   GOGGLES, HANDS, backTutorial, crewFrom, firstSuperhuman, frontline, gogglesFor, hiredHands, hiredThinker, layOnFirstFight, planFirstFight,
-  playouts, recommended, squadGoggled, squadKit, stockTutorialBoard, thinks, type FirstFight, type Trial, type TutorialStep,
+  playouts, railroaded, recommended, squadGoggled, squadKit, stockTutorialBoard, thinks, type FirstFight, type Trial, type TutorialStep,
 } from '../campaign/tutorial';
 import type { TrialJob } from '../campaign/tutorialWorker';
 import TrialWorker from '../campaign/tutorialWorker?worker';
@@ -136,6 +136,11 @@ const IN_THE_WAY: [string, number][] = [
   ['.modal', 0.05],
 ];
 
+/** What the tutorial dims when it won't let you click it. */
+const LOCKABLE = 'button, select, .srow, .pick, .news-row';
+/** What it stops when it's not on something you may click. */
+const GUARDED = ['click', 'dblclick', 'pointerdown', 'mousedown', 'keydown', 'change', 'dragstart'];
+
 /** The part of `el` on screen: inside the dialog it scrolls in, if any, and inside the window. */
 function onScreen(el: Element): DOMRect | null {
   if (!(el instanceof HTMLElement) || !el.offsetParent) return null;
@@ -155,6 +160,8 @@ function onScreen(el: Element): DOMRect | null {
 class Coach {
   readonly el = h('div', { class: 'panel coach' });
   private skip: () => void;
+  /** Called once a frame, at most, when anything on screen has changed. */
+  private changed: () => void;
   private folded = false;
   private last: Card | null = null;
   /** Which corner it's in: bottom-left, bottom-right, top-right, top-left. */
@@ -164,13 +171,15 @@ class Coach {
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0;
       this.place();
+      this.changed();
     });
   };
   // Dialogs opening, the screen redrawing, scrolling and resizing can all put something under it.
   private observer = new MutationObserver(this.watch);
 
-  constructor(skip: () => void) {
+  constructor(skip: () => void, changed: () => void) {
     this.skip = skip;
+    this.changed = changed;
     document.body.append(this.el);
     this.observer.observe(document.body, { childList: true, subtree: true });
     addEventListener('resize', this.watch);
@@ -240,6 +249,13 @@ class Coach {
     this.el.hidden = true;
   }
 
+  /** Something it won't let you click was clicked: shake, to show where to look instead. */
+  nudge(): void {
+    this.el.classList.remove('nudge');
+    void this.el.offsetWidth;
+    this.el.classList.add('nudge');
+  }
+
   unhide(): void {
     this.el.hidden = false;
     this.place();
@@ -272,11 +288,18 @@ export class Tutorial {
   private phase: 'drive' | 'attack' | 'fight' = 'drive';
   /** The turn somebody in the squad first got stuck in. */
   private attackedOn = 0;
+  /** What it has glowing: the `data-tut` names of what to click next. */
+  private pointing: string[] = [];
+  /** In a fight, where it lets you do as you like. */
+  private fighting = false;
+  /** Whether anything is dimmed, to be undimmed once it's over. */
+  private dimmed = false;
 
   constructor(c: Campaign, onDone: () => void) {
     this.c = c;
     this.onDone = onDone;
-    this.coach = new Coach(() => this.finish());
+    this.coach = new Coach(() => this.finish(), () => this.dim());
+    for (const type of GUARDED) addEventListener(type, this.guard, true);
   }
 
   private get step(): TutorialStep {
@@ -290,7 +313,44 @@ export class Tutorial {
 
   /** Make the buttons and menus with these `data-tut` names glow, to show where to click next. */
   private point(...at: string[]): void {
+    this.pointing = at;
     document.body.dataset.tut = at.join(' ');
+    this.dim();
+  }
+
+  /** Until the first fight, at HQ, you can only click what it says to. */
+  private get locked(): boolean {
+    return !this.gone && !this.fighting && railroaded(this.c);
+  }
+
+  /**
+   * What it lets you click while it's locked: the coach, what it has glowing, the superhumans and hires it recommends,
+   * and whatever closes a dialog.
+   */
+  private allows(el: Element): boolean {
+    if (this.coach.el.contains(el) || el.closest('.hero-card.recommended button')) return true;
+    const name = el.closest<HTMLElement>('[data-tut]:not(body)')?.dataset.tut;
+    return name === 'close' || (!!name && this.pointing.includes(name));
+  }
+
+  /** Stop clicks, menus, keys and drags on anything it doesn't let you click, and nudge the coach instead. */
+  private guard = (e: Event): void => {
+    if (!this.locked || !(e.target instanceof Element) || this.allows(e.target)) return;
+    const control = e.target.closest('button, select, input, textarea');
+    // Pressing down only does anything to controls (it opens menus); elsewhere it pans the map and closes dialogs.
+    if ((e.type === 'pointerdown' || e.type === 'mousedown') && !control) return;
+    if (e instanceof KeyboardEvent && (!control || e.key === 'Tab' || e.key === 'Escape')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'click') this.coach.nudge();
+  };
+
+  /** Dim whatever it won't let you click, or undim everything once it lets you. */
+  private dim(): void {
+    const locked = this.locked;
+    if (!locked && !this.dimmed) return;
+    this.dimmed = locked;
+    for (const el of document.querySelectorAll(LOCKABLE)) el.classList.toggle('tut-locked', locked && !this.allows(el));
   }
 
   /** Choosing the first superhuman, from the starter dialog. */
@@ -301,6 +361,7 @@ export class Tutorial {
       body: [
         h('p', null, 'Every power has a class, a rating from 1 to 10 and an element. Ratings are logarithmic: each step up is about three times the damage and the HP, so a 6 makes short work of a 4.'),
         h('p', null, 'For your first fights you want someone who hits hard: a Blaster, Brute or Striker rated 4 or better. The superhumans marked ★ Recommended are. Pick one of them.'),
+        h('p', { class: 'muted' }, 'Until your first fight, only what the tutorial points you to can be clicked. Skip it to find your own way.'),
       ],
     });
   }
@@ -308,6 +369,7 @@ export class Tutorial {
   /** At HQ: carry on from wherever the tutorial got to. */
   atHq(hub: HubScreen): void {
     this.hub = hub;
+    this.fighting = false;
     this.coach.unhide();
     this.refresh();
     const s = this.firstFight();
@@ -317,6 +379,7 @@ export class Tutorial {
   /** In a fight that isn't the tutorial's: keep out of the way. */
   away(): void {
     this.hub = null;
+    this.fighting = true;
     this.point();
     this.coach.hide();
   }
@@ -460,7 +523,7 @@ export class Tutorial {
         const on = squadGoggled(c);
         const kind = gearKind(GOGGLES)!;
         const wearer = gogglesFor(c) ?? superhuman;
-        this.point(...(owned && on ? [] : ['armoury', 'goggles']));
+        this.point(...(!owned ? ['armoury', 'buy-goggles'] : on ? [] : ['armoury', 'goggles']));
         return {
           step: stepOf('gear'),
           title: 'Kit out',
@@ -479,7 +542,7 @@ export class Tutorial {
       case 'fight': {
         const s = this.firstFight();
         const squad = defaultSquad(c);
-        this.point(...(s ? ['job', 'deploy'] : []));
+        this.point(...(s ? ['job', 'deploy'] : squad.length ? [] : ['next-day']));
         if (!s) {
           return {
             step: stepOf('fight'),
@@ -487,7 +550,7 @@ export class Tutorial {
             body: [
               squad.length
                 ? h('p', { class: 'coach-wait' }, `${thinkerName} is going through the reports for a job your squad can handle…`)
-                : h('p', null, 'Nobody is free to fight: everyone is laid up or on a case. Take someone off their case on the Caseboard, or let a day pass.'),
+                : h('p', null, 'Nobody is free to fight: everyone is laid up or on a case. Let a day pass (Next day ▸) and look again.'),
             ],
           };
         }
@@ -524,6 +587,7 @@ export class Tutorial {
   /** The first fight is on: coach the squad through it. */
   inBattle(bs: BattleScreen): void {
     this.hub = null;
+    this.fighting = true;
     this.point();
     this.phase = 'drive';
     this.attackedOn = 0;
@@ -610,6 +674,7 @@ export class Tutorial {
     this.gone = true;
     this.search?.stop();
     this.point();
+    for (const type of GUARDED) removeEventListener(type, this.guard, true);
     this.coach.destroy();
   }
 }

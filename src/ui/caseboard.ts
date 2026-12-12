@@ -13,6 +13,7 @@ import {
 } from '../campaign/arcs';
 import { placeName } from '../campaign/places';
 import { campaignRng, save, type Campaign, type ThreatSighting } from '../campaign/state';
+import { hiredThinker } from '../campaign/tutorial';
 import {
   factionById, factionMembers, inCustody, isLeader, laidUp, onJob, turfRadius, villainById,
   type Faction, type Villain,
@@ -213,7 +214,7 @@ export function openCaseboard(
           },
           onInvestigate: startInvestigatingFaction,
         }),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
       return;
     }
@@ -221,7 +222,7 @@ export function openCaseboard(
     if (tab === 'archive' && arc) {
       body.append(
         renderArchive(arc.archive),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
       return;
     }
@@ -229,7 +230,7 @@ export function openCaseboard(
     if (!arc || !org) {
       body.append(
         h('div', { class: 'cb-standby' }, h('div', { class: 'cb-standby-dot' }), h('div', { class: 'cb-standby-title' }, 'Investigation not started.')),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
       return;
     }
@@ -243,7 +244,7 @@ export function openCaseboard(
           h('p', null, `${org.name} has collapsed. Surviving crews are scrambling for turf across the city while the underworld settles into a new balance of power.`),
         ),
         ...(arc.notes.length ? [renderNotes(arc.notes)] : []),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
       return;
     }
@@ -258,7 +259,7 @@ export function openCaseboard(
           h('div', { class: 'muted small' }, 'Stop an crime in progress, or investigate a specific group on the Underworld tab.'),
           h('button', { class: 'ghost small', style: { marginTop: '6px' }, 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, 'Open Underworld ▸'),
         ),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
       );
       return;
     }
@@ -358,7 +359,7 @@ export function openCaseboard(
         ? h('button', { class: 'primary', onclick: () => { dlg.close(); cb.selectSighting(hqSighting); } }, `Locate ${org.name} HQ ▸`)
         : null,
       h('span', { class: 'muted small' }, 'Drag to pan · scroll to zoom · click any group to inspect & investigate'),
-      h('button', { style: { marginLeft: 'auto' }, onclick: () => dlg.close() }, 'Close'),
+      h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close'),
     ];
     body.append(h('div', { class: 'card-foot' }, footer));
   };
@@ -808,6 +809,8 @@ function investigatorSelect(
   },
 ): HTMLSelectElement {
   const sorted = [...c.roster].sort((a, b) => heroThinkerRating(b) - heroThinkerRating(a));
+  // The tutorial has you put your Thinker on the case, and nobody else.
+  const counselled = c.tutorial?.step === 'investigate' ? hiredThinker(c)?.id : undefined;
   const dummyLead: Lead = {
     id: '_', title: '', detail: '', createdDay: c.day, expiresDay: c.day,
     workRequired: opts.workRequired, workDone: opts.workDone ?? 0, kind: 'wing-clue',
@@ -831,7 +834,7 @@ function investigatorSelect(
       const note = laid ? 'laid up' : busyElsewhere ? 'on another lead' : `${days}d`;
       return h(
         'option',
-        { value: hero.id, selected: opts.selectedId === hero.id, disabled: laid },
+        { value: hero.id, selected: opts.selectedId === hero.id, disabled: laid || (!!counselled && hero.id !== counselled) },
         `${hero.name} (${tag} · ${note})`,
       );
     }),

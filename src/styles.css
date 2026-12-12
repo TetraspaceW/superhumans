@@ -1797,14 +1797,41 @@ body[data-tut~='caseboard'] [data-tut='caseboard'],
 body[data-tut~='underworld'] [data-tut='underworld'],
 body[data-tut~='investigate'] [data-tut='investigate'],
 body[data-tut~='armoury'] [data-tut='armoury'],
+body[data-tut~='buy-goggles'] [data-tut='buy-goggles'],
 body[data-tut~='goggles'] [data-tut='goggles'],
 body[data-tut~='job'] [data-tut='job'],
-body[data-tut~='deploy'] [data-tut='deploy'] {
+body[data-tut~='deploy'] [data-tut='deploy'],
+body[data-tut~='next-day'] [data-tut='next-day'] {
   border-color: var(--gold);
   animation: tut-glow 1.3s ease-in-out infinite;
 }
 @keyframes tut-glow {
   50% {
     box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.55), 0 0 18px rgba(255, 215, 106, 0.45);
+  }
+}
+
+/* What the tutorial won't let you click yet. Rows stay readable. */
+.tut-locked {
+  cursor: not-allowed !important;
+  opacity: 0.4;
+}
+.srow.tut-locked,
+.pick.tut-locked,
+.news-row.tut-locked {
+  opacity: 0.65;
+}
+/* Something locked was clicked: the coach shakes, to say look here. */
+.coach.nudge {
+  animation: coach-nudge 0.45s ease;
+}
+@keyframes coach-nudge {
+  20%,
+  60% {
+    transform: translateX(-6px);
+  }
+  40%,
+  80% {
+    transform: translateX(6px);
   }
 }
