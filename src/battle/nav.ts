@@ -608,6 +608,32 @@ function concealedBetween(city: CityState, a: P, b: P, upto: number): boolean {
 }
 
 /**
+ * Every cell a shot from a to b goes through that hides what's beyond it, nearest a first: whatever would stop
+ * lineOfSight, or for a shot up at an aircraft over b (`up`), whatever would stop skyClear, which is the doorways and
+ * partitions on the way out of a's building, or the tree over a's head.
+ */
+export function concealing(city: CityState, a: P, b: P, up = false): P[] {
+  const out: P[] = [];
+  const n = cheb(a.x, a.y, b.x, b.y);
+  if (up) {
+    const here = city.cell(a.x, a.y);
+    const bd = here.kind === 'floor' || here.kind === 'door' || here.kind === 'hole' ? here.building : null;
+    if (!bd) return city.coverStanding(a.x, a.y) === Cover.Tree ? [{ x: a.x, y: a.y }] : out;
+    for (let i = 1; i <= n; i++) {
+      const c = lineCell(a, b, n, i);
+      if (city.cell(c.x, c.y).building !== bd) break;
+      if (city.conceals(c.x, c.y)) out.push(c);
+    }
+    return out;
+  }
+  for (let i = 1; i < n; i++) {
+    const c = lineCell(a, b, n, i);
+    if (city.conceals(c.x, c.y)) out.push(c);
+  }
+  return out;
+}
+
+/**
  * Is the line from a to b clear of everything that stops a shot as well as
  * sight? Intact walls block: the outside walls, and the load-bearing ones
  * inside. Doorways, partitions, holes and collapsed buildings don't. Crags

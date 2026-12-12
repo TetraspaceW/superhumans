@@ -1285,6 +1285,7 @@ export class BattleScreen implements Scene {
             const tag = `${e.ambush ? 'AMBUSH ' : ''}${e.crit ? 'CRIT ' : ''}`;
             this.view.addEffect(floatText(p, `${tag}${formatNum(e.amount)}`, e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
             if (e.absorbed) this.view.addEffect(floatText(p, `shield −${formatNum(e.absorbed)}`, '#b0c4ff', 13, 1300, 24));
+            if (e.cover) this.view.addEffect(floatText(p, `cover −${formatNum(e.cover)}`, '#a6d98c', 13, 1300, e.absorbed ? 40 : 24));
             this.view.shake(Math.max(0, Math.min(16, (rating - 3) * 2.2)));
           }
           await this.wait(150);

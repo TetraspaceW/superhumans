@@ -8,8 +8,8 @@ import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stop
 import { COVER_HP, COVER_NAME, Part, buildingsInRect, onStreet, partAt, roomAt, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
-  castFlight, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, skyClear, walkPath, type Flood, type MoveProfile, type PathOpts,
-  type PathResult,
+  castFlight, concealing, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, skyClear, walkPath, type Flood, type MoveProfile,
+  type PathOpts, type PathResult,
 } from './nav';
 import { CityState, covers as hitCovers, touchesRect, type StructHit } from './structures';
 import {
@@ -1546,13 +1546,21 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   if (el === '天' || splash || hasStatus(tgt, 'stun') || inGlare(b, tgt.x, tgt.y)) dodge = 0;
   // A moving vehicle is hard to hit however stunned or lit up it is; only a Heaven attack never misses.
   const evade = el === '天' || splash ? 0 : evasion(tgt, a.kind, sa.best.Thinker, frac);
+  // A blow or a shot goes through whatever's in the way first, hit or miss; an area attack bursts where it lands.
+  const through = !splash && a.kind !== 'aoe';
+  const base = S.damageFor(a.rating) * (opts.mult ?? a.mult ?? 1);
   if (rng.chance(evade ? 1 - (1 - dodge) * (1 - evade) : dodge)) {
+    const note = through ? coverNote(throughCover(b, att, tgt, base, ev)) : '';
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
-    if (evade) log(b, ev, `${att.name}'s ${a.label} misses ${theVehicle(tgt)}, doing ${kmh(speedOf(tgt))}.`, att.id, tgt.id);
-    else log(b, ev, `${tgt.name} dodges ${att.name}'s ${a.label}.`, att.id, tgt.id);
+    if (evade) log(b, ev, `${att.name}'s ${a.label} misses ${theVehicle(tgt)}, doing ${kmh(speedOf(tgt))}${note}.`, att.id, tgt.id);
+    else log(b, ev, `${tgt.name} dodges ${att.name}'s ${a.label}${note}.`, att.id, tgt.id);
     return;
   }
-  let dmg = S.damageFor(a.rating) * (opts.mult ?? a.mult ?? 1) * (0.85 + 0.3 * rng.next());
+  let dmg = base * (0.85 + 0.3 * rng.next());
+  const soaked = through ? throughCover(b, att, tgt, dmg, ev) : null;
+  // Brought down on the way, by a building the shot went through falling on them.
+  if (tgt.down) return;
+  if (soaked) dmg -= soaked.took;
   const crit = !splash && rng.chance(sa.crit);
   if (crit) dmg *= 1.75;
   const ambush = !splash && att.hidden;
@@ -1562,8 +1570,9 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   const proc = !splash && !!el && rng.chance(a.proc ?? 0);
   if (proc && el === '天') dmg *= 1.5;
   const verb = crit ? 'critically hits' : 'hits';
-  if (!splash) log(b, ev, `${att.name}${ambush ? ' (from hiding)' : ''} ${verb} ${tgt.name} with ${a.label} for ${S.formatNum(dmg)}.`, att.id, tgt.id);
-  applyDamage(b, tgt, dmg, ev, { crit, ambush, element: el, proc });
+  const note = soaked ? coverNote(soaked) : '';
+  if (!splash) log(b, ev, `${att.name}${ambush ? ' (from hiding)' : ''} ${verb} ${tgt.name} with ${a.label} for ${S.formatNum(dmg)}${note}.`, att.id, tgt.id);
+  applyDamage(b, tgt, dmg, ev, { crit, ambush, element: el, proc, cover: note ? soaked!.took : undefined });
 
   if (proc && el) applyElement(b, att, tgt, a, dmg, ev);
 
@@ -1576,6 +1585,36 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
     }
     if (r >= 1) structural(b, ev, { x: tgt.x + 0.5, y: tgt.y + 0.5, r, square: false, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(att, a) });
   }
+}
+
+/** A shot soaking into a cell hits that cell alone, and none of the buildings beside it. */
+const SOAK_R = 0.45;
+
+/**
+ * An attack on `tgt` going through trees, hedges, fences, doorways or partition walls loses a share of what's left of
+ * it to each metre of them (see COVER_SOAK), which takes that much damage, up to what it has left. Returns how much
+ * they soaked up altogether, and what they were, nearest first.
+ */
+function throughCover(b: Battle, att: Unit, tgt: Unit, dmg: number, ev: BattleEvent[]): { took: number; names: string[] } {
+  let took = 0;
+  const names: string[] = [];
+  for (const c of concealing(b.city, att, tgt, aloft(b, tgt))) {
+    const s = b.city.soaker(c.x, c.y);
+    if (!s) continue;
+    const soak = Math.min(s.left, s.share * (dmg - took));
+    took += soak;
+    if (!names.includes(s.name)) names.push(s.name);
+    structural(b, ev, { x: c.x + 0.5, y: c.y + 0.5, r: SOAK_R, square: false, dmg: soak });
+  }
+  return { took, names };
+}
+
+/** " (the tree and the fence in the way took 12)", for the log, or nothing if they took next to nothing. */
+function coverNote({ took, names }: { took: number; names: string[] }): string {
+  if (took < 0.5) return '';
+  const all = names.map((n) => `the ${n}`);
+  const what = all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0];
+  return ` (${what} in the way took ${S.formatNum(took)})`;
 }
 
 /** A melee or ranged attack aimed at a wall, or at a tree, hedge or fence. */

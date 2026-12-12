@@ -393,6 +393,8 @@ export const PLAN_S = 0.5;
 
 /** Damage that knocks a hole in a partition wall or a door, whatever the building. */
 export const PARTITION_HP = 30;
+/** The share of a shot's damage a partition wall or a door soaks up as the shot goes through it (see COVER_SOAK). */
+export const PARTITION_SOAK = 0.2;
 
 export interface Room {
   /** The room's floor, in 1 m cells: [x0, x1) × [y0, y1). */
@@ -538,6 +540,11 @@ export type Cover = (typeof Cover)[keyof typeof Cover];
 /** Damage that clears a cell of each: a tree's branches shot away, a hedge torn through, a fence panel kicked in. */
 export const COVER_HP: readonly number[] = [0, 80, 40, 20];
 export const COVER_NAME: readonly string[] = ['', 'tree', 'hedge', 'fence'];
+/**
+ * The share of what's left of a shot that each metre of it soaks up as the shot goes through, taking that much damage
+ * itself, up to what it has left. A tree's canopy is several metres across, so it soaks less a metre.
+ */
+export const COVER_SOAK: readonly number[] = [0, 0.1, 0.15, 0.2];
 
 /** Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares with one? */
 export function treeAt(x: number, y: number, seed: number, cell: number, density: number): boolean {

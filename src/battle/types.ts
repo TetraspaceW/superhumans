@@ -173,7 +173,8 @@ export type BattleEvent =
   /** Out of a vehicle: stepping out, or thrown clear of the wreck. */
   | { t: 'alight'; id: string; vehicleId: string; from: P; to: P; path?: P[] }
   | { t: 'attack'; id: string; targetId?: string; from: P; at: P; kind: ActionKind; rating: number; element?: Element; radius?: number; label: string }
-  | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number }
+  /** `absorbed`: taken off by a shield. `cover`: soaked up on the way by the trees, hedges, fences, doorways or partitions the attack went through. */
+  | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number; cover?: number }
   | { t: 'heal'; id: string; amount: number; health: number }
   /** Flung from `from` to `to`; a vehicle may have been turned to `facing` as well. */
   | { t: 'knockback'; id: string; from: P; to: P; facing?: number }
