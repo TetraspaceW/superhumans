@@ -40,7 +40,7 @@ export interface HubHooks {
   changed?(): void;
 }
 
-/** A cape's condition, or null if they're fighting fit and unhurt. */
+/** A superhuman's condition, or null if they're fighting fit and unhurt. */
 function condition(c: Campaign, hero: Hero): HTMLElement | null {
   if ((hero.outUntil ?? 0) > c.day) return h('span', { class: 'cond out' }, `laid up until day ${hero.outUntil}`);
   const lead = assignedLead(c, hero.id);
@@ -370,7 +370,7 @@ export class HubScreen implements Scene {
         ),
       );
     }
-    if (recruits.length) el.append(h('div', { class: 'list-head' }, 'Capes'));
+    if (recruits.length) el.append(h('div', { class: 'list-head' }, 'Superhumans'));
     for (const s of recruits) {
       if (s.kind !== 'recruit') continue;
       el.append(
@@ -445,8 +445,8 @@ export class HubScreen implements Scene {
       return;
     }
     const t = s.threat;
-    const capes = t.members.filter((m) => !m.mook);
-    const goons = t.members.length - capes.length;
+    const superhumans = t.members.filter((m) => !m.mook);
+    const goons = t.members.length - superhumans.length;
     const intel = rosterThinker(this.c) >= t.tier - 2;
     const f = factionById(this.c, s.factionId);
     const boss = f && villainById(this.c, f.leaderId);
@@ -463,8 +463,8 @@ export class HubScreen implements Scene {
         f
           ? h('div', { class: 'gang-line small', style: { '--c': ELEMENT_INFO[f.element].color } }, h('span', { class: 'swatch' }), h('b', null, f.name), ` · run by ${boss ? boss.hero.name : 'nobody'} · notoriety ${f.notoriety} · ~${f.goons} goons on the payroll`)
           : null,
-        h('div', { class: 'small' }, `${capes.length} cape${capes.length === 1 ? '' : 's'}${goons ? ` and ${goons} armed goon${goons === 1 ? '' : 's'}` : ''}. Reward ◆ ${t.reward}.`),
-        capes.length ? h('div', { class: 'intel' }, capes.map((m) => this.crewRow(m, intel))) : null,
+        h('div', { class: 'small' }, `${superhumans.length} superhuman${superhumans.length === 1 ? '' : 's'}${goons ? ` and ${goons} armed goon${goons === 1 ? '' : 's'}` : ''}. Reward ◆ ${t.reward}.`),
+        superhumans.length ? h('div', { class: 'intel' }, superhumans.map((m) => this.crewRow(m, intel))) : null,
         h(
           'div',
           { class: 'muted small' },
@@ -479,7 +479,7 @@ export class HubScreen implements Scene {
     );
   }
 
-  /** One cape in a crew, with what you know about them. */
+  /** One superhuman in a crew, with what you know about them. */
   private crewRow(m: Hero, intel: boolean): HTMLElement {
     const v = villainById(this.c, m.id);
     const known = intel ? m.powers : m.powers.filter((p) => v?.known.includes(p.id));
@@ -528,10 +528,10 @@ export class HubScreen implements Scene {
     save(this.c);
     const today = this.c.news.filter((n) => n.day === this.c.day);
     const threats = spotted.filter((s): s is ThreatSighting => s.kind === 'threat');
-    const capes = spotted.filter((s): s is RecruitSighting => s.kind === 'recruit');
+    const superhumans = spotted.filter((s): s is RecruitSighting => s.kind === 'recruit');
     toast(`Day ${this.c.day}.${spotted.length ? '' : ' Nothing new spotted.'}`);
     if (threats.length) toast(`Threat${threats.length > 1 ? 's' : ''} spotted: ${threats.map((s) => `${s.threat.name} (threat ${s.threat.tier})`).join(', ')}`, 'warn');
-    if (capes.length) toast(`Spotted ${capes.length > 1 ? 'capes' : 'a cape'}: ${capes.map((s) => `${s.hero.name} (tier ${heroTier(s.hero)})`).join(', ')}`, 'good');
+    if (superhumans.length) toast(`Spotted ${superhumans.length > 1 ? 'superhumans' : 'a superhuman'}: ${superhumans.map((s) => `${s.hero.name} (tier ${heroTier(s.hero)})`).join(', ')}`, 'good');
     for (const n of today.slice(-3)) toast(n.text, n.tone === 'good' ? 'good' : n.tone === 'bad' ? 'warn' : 'info', 5000);
     this.render();
   }
@@ -797,7 +797,7 @@ export class HubScreen implements Scene {
         h(
           'div',
           { class: 'muted' },
-          `Equipment is bought, not built, so anyone can carry it, capes included. Everyone can carry ${MAX_KIT} pieces of kit (equipment, or someone else's gadgets), or all of their own gadgets if they're a Tinker with more than that.`,
+          `Equipment is bought, not built, so anyone can carry it, superhumans included. Everyone can carry ${MAX_KIT} pieces of kit (equipment, or someone else's gadgets), or all of their own gadgets if they're a Tinker with more than that.`,
         ),
         h(
           'div',
@@ -870,7 +870,7 @@ export class HubScreen implements Scene {
           'div',
           { class: 'muted' },
           `A round is about ${ROUND_SECONDS} seconds: long enough to run ${formatMeters(moveRange(0))} flat out. Vehicles get the squad to the fight far faster than that `
-            + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Capes with real movement powers soon outpace all of them. Shot up, a vehicle runs slower; the garage patches up the damage a quarter a day. A wrecked one is gone.",
+            + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Superhumans with real movement powers soon outpace all of them. Shot up, a vehicle runs slower; the garage patches up the damage a quarter a day. A wrecked one is gone.",
         ),
         h('div', { class: 'list-head' }, `Your vehicles (${this.c.vehicles.length})`),
         this.c.vehicles.length

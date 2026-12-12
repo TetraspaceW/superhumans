@@ -23,7 +23,7 @@ import { heroCard } from './ui/cards';
 import { showEndgameVictory } from './ui/caseboard';
 import { h, modal, toast } from './ui/dom';
 import { HubScreen } from './ui/hubScreen';
-import { Tutorial, firstCapeNote } from './ui/tutorial';
+import { Tutorial, firstSuperhumanNote } from './ui/tutorial';
 
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 let campaign: Campaign | null = load();
@@ -66,11 +66,11 @@ function showTitle(): void {
     'div',
     { class: 'title' },
     h('h1', null, 'SUPERHUMANS'),
-    h('p', { class: 'lead' }, 'Find capes. Recruit them. Fight at every scale — from two fists at arm\'s reach to a hundred kilometres of city.'),
+    h('p', { class: 'lead' }, 'Find superhumans. Recruit them. Fight at every scale — from two fists at arm\'s reach to a hundred kilometres of city.'),
     h(
       'div',
       { class: 'card-foot center' },
-      c && c.roster.length ? h('button', { class: 'primary', onclick: () => { dlg.close(); enterHub(); } }, `Continue · day ${c.day}, ${c.roster.length} capes`) : null,
+      c && c.roster.length ? h('button', { class: 'primary', onclick: () => { dlg.close(); enterHub(); } }, `Continue · day ${c.day}, ${c.roster.length} superhumans`) : null,
       h('button', { class: c && c.roster.length ? '' : 'primary', onclick: () => { dlg.close(); startNew(); } }, 'New game'),
       h('button', { onclick: () => { dlg.close(); startNew(true); } }, 'Tutorial'),
       h('button', { class: 'ghost', onclick: () => showHelp() }, 'How to play'),
@@ -92,7 +92,7 @@ function startNew(guided = false): void {
   if (guided) {
     campaign.tutorial = { step: 'hero', hires: [] };
     tutorial = new Tutorial(campaign, () => (tutorial = null));
-    tutorial.chooseCape();
+    tutorial.chooseSuperhuman();
   }
   const choices = guided ? tutorialStarters(campaign) : starterChoices(campaign);
   const body = h('div');
@@ -105,16 +105,16 @@ function startNew(guided = false): void {
     if (c.tutorial) Object.assign(c.tutorial, { step: 'hire', hires: tutorialHires(c) });
     save(c);
     enterHub();
-    if (!guided) toast("Capes and threats you've spotted are on the map. Quiet ones take longer to find: each day you'll spot more.", 'info', 5000);
+    if (!guided) toast("Superhumans and threats you've spotted are on the map. Quiet ones take longer to find: each day you'll spot more.", 'info', 5000);
   };
   const card = (hero: Hero) => {
-    const note = guided ? firstCapeNote(hero) : null;
+    const note = guided ? firstSuperhumanNote(hero) : null;
     const el = heroCard(hero, { footer: [note ? h('span', { class: 'small rec-note' }, note) : null, h('button', { class: 'primary', onclick: () => pick(hero) }, 'Choose')] });
     el.classList.toggle('recommended', !!note);
     return el;
   };
   body.append(
-    h('h2', null, 'Choose your first cape'),
+    h('h2', null, 'Choose your first superhuman'),
     h('p', { class: 'muted' }, 'Every power has a class, a rating from 1 to 10, and one of eight elements. Any element can go with any power.'),
     h('div', { class: 'roster-grid' }, choices.map(card)),
   );
@@ -243,17 +243,17 @@ function showHelp(): void {
     h(
       'ul',
       null,
-      h('li', null, h('b', null, 'City: '), 'capes and threats turn up around the city as the days pass. Loud, strong ones are spotted the day they arrive; weak or stealthy ones can take days to find, or slip by unnoticed, and a Thinker on your roster finds more. Recruit capes with renown; take on threats to earn it.'),
+      h('li', null, h('b', null, 'City: '), 'superhumans and threats turn up around the city as the days pass. Loud, strong ones are spotted the day they arrive; weak or stealthy ones can take days to find, or slip by unnoticed, and a Thinker on your roster finds more. Recruit superhumans with renown; take on threats to earn it.'),
       h('li', null, h('b', null, 'Hire: '), "ordinary humans also look for work, from street toughs and hired guns to secret agents and martial-arts masters. They have no powers: their training is rated like one, and the best are tough enough to count as Brute 3–4, but they run instead of leaping and use the doors."),
-      h('li', null, h('b', null, 'Armoury: '), "equipment (guns, grenades, body armour, goggles) is bought, not built, so anyone can carry it, capes included. People you hire bring their own. Everyone carries up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more."),
+      h('li', null, h('b', null, 'Armoury: '), "equipment (guns, grenades, body armour, goggles) is bought, not built, so anyone can carry it, superhumans included. People you hire bring their own. Everyone carries up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more."),
       h('li', null, h('b', null, 'Vehicles: '), `a round lasts about ${ROUND_SECONDS} seconds, long enough to run ${formatMeters(moveRange(0))} flat out, so vehicles go at their real speeds: a car does ${formatMeters(vehicleSpeed(VEHICLES.car))} a round, a helicopter ${formatMeters(vehicleSpeed(VEHICLES.helicopter))}, a VTOL jet ${formatMeters(vehicleSpeed(VEHICLES.vtol))}. You start with a car; buy more in the Garage (${FOR_SALE.map((k) => k.name.toLowerCase()).join(', ')}) and choose which to take when you deploy. The squad arrives in them. Vehicles are their real size: a car covers 5 × 3 metres, a helicopter's rotor 13 across, and it only parks where all of it fits. Select a vehicle and click the ground to drive (cars keep out of buildings and narrow alleys and are slow off the road; aircraft fly over everything); select someone and click a vehicle to get in. Nobody can be hit inside a vehicle, but nobody can fight from one either: attacking gets you out first, and once it has moved this turn you can only step out. A wrecked vehicle throws everyone out, hurt (a helicopter crash badly), and is gone for good; damage is repaired a quarter a day.`),
       h('li', null, h('b', null, 'Momentum: '), "vehicles keep going from one round to the next, and can only speed up, brake and turn so much in a round: from a standstill a car gets about 32 m, and at full speed it can't stop in under 40 m or turn sharply. The overlay shows everywhere it could be at the end of the round, bright where it can stop; V switches between arriving as slowly or as fast as it can. Leave a moving vehicle alone and it carries straight on, crashing into whatever's in the way. Nobody can get in or out above 11 km/h without jumping, and jumping out at speed throws you along the road and hurts: at 90 km/h, enough to put down anyone ordinary. A moving vehicle is hard to hit: at 90 km/h nearly half of all shots from half a gun's range miss it, fewer from closer in, and most blows do; fewer for a Thinker, and Heaven attacks never miss. Gunfire shoots a vehicle up rather than wrecking it: it slows down and handles worse until the garage fixes it, and it takes something bigger than the vehicle to wreck it outright."),
-      h('li', null, h('b', null, 'Battle: '), 'each unit gets one move (any distance up to its range) and one action per turn. Click ground to move — the destination snaps to whatever grid level you are viewing, so zoom out to cross a city, zoom in to step beside someone. Click an enemy to attack; if it is out of range your cape moves in first. Movers and Thinkers dodge some attacks, but the closer in a shot is fired next to the range of the weapon, the less time there is to dodge it: a big blaster at close quarters never misses.'),
+      h('li', null, h('b', null, 'Battle: '), 'each unit gets one move (any distance up to its range) and one action per turn. Click ground to move — the destination snaps to whatever grid level you are viewing, so zoom out to cross a city, zoom in to step beside someone. Click an enemy to attack; if it is out of range your superhuman moves in first. Movers and Thinkers dodge some attacks, but the closer in a shot is fired next to the range of the weapon, the less time there is to dodge it: a big blaster at close quarters never misses.'),
       h('li', null, h('b', null, 'Scale: '), 'ratings are logarithmic. Every two ratings is ~10× the damage and HP, and ranges grow from metres to a hundred kilometres. A 10 can only really be hurt by another 10 — or by a Trump who drags its ratings down.'),
       h('li', null, h('b', null, 'Fog: '), 'you see enemies within your vision plus their signature (strong powers are loud). Thinkers see further; Strangers are hard to spot. Enemy powers stay unknown until used or Analyzed.'),
       h('li', null, h('b', null, 'Buildings: '), 'walls block walking and sight. Movers fly over them; everyone else goes around or in through the doors. Brutes, and Breakers in breaker state, can crash straight through any wall they can break in one blow (toggle Smash walls or press B to go around walls instead). Duck inside to hide: only Thinkers, or enemies close enough to hear you, will notice. Blasters need a clear line of fire. Hit a wall with any melee or ranged attack to breach it (walls have HP). Shakers do ×6 damage to structures and can bring whole blocks down on whoever is inside.'),
       h('li', null, h('b', null, 'Underworld & Caseboard: '), "villains don't go away. Alongside independent gangs and rogues, larger organisations can operate behind the scenes through autonomous crews whose street muscle often doesn't know who's really paying them. Fighting crimes can turn up expiring leads on your Caseboard. Assign a team member to analyse a lead (pulling them off combat duty; Thinkers, detectives and vigilantes work much faster) to uncover traced operations — including false positives, ambushes, strongholds, and leadership HQs. Toppling a major organisation shifts the balance of power in the city."),
-      h('li', null, h('b', null, 'Roster & Retention: '), 'your team can grow up to 16 members, but retaining everyone (capes and hired humans alike) drains renown every day, scaling with rating. If your reputation runs dry, people walk out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.'),
+      h('li', null, h('b', null, 'Roster & Retention: '), 'your team can grow up to 16 members, but retaining everyone (superhumans and hired humans alike) drains renown every day, scaling with rating. If your reputation runs dry, people walk out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.'),
       h('li', null, h('b', null, 'Crime scenes: '), "go after a crew and you catch them in the act: robbing the bank they're inside, holding a family hostage in their house, tearing up the docks. They get on with the job until they spot you or hear a fight. Hostages stay put while a villain stands over them; take the guard down or draw the crew off and they run for it. Civilians can be targeted like any other NPC, and blasts, fire and falling buildings hurt them too. Every civilian who gets out safe earns renown; every one your team hurts costs it."),
       h('li', null, h('b', null, 'Aftermath: '), 'nothing resets after a fight. Wounds carry over and heal a quarter a day; anyone who went down is laid up for a few days. Lose and the crew stays on the job, still hurt. Rubble and craters stay on the map, in later fights too, until the city has repaired them: days for a wall, weeks for a flattened district.'),
       h('li', null, h('b', null, 'Controls: '), 'scroll / Q E to zoom · drag or WASD to pan · 1–6 jump to 1 m … 100 km grids · Tab next unit · click a vehicle to get in · V drive arrives slowest/fastest · B toggle wall-smashing · Enter end turn · Space skip animation · F fit · Esc / right-click cancel.'),
@@ -264,7 +264,7 @@ function showHelp(): void {
     classes,
     h('h3', null, 'Elements — any element can go with any power'),
     elements,
-    h('p', { class: 'muted small' }, `Durability is max(2, Brute, top rating − 3), so strong capes are tough even without a Brute rating. An unpowered human has ${formatNum(hpFor(2))} HP and runs ${formatMeters(moveRange(0))} a turn; a badass trained to Brute 4 has ${formatNum(hpFor(4))} HP, but runs no faster.`),
+    h('p', { class: 'muted small' }, `Durability is max(2, Brute, top rating − 3), so strong superhumans are tough even without a Brute rating. An unpowered human has ${formatNum(hpFor(2))} HP and runs ${formatMeters(moveRange(0))} a turn; a badass trained to Brute 4 has ${formatNum(hpFor(4))} HP, but runs no faster.`),
   );
   modal(body, { wide: true });
 }

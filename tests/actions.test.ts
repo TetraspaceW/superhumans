@@ -45,7 +45,7 @@ describe('actions', () => {
     expect(unitStats(duel(goon, H('Wall', P('Brute', 4))).u).maxHp).toBe(hpFor(2));
   });
 
-  it('equipment works for capes too: armour makes them tougher, but only real powers let them leap or smash walls', () => {
+  it('equipment works for superhumans too: armour makes them tougher, but only real powers let them leap or smash walls', () => {
     const gear = (name: string) => gearPower(GEAR.find((g) => g.name === name)!, `${name}-${n++}`);
     const b = createBattle({
       worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
@@ -95,7 +95,7 @@ describe('actions', () => {
     allyAgent.y = empU.y;
     expect(targetError(bAlly, empU, act(bAlly, empU, 'empower'), { unit: allyAgent })).toBe('Unaffected by Trump powers');
 
-    // Equipment on a cape is unaffected by suppress, empower, and mimic.
+    // Equipment on a superhuman is unaffected by suppress, empower, and mimic.
     const bEq = createBattle({
       worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
       player: [{ hero: sup }, { hero: mim }, { hero: emp }],
@@ -107,19 +107,19 @@ describe('actions', () => {
     mimU.x = supU.x;
     mimU.y = supU.y + 1;
 
-    // Mimic skips stronger gear (rating 3) and copies the cape's actual power (Blaster 2).
+    // Mimic skips stronger gear (rating 3) and copies the superhuman's actual power (Blaster 2).
     doAction(bEq, mimU, act(bEq, mimU, 'mimic'), { unit: armed });
     expect(mimU.mimic?.cls).toBe('Blaster');
     expect(mimU.mimic?.rating).toBe(2);
     expect(mimU.mimic?.gear).toBeUndefined();
 
-    // Suppress knocks out the cape's Blaster 2 (drops to 0), but Body armour (3) and Shock-rifle (3) stay intact!
+    // Suppress knocks out the superhuman's Blaster 2 (drops to 0), but Body armour (3) and Shock-rifle (3) stay intact!
     doAction(bEq, supU, act(bEq, supU, 'suppress'), { unit: armed });
     const afterSup = effectivePowers(armed);
     expect(afterSup.map((p) => [p.gear, p.rating])).toEqual([['Body armour', 3], ['Shock-rifle', 3]]);
     expect(unitStats(armed).maxHp).toBe(hpFor(3));
 
-    // Empower boosts a cape's real power without boosting their carried equipment.
+    // Empower boosts a superhuman's real power without boosting their carried equipment.
     const bEmp = createBattle({
       worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
       player: [{ hero: emp }, { hero: H('Equipped', P('Blaster', 4, '火')), kit: [gear('Body armour'), gear('Shock-rifle')] }],

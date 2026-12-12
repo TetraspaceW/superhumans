@@ -115,11 +115,11 @@ const HIRE_BOARD = 4;
 export const MAX_KIT = 2;
 /** Where kit nobody is carrying sits. */
 export const ARMOURY = 'armoury';
-/** Share of max HP a cape gets back each day, and a vehicle in the garage. */
+/** Share of max HP a superhuman gets back each day, and a vehicle in the garage. */
 const HEAL_PER_DAY = 0.25;
 /**
- * A presence that reaches this far (about a rating-4 cape's) is spotted the day it turns up. Quieter ones are less
- * likely to be spotted each day, in proportion.
+ * A presence that reaches this far (about a rating-4 superhuman's) is spotted the day it turns up. Quieter ones are
+ * less likely to be spotted each day, in proportion.
  */
 export const SPOT_RANGE = 500;
 const SAVE_KEY = 'superhumans-save-v1';
@@ -151,7 +151,7 @@ export function rosterThinker(c: Campaign): number {
   return best;
 }
 
-/** Daily renown required to retain a roster member (capes and unpowered humans alike). */
+/** Daily renown required to retain a roster member (superhumans and unpowered humans alike). */
 export function dailyUpkeep(hero: Hero): number {
   return Math.max(1, Math.round(recruitCost(hero) * 0.06));
 }
@@ -161,7 +161,7 @@ export function totalUpkeep(c: Campaign): number {
   return c.roster.reduce((sum, h) => sum + dailyUpkeep(h), 0);
 }
 
-/** Can this cape fight today? Not laid up and not tied up analysing a lead at HQ. */
+/** Can this superhuman fight today? Not laid up and not tied up analysing a lead at HQ. */
 export const fitToFight = (c: Campaign, h: Hero): boolean => (h.outUntil ?? 0) <= c.day && !isInvestigating(c, h.id);
 
 /** Who deploys unless you choose otherwise: the strongest of those fit to fight, as many as make a squad, in roster order. */
@@ -255,7 +255,7 @@ export function populateCity(c: Campaign): void {
   spot(c, rng);
 }
 
-/** Return a former roster member to the city pool (as a cape sighting or someone looking for work). */
+/** Return a former roster member to the city pool (as a superhuman sighting or someone looking for work). */
 function returnToCity(c: Campaign, rng: Rng, hero: Hero): void {
   if (c.arc) {
     for (const l of c.arc.leads) if (l.assignedHeroId === hero.id) l.assignedHeroId = undefined;
@@ -315,7 +315,7 @@ function drainUpkeep(c: Campaign, rng: Rng): void {
   news(c, `${leaver.name} walked out over slipping reputation and returned to the city.`, 'bad');
 }
 
-/** Everyone heals a little each day; capes who went down are back on their feet once their time is up. The garage patches up the vehicles. */
+/** Everyone heals a little each day; superhumans who went down are back on their feet once their time is up. The garage patches up the vehicles. */
 function mend(c: Campaign): void {
   for (const v of c.vehicles) {
     if (v.health !== undefined) {

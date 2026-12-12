@@ -84,7 +84,7 @@ export function generatePower(rng: Rng, cls: PowerClass, rating: number, element
 const TITLES = ['Lady', 'Captain', 'Doctor', 'Mister', 'Miss', 'Sister', 'Brother', 'Major', 'Saint', 'Baron', 'Madame', 'The'];
 const NAME_ADJS = ['Iron', 'Black', 'Silver', 'Red', 'Quiet', 'Last', 'Hollow', 'Bright', 'Crimson', 'Grey', 'Golden', 'Broken', 'Little', 'Grand', 'Glass', 'Paper'];
 
-export function capeName(rng: Rng, element: Element, cls: PowerClass): string {
+export function superhumanName(rng: Rng, element: Element, cls: PowerClass): string {
   const elName = rng.pick(ELEMENT_INFO[element].lex.name);
   const word = rng.pick(CLASS_INFO[cls].words);
   const r = rng.next();
@@ -124,7 +124,7 @@ export function generateHero(rng: Rng, tier: number, opts: HeroOptions = {}): He
     const el = rng.chance(0.6) ? primaryEl : rng.pick(ELEMENTS);
     powers.push(generatePower(rng, cls, primaryRating - rng.int(1, 4), el));
   }
-  const name = capeName(rng, primaryEl, primaryCls);
+  const name = superhumanName(rng, primaryEl, primaryCls);
   for (const p of powers) {
     if (p.cls === 'Tinker') for (const g of p.sub ?? []) g.builtBy = name;
   }
@@ -235,12 +235,12 @@ interface HumanKind {
 // rating scale counts as a low Brute rating: a 4 is worth a squad of armed men, with or without the gun.
 const HUMAN_KINDS: HumanKind[] = [
   { role: 'Street tough', bio: 'Will hit whoever you point at, for cash.', training: [['Striker', 2, '地', 'Fights dirty: headbutts, elbows, whatever is to hand.']], kit: [] },
-  { role: 'Bouncer', bio: 'Has thrown out drunks, gangsters and, once, briefly, a cape.', training: [['Brute', 2, '風', 'Big, and very good at throwing people out of places.']], kit: [] },
+  { role: 'Bouncer', bio: 'Has thrown out drunks, gangsters and, once, briefly, a superhuman.', training: [['Brute', 2, '風', 'Big, and very good at throwing people out of places.']], kit: [] },
   { role: 'Private investigator', bio: 'Knows the city, its gangs, and who owes whom.', training: [['Thinker', 2, '天', 'Notices everything and forgets none of it.']], kit: ['Pistol'] },
   { role: 'Hired gun', bio: 'Used to enforce for a gang; now works for whoever pays.', training: [['Striker', 2, '地', 'Fights dirty when the ammo runs out.']], kit: ['Incendiary rifle'] },
   { role: 'Security contractor', bio: 'Spent ten years guarding oil fields and embassies.', training: [['Brute', 2, '山', 'Drilled to hold a position.']], kit: ['Shock-rifle', 'Body armour'] },
   { role: 'Bodyguard', bio: 'Has kept three diplomats and a pop star alive.', training: [['Brute', 2, '山', 'The habit of stepping in front of bullets.']], kit: ['Combat shotgun', 'Body armour'] },
-  { role: 'Ex-soldier', bio: 'Two tours abroad; came home to a city full of capes.', training: [['Brute', 2, '山', 'Basic training, and two tours of using it.']], kit: ['Assault rifle', 'Incendiary grenades'] },
+  { role: 'Ex-soldier', bio: 'Two tours abroad; came home to a city full of superhumans.', training: [['Brute', 2, '山', 'Basic training, and two tours of using it.']], kit: ['Assault rifle', 'Incendiary grenades'] },
   { role: 'SWAT veteran', bio: 'Twenty years of kicking in doors.', training: [['Brute', 2, '山', 'Goes through a door first and stays standing.']], kit: ['Combat shotgun', 'Flash-bangs'] },
   { role: 'Marksman', bio: 'Former police sniper.', training: [['Stranger', 2, '地', 'Lies still under a tarp for hours.']], kit: ['Sniper rifle'] },
   { role: 'Cat burglar', bio: 'Never been caught, and would like to keep it that way.', training: [['Stranger', 3, '地', 'Gets in through skylights, vents and windows nobody locks.']], kit: ['Flash-bangs'] },
@@ -343,7 +343,7 @@ export const CRIMES: Crime[] = [
   { id: 'bank', text: 'robbing a bank', venue: 'tower', place: 'the bank', civilians: ['Bank manager', 'Bank teller', 'Customer', 'Customer', 'Security guard'], count: [3, 6], held: true },
   { id: 'jeweller', text: 'robbing a jewellery store', venue: 'tower', place: 'the jewellery store', civilians: ['Jeweller', 'Customer', 'Security guard'], count: [2, 4], held: true },
   { id: 'councillor', text: 'kidnapping a city councillor', venue: 'tower', place: 'the council offices', civilians: ['City councillor', 'Aide', 'Office worker'], count: [2, 4], held: true },
-  { id: 'evidence', text: 'raiding a PRT evidence locker', venue: 'tower', place: 'the PRT office', civilians: ['Evidence clerk', 'PRT officer'], count: [2, 4], held: true },
+  { id: 'evidence', text: 'raiding a police evidence locker', venue: 'tower', place: 'the police station', civilians: ['Evidence clerk', 'Police officer'], count: [2, 4], held: true },
   { id: 'nightclub', text: 'holding a nightclub hostage', venue: 'tower', place: 'the nightclub', civilians: ['Bartender', 'Clubgoer', 'Clubgoer', 'Bouncer'], count: [4, 7], held: true },
   { id: 'workshop', text: "trying to steal a Tinker's workshop", venue: 'building', place: 'the workshop', civilians: ['Lab technician', 'Apprentice'], count: [1, 3], held: true },
   { id: 'shakedown', text: 'shaking down a corner shop', venue: 'house', place: 'the corner shop', civilians: ['Shopkeeper', 'Customer'], count: [1, 3], held: true },
@@ -392,12 +392,12 @@ export function generateThreat(rng: Rng, tier: number): Threat {
       for (let i = 0; i < extra; i++) members.push(generateHero(rng, tier - rng.int(2, 3)));
     }
   }
-  const capes = members.filter((m) => !m.mook);
+  const superhumans = members.filter((m) => !m.mook);
   const gang = gangName(rng);
   let name: string;
-  if (capes.length === 0) name = `The ${gang}`;
-  else if (capes.length === 1 && members.length === 1) name = tier >= 9 ? `${capes[0].name}, a walking catastrophe` : `${capes[0].name}, gone rogue`;
-  else name = rng.pick([`${capes[0].name}'s crew`, `${capes[0].name} and the ${gang}`, `The ${gang}`]);
+  if (superhumans.length === 0) name = `The ${gang}`;
+  else if (superhumans.length === 1 && members.length === 1) name = tier >= 9 ? `${superhumans[0].name}, a walking catastrophe` : `${superhumans[0].name}, gone rogue`;
+  else name = rng.pick([`${superhumans[0].name}'s crew`, `${superhumans[0].name} and the ${gang}`, `The ${gang}`]);
   return {
     name,
     tier,
@@ -416,7 +416,7 @@ export function recruitCost(h: Hero): number {
   const ratings = h.powers.map((p) => p.rating).sort((a, b) => b - a);
   let cost = 20 * Math.pow(2, ratings[0] - 3);
   for (const r of ratings.slice(1)) cost += 6 * Math.pow(2, r - 3);
-  // Unpowered help is worth less than a cape with the same ratings: they can't leap or smash through walls.
+  // Unpowered help is worth less than a superhuman with the same ratings: they can't leap or smash through walls.
   if (h.mook) cost *= 0.75;
   return Math.max(10, Math.round(cost));
 }

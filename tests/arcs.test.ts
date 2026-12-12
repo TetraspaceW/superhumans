@@ -308,16 +308,16 @@ describe('arc completion, power shifts, Endgame, and Postgame cycling', () => {
 });
 
 describe('bigger roster, daily renown upkeep drain, and walkouts', () => {
-  it('supports up to 16 members and drains renown for both capes and hired humans', () => {
+  it('supports up to 16 members and drains renown for both superhumans and hired humans', () => {
     expect(MAX_ROSTER).toBe(16);
     const c = freshCampaign(606);
     const rng = makeRng(606);
     const human = generateHuman(rng).hero;
-    const cape = generateHero(rng, 5);
-    c.roster = [human, cape];
+    const superhuman = generateHero(rng, 5);
+    c.roster = [human, superhuman];
 
     expect(dailyUpkeep(human)).toBeGreaterThan(0);
-    expect(dailyUpkeep(cape)).toBeGreaterThan(dailyUpkeep(human));
+    expect(dailyUpkeep(superhuman)).toBeGreaterThan(dailyUpkeep(human));
 
     c.renown = 100;
     const drain = totalUpkeep(c);

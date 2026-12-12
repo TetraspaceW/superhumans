@@ -58,7 +58,7 @@ export interface NewsItem {
   y?: number;
 }
 
-/** Days a cape who went down in a fight spends laid up. */
+/** Days a superhuman who went down in a fight spends laid up. */
 export const DOWN_DAYS = 3;
 const MAX_GANG = 6;
 const MAX_FACTIONS = 8;
@@ -141,7 +141,7 @@ export function turfSpot(c: Campaign, rng: Rng, near?: Spot): Spot {
 
 export function foundFaction(c: Campaign, rng: Rng, boss: Villain, at: Spot): Faction {
   const element = primaryElement(boss.hero);
-  // Keep gangs easy to tell apart, and don't name one after a cape who isn't in it.
+  // Keep gangs easy to tell apart, and don't name one after a superhuman who isn't in it.
   const first = (name: string) => name.split(' ')[0];
   const clash = (name: string) =>
     c.factions.some((f) => first(f.name) === first(name)) || c.villains.some((v) => name.startsWith(`${v.hero.name} `));
@@ -175,11 +175,11 @@ export function seedUnderworld(c: Campaign, rng: Rng, tier: number): void {
   for (let i = 0; i < 4; i++) spawnVillain(c, rng, tier + rng.int(-1, 1), landPoint(c.worldSeed, rng, 36_000));
 }
 
-/** Put the capes from a job that predates the underworld (an old save) on record. */
+/** Put the superhumans from a job that predates the underworld (an old save) on record. */
 export function adoptCrew(c: Campaign, rng: Rng, s: ThreatSighting): void {
-  const capes = s.threat.members.filter((m) => !m.mook && !villainById(c, m.id));
-  if (!capes.length) return;
-  const crew = capes.map((hero) => {
+  const superhumans = s.threat.members.filter((m) => !m.mook && !villainById(c, m.id));
+  if (!superhumans.length) return;
+  const crew = superhumans.map((hero) => {
     const v: Villain = { hero, notoriety: 1, beaten: 0, known: [], x: s.x, y: s.y };
     c.villains.push(v);
     return v;
@@ -212,7 +212,7 @@ export function tickUnderworld(c: Campaign, rng: Rng, tier: number): void {
 function releasePrisoners(c: Campaign, rng: Rng): void {
   for (const v of c.villains) {
     if (v.jailedUntil === undefined) continue;
-    // The strongest capes are the hardest to hold.
+    // The strongest superhumans are the hardest to hold.
     const breakout = rng.chance(0.004 * tierOf(v) * orgBreakoutMultiplier(c, v));
     if (!breakout && v.jailedUntil > c.day) continue;
     v.jailedUntil = undefined;
@@ -242,7 +242,7 @@ function runFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): void 
     }
   }
   if (!boss) return;
-  // A stronger cape won't take orders for long.
+  // A stronger superhuman won't take orders for long.
   const rivals = free.filter((v) => v !== boss && !busy.has(v.hero.id) && tierOf(v) > tierOf(boss));
   if (rivals.length && !inCustody(boss) && !busy.has(boss.hero.id) && rng.chance(0.06)) {
     const rival = strongest(rivals);
@@ -269,7 +269,7 @@ function recruit(c: Campaign, rng: Rng, f: Faction, boss: Villain, busy: Set<str
     return;
   }
   const v = spawnVillain(c, rng, tierOf(boss) - rng.int(0, 2), f, f.id);
-  news(c, `A new cape, ${v.hero.name}, has been seen running with the ${f.name}.`, 'info', f);
+  news(c, `A new superhuman, ${v.hero.name}, has been seen running with the ${f.name}.`, 'info', f);
 }
 
 function splitFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): void {
@@ -372,7 +372,7 @@ export function crewName(lead: Hero | null, f: Faction | undefined, size: number
 
 interface JobSpec {
   lead: Villain | null;
-  capes: Villain[];
+  superhumans: Villain[];
   goons: number;
   at: Spot;
   faction?: Faction;
@@ -381,7 +381,7 @@ interface JobSpec {
 
 function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
   const tier = j.lead ? tierOf(j.lead) : 3;
-  const members: Hero[] = j.capes.map((v) => v.hero);
+  const members: Hero[] = j.superhumans.map((v) => v.hero);
   for (let i = 0; i < j.goons; i++) members.push(generateMook(rng, Math.min(3, tier)));
   // The job itself: a bank, a house, the docks, somewhere near where they work.
   const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at);
@@ -402,18 +402,18 @@ function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
 
 function gangJob(c: Campaign, rng: Rng, f: Faction, lead: Villain | null, crew: Villain[]): ThreatSighting {
   const tier = lead ? tierOf(lead) : 3;
-  const capes = lead ? [lead, ...rng.shuffle(crew.filter((v) => v !== lead && tierOf(v) <= tier)).slice(0, rng.int(0, 2))] : [];
+  const superhumans = lead ? [lead, ...rng.shuffle(crew.filter((v) => v !== lead && tierOf(v) <= tier)).slice(0, rng.int(0, 2))] : [];
   let goons = 0;
   if (!lead) goons = Math.min(f.goons, rng.int(3, 5));
   else if (tier <= 6) goons = Math.min(f.goons, rng.int(tier <= 3 ? tier : 0, 3));
-  return job(c, rng, { lead, capes, goons, at: landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y), faction: f });
+  return job(c, rng, { lead, superhumans, goons, at: landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y), faction: f });
 }
 
 function soloJob(c: Campaign, rng: Rng, v: Villain): ThreatSighting {
   const tier = tierOf(v);
   const goons = tier <= 3 ? rng.int(tier, tier + 1) : tier <= 6 ? rng.int(0, 2) : 0;
   const tag = tier >= 9 ? ', a walking catastrophe' : v.beaten ? ', back for more' : v.notoriety >= 2 ? ', on a spree' : ', gone rogue';
-  return job(c, rng, { lead: v, capes: [v], goons, at: landPoint(c.worldSeed, rng, 4_000, v.x, v.y), tag });
+  return job(c, rng, { lead: v, superhumans: [v], goons, at: landPoint(c.worldSeed, rng, 4_000, v.x, v.y), tag });
 }
 
 function freshJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
@@ -425,13 +425,13 @@ function freshJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
   if (hosts.length && rng.chance(0.25)) {
     const f = rng.pick(hosts);
     const v = spawnVillain(c, rng, tier, f, f.id);
-    news(c, `A new cape, ${v.hero.name}, has been seen running with the ${f.name}.`, 'info', f);
+    news(c, `A new superhuman, ${v.hero.name}, has been seen running with the ${f.name}.`, 'info', f);
     return gangJob(c, rng, f, v, [v]);
   }
   return soloJob(c, rng, spawnVillain(c, rng, tier, landPoint(c.worldSeed, rng, 36_000)));
 }
 
-/** Pick who pulls the next job, preferring crews whose top cape is near `tier`, and put it on the map. */
+/** Pick who pulls the next job, preferring crews whose top superhuman is near `tier`, and put it on the map. */
 export function planJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
   const busy = onJob(c);
   const fit = (t: number) => Math.exp(-1.2 * Math.abs(t - tier));
@@ -455,17 +455,17 @@ export function planJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
 
 /** Who's behind a job, for the news. */
 function crewLabel(c: Campaign, s: ThreatSighting): string {
-  const capes = s.threat.members.filter((m) => !m.mook);
+  const superhumans = s.threat.members.filter((m) => !m.mook);
   const f = factionById(c, s.factionId);
-  if (!capes.length) return f ? `The ${f.name}'s goons` : s.threat.name;
-  const lead = capes.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a));
-  return f ? `${lead.name} and the ${f.name}` : capes.length > 1 ? `${lead.name}'s crew` : lead.name;
+  if (!superhumans.length) return f ? `The ${f.name}'s goons` : s.threat.name;
+  const lead = superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a));
+  return f ? `${lead.name} and the ${f.name}` : superhumans.length > 1 ? `${lead.name}'s crew` : lead.name;
 }
 
 /** A job nobody stopped: the crew gets away with it and their reputation grows. */
 export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
-  const capes = s.threat.members.map((m) => villainById(c, m.id)).filter((v): v is Villain => !!v);
-  for (const v of capes) v.notoriety++;
+  const superhumans = s.threat.members.map((m) => villainById(c, m.id)).filter((v): v is Villain => !!v);
+  for (const v of superhumans) v.notoriety++;
   const f = factionById(c, s.factionId);
   if (f) {
     f.notoriety++;
@@ -473,7 +473,7 @@ export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
   }
   // Rampages leave their mark on the city.
   if (s.threat.tier >= 5 && rng.chance(0.5)) {
-    const lead = capes[0]?.hero;
+    const lead = superhumans[0]?.hero;
     scuffle(c.damage, c.day, rng, s.x, s.y, s.threat.tier - 1, lead ? primaryElement(lead) : f?.element);
   }
   news(c, `${crewLabel(c, s)} got away with ${s.crime ?? 'it'}.`, 'bad', s);
@@ -482,8 +482,8 @@ export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
 /** After a fight thins out a crew that's still at large: re-rate it and rename it after whoever leads it now. */
 export function refreshThreat(c: Campaign, s: ThreatSighting, formerLead?: string): void {
   const t = s.threat;
-  const capes = t.members.filter((m) => !m.mook);
-  const lead = capes.length ? capes.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a)) : null;
+  const superhumans = t.members.filter((m) => !m.mook);
+  const lead = superhumans.length ? superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a)) : null;
   t.tier = Math.max(...t.members.map(heroTier));
   if (lead && t.name.startsWith(lead.name)) return;
   t.name = crewName(lead, factionById(c, s.factionId), t.members.length, ', still at large', formerLead);

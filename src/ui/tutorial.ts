@@ -6,7 +6,7 @@ import { isInvestigating, leadWorkPerDay } from '../campaign/arcs';
 import { placeName } from '../campaign/places';
 import { defaultSquad, save, type Campaign, type ThreatSighting } from '../campaign/state';
 import {
-  GOGGLES, HANDS, backTutorial, crewFrom, firstCape, frontline, gogglesFor, hiredHands, hiredThinker, layOnFirstFight, planFirstFight,
+  GOGGLES, HANDS, backTutorial, crewFrom, firstSuperhuman, frontline, gogglesFor, hiredHands, hiredThinker, layOnFirstFight, planFirstFight,
   playouts, recommended, squadGoggled, squadKit, stockTutorialBoard, thinks, type FirstFight, type Trial, type TutorialStep,
 } from '../campaign/tutorial';
 import type { TrialJob } from '../campaign/tutorialWorker';
@@ -47,15 +47,15 @@ function fighting(p: Power): string {
   return `a touch that hits for about ${formatNum(damageFor(r) * 1.3)} and always applies ${e.effectName}: ${effect}`;
 }
 
-/** Where a cape's fighting power comes from, if it isn't their own. */
+/** Where a superhuman's fighting power comes from, if it isn't their own. */
 const viaNote = (via?: Power): string =>
   !via ? '' : via.cls === 'Tinker' ? ' (a gadget they built)' : via.cls === 'Breaker' ? ' (in breaker state, which takes an action to go into)' : ' (once changed, which takes an action)';
 
 /** What a rating means, as the rating scale puts it. */
 const scale = (r: number): string => `"${RATING_LABELS[r]}" on the rating scale`;
 
-/** Why the tutorial recommends a cape: what their fighting rating does. Null if it doesn't. */
-export function firstCapeNote(hero: Hero): string | null {
+/** Why the tutorial recommends a superhuman: what their fighting rating does. Null if it doesn't. */
+export function firstSuperhumanNote(hero: Hero): string | null {
   const f = frontline(hero);
   if (!f || !recommended(hero)) return null;
   return `${f.power.cls} ${f.power.rating}${viaNote(f.via)}: ${fighting(f.power)}. A ${f.power.rating} is ${scale(f.power.rating)}.`;
@@ -293,14 +293,14 @@ export class Tutorial {
     document.body.dataset.tut = at.join(' ');
   }
 
-  /** Choosing the first cape, from the starter dialog. */
-  chooseCape(): void {
+  /** Choosing the first superhuman, from the starter dialog. */
+  chooseSuperhuman(): void {
     this.coach.show({
       step: stepOf('hero'),
-      title: 'Your first cape',
+      title: 'Your first superhuman',
       body: [
         h('p', null, 'Every power has a class, a rating from 1 to 10 and an element. Ratings are logarithmic: each step up is about three times the damage and the HP, so a 6 makes short work of a 4.'),
-        h('p', null, 'For your first fights you want someone who hits hard: a Blaster, Brute or Striker rated 4 or better. The capes marked ★ Recommended are. Pick one of them.'),
+        h('p', null, 'For your first fights you want someone who hits hard: a Blaster, Brute or Striker rated 4 or better. The superhumans marked ★ Recommended are. Pick one of them.'),
       ],
     });
   }
@@ -399,8 +399,8 @@ export class Tutorial {
   private card(): Card {
     const c = this.c;
     const t = c.tutorial;
-    const cape = firstCape(c);
-    const capeName = cape?.name ?? 'your cape';
+    const superhuman = firstSuperhuman(c);
+    const superhumanName = superhuman?.name ?? 'your superhuman';
     const ready = (done: boolean) => h('button', { class: 'primary', disabled: !done, onclick: () => this.next() }, 'Next ▸');
     const recs = (t?.hires ?? []).map((id) => this.who(id)).filter((x): x is Hero => !!x);
     const thinker = hiredThinker(c) ?? recs.find(thinks);
@@ -418,28 +418,28 @@ export class Tutorial {
           step: stepOf('hire'),
           title: 'Hire some help',
           body: [
-            h('p', null, 'Capes cost a lot of renown to recruit. Ordinary people come to HQ looking for work for far less: they have no powers, but their training is rated like one, and they bring their own kit.'),
+            h('p', null, 'Superhumans cost a lot of renown to recruit. Ordinary people come to HQ looking for work for far less: they have no powers, but their training is rated like one, and they bring their own kit.'),
             h('p', null, 'Click ', b('Hire'), ' in the top bar to see who is looking for work, and hire the three marked ★ Recommended:'),
             h(
               'ul',
               null,
               thinker ? h('li', null, b(thinker.name), ', a private investigator: Thinker 2. With a Thinker on the team you spot more trouble around the city each day, learn what powers a crew has before you take them on, and get through leads far faster.') : null,
-              fighters.length ? h('li', null, b(names(fighters)), `: trained to tier 3, ${scale(3)}. They'll fight alongside ${capeName}.`) : null,
+              fighters.length ? h('li', null, b(names(fighters)), `: trained to tier 3, ${scale(3)}. They'll fight alongside ${superhumanName}.`) : null,
             ),
             h('p', { class: 'muted' }, `You have ◆ ${c.renown}. Everyone on the team also costs a little renown a day to keep.`),
           ],
           checks: [
             ['Hire a Thinker', !!hired],
-            [`Hire ${HANDS} more to fight beside ${capeName} (${Math.min(HANDS, hands.length)}/${HANDS})`, hands.length >= HANDS],
+            [`Hire ${HANDS} more to fight beside ${superhumanName} (${Math.min(HANDS, hands.length)}/${HANDS})`, hands.length >= HANDS],
           ],
           actions: [ready(done)],
         };
       }
       case 'investigate': {
         const busy = !!thinker && isInvestigating(c, thinker.id);
-        const capeBusy = !!cape && isInvestigating(c, cape.id);
+        const superhumanBusy = !!superhuman && isInvestigating(c, superhuman.id);
         const days = thinker ? Math.ceil(7 / leadWorkPerDay(thinker)) : 0;
-        const done = busy && !capeBusy;
+        const done = busy && !superhumanBusy;
         this.point(...(done ? [] : ['caseboard', 'underworld', 'investigate']));
         return {
           step: stepOf('investigate'),
@@ -450,7 +450,7 @@ export class Tutorial {
           ],
           checks: [
             [`${thinkerName} is investigating a gang`, busy],
-            ...(capeBusy ? [[`Keep ${capeName} free to fight`, false] as [string, boolean]] : []),
+            ...(superhumanBusy ? [[`Keep ${superhumanName} free to fight`, false] as [string, boolean]] : []),
           ],
           actions: [ready(done)],
         };
@@ -459,15 +459,15 @@ export class Tutorial {
         const owned = c.gear.some((g) => g.gear === GOGGLES);
         const on = squadGoggled(c);
         const kind = gearKind(GOGGLES)!;
-        const wearer = gogglesFor(c) ?? cape;
+        const wearer = gogglesFor(c) ?? superhuman;
         this.point(...(owned && on ? [] : ['armoury', 'goggles']));
         return {
           step: stepOf('gear'),
           title: 'Kit out',
           body: [
             h('p', null, `A Thinker rating in your squad lets you see and find enemies in the city: ${formatMeters(visionRange(2))} off rather than ${formatMeters(visionRange(0))}, even through walls. ${thinkerName} is busy on the case, so the squad needs eyes of its own.`),
-            h('p', null, `${kind.name} are rated Thinker ${kind.rating}, and whoever carries them can use them, capes included. They'll also be able to Analyze an enemy, exposing them to extra damage.`),
-            h('p', null, 'Click ', b('Armoury'), ` in the top bar and buy a pair (◆ ${gearCost(kind)}). Then, under `, b('Your kit'), ` at the bottom, give them to ${wearer?.name ?? capeName}.`),
+            h('p', null, `${kind.name} are rated Thinker ${kind.rating}, and whoever carries them can use them, superhumans included. They'll also be able to Analyze an enemy, exposing them to extra damage.`),
+            h('p', null, 'Click ', b('Armoury'), ` in the top bar and buy a pair (◆ ${gearCost(kind)}). Then, under `, b('Your kit'), ` at the bottom, give them to ${wearer?.name ?? superhumanName}.`),
           ],
           checks: [
             [`Buy ${GOGGLES.toLowerCase()}`, owned],
@@ -509,7 +509,7 @@ export class Tutorial {
             won
               ? h('p', null, 'The crew are off the streets, and the city has noticed: that renown is what you spend on everything else.')
               : h('p', null, "That didn't go to plan, but nothing's lost for good. Wounds heal a quarter a day, anyone who went down is back in a few days, and the crew are still out there if you want another go."),
-            h('p', null, "From here it's up to you. Each day (Next day ▸) more threats and capes turn up around the city. Stop crimes for renown, and spend it on capes (click one on the map to recruit them), hires, kit and vehicles, keeping enough back for everyone's upkeep."),
+            h('p', null, "From here it's up to you. Each day (Next day ▸) more threats and superhumans turn up around the city. Stop crimes for renown, and spend it on superhumans (click one on the map to recruit them), hires, kit and vehicles, keeping enough back for everyone's upkeep."),
             h('p', null, `${thinkerName}'s findings will turn up on the Caseboard. Help has all the rules.`),
           ],
           actions: [h('button', { class: 'primary', onclick: () => this.finish() }, 'Done')],
@@ -553,8 +553,8 @@ export class Tutorial {
     const crew = this.firstFight()?.threat.name ?? 'the crew';
     const squad = b.units.filter((u) => u.team === 0 && (u.kind === 'hero' || u.kind === 'mook'));
     if (this.phase === 'drive') {
-      const cape = firstCape(c);
-      const via = cape && frontline(cape)?.via;
+      const superhuman = firstSuperhuman(c);
+      const via = superhuman && frontline(superhuman)?.via;
       const change = via?.cls === 'Breaker' ? ['go into breaker state', 'Break'] : via?.cls === 'Changer' ? ['change', 'Transform'] : null;
       return {
         title: 'Getting there',
@@ -562,21 +562,21 @@ export class Tutorial {
           h('p', null, `${names(squad)} pulled up in the car a little way off, and they're listed under it in the Squad panel. Nobody can be hurt inside a vehicle, but nobody can fight from one either.`),
           h('p', null, `With the car selected, click the road towards ${crew} to drive there. The overlay shows everywhere it can get to this round, bright where it can stop. It keeps its speed from round to round and takes a while to speed up and to brake; a drive ends as slowly as it can (V: as fast as it can). Nobody can get out above 11 km/h without jumping, which hurts.`),
           change && via
-            ? h('p', null, `${cape.name} is fragile until they ${change[0]}. Before they get near the crew, select them and press ${change[1]} ${via.rating} in their panel: it takes their action for the turn, and gets them out of the car.`)
+            ? h('p', null, `${superhuman.name} is fragile until they ${change[0]}. Before they get near the crew, select them and press ${change[1]} ${via.rating} in their panel: it takes their action for the turn, and gets them out of the car.`)
             : null,
           b.scene && !b.scene.alerted ? h('p', { class: 'muted' }, "They haven't seen you yet. Until they do, they'll get on with the job.") : null,
         ],
       };
     }
     if (this.phase === 'attack') {
-      const cape = firstCape(c);
-      const f = cape && frontline(cape);
+      const superhuman = firstSuperhuman(c);
+      const f = superhuman && frontline(superhuman);
       const goggled = squad.find((u) => u.powers.some((p) => p.gear === GOGGLES));
       return {
         title: 'Attacking',
         body: [
           h('p', null, "Select someone and click an enemy to attack. If they're in the car they get out first; if the enemy is out of reach they move in first. Everyone gets one move and one action a turn: the ➤ and ● by their names in the Squad panel show what they've got left."),
-          f ? h('p', null, `${cape.name}${f.via?.cls === 'Breaker' ? ", once they've spent an action going into breaker state," : f.via?.cls === 'Changer' ? ", once they've spent an action changing," : f.via ? ', with their gadget,' : ''} is a ${f.power.cls} ${f.power.rating}: ${fighting(f.power)}.`) : null,
+          f ? h('p', null, `${superhuman.name}${f.via?.cls === 'Breaker' ? ", once they've spent an action going into breaker state," : f.via?.cls === 'Changer' ? ", once they've spent an action changing," : f.via ? ', with their gadget,' : ''} is a ${f.power.cls} ${f.power.rating}: ${fighting(f.power)}.`) : null,
           goggled ? h('p', null, `With the goggles on, ${goggled.name} can also Analyze an enemy: it shows all their powers and exposes them to extra damage for 2 turns.`) : null,
           h('p', null, "When everyone's had their go, End turn (Enter), and the crew take theirs."),
         ],

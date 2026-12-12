@@ -38,7 +38,7 @@ export interface Power {
 export interface ClassInfo {
   symbol: string;
   summary: string;
-  words: string[]; // used for cape names
+  words: string[]; // used for superhuman names
 }
 
 export const CLASS_INFO: Record<PowerClass, ClassInfo> = {
