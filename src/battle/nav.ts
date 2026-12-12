@@ -4,8 +4,9 @@
 //    straight steps, matching the Chebyshev ranges). Walls block; doors and
 //    holes don't. Units that can break a wall in one blow may crash through it
 //    at extra cost, leaving a hole.
-//  - Sight is blocked by intact walls (doors count as closed), and by trees,
-//    hedges and fences. Shots go straight through those, but not through walls.
+//  - Sight is blocked by intact walls, doorways and partition walls (inside
+//    buildings, the ones that don't hold anything up), and by trees, hedges and
+//    fences. Shots go straight through all of those but the walls.
 //  - Terrain left by Shakers costs walkers extra (wading a flood, slogging
 //    through marsh) or stops them (crags, fissures), and can block sight.
 //  - Cars and bikes drive: they keep out of buildings altogether, doors and
@@ -13,9 +14,9 @@
 //    at half speed off the road.
 
 import { cheb } from '../core/scale';
-import { BLOCK, buildingsInBlock, isPaved, onRing } from '../world/city';
+import { BLOCK, PARTITION_HP, Part, buildingsInBlock, isPaved, planOf } from '../world/city';
 import { blockedAt, groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
-import { Surface, WALL, type CityState } from './structures';
+import { KIND, PARTITION, Surface, WALL, type CityState } from './structures';
 import type { P } from './types';
 
 export interface MoveProfile {
@@ -56,7 +57,7 @@ function roomAround(city: CityState, prof: MoveProfile, x: number, y: number): b
       if (!dx && !dy) continue;
       const nx = x + dx;
       const ny = y + dy;
-      if (!city.inBounds(nx, ny) || city.layout(nx, ny) || (!prof.aquatic && city.isWater(nx, ny))) return false;
+      if (!city.inBounds(nx, ny) || city.built(nx, ny) || (!prof.aquatic && city.isWater(nx, ny))) return false;
     }
   }
   return true;
@@ -67,7 +68,8 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
   if (!city.inBounds(x, y)) return 0;
   if ((x | 0) !== x || (y | 0) !== y) return stepCostAt(city, prof, x, y);
   if (prof.clearance && !roomAround(city, prof, x, y)) return 0;
-  const code = city.layout(x, y);
+  if (prof.wheels && city.built(x, y)) return 0;
+  const code = prof.wheels ? 0 : city.layout(x, y);
   let cost = 1;
   if (!code) {
     // Inside a building's footprint it's floor, whatever the ground underneath.
@@ -77,17 +79,16 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
     } else if (s === Surface.Grass) {
       cost = prof.wheels ? OFFROAD_COST : GRASS_COST;
     }
-  } else if (prof.wheels) {
-    return 0;
-  } else if ((code & 3) === WALL) {
+  } else if ((code & KIND) === WALL || (code & KIND) === PARTITION) {
     // Floors and doorways stay passable whatever happens to the building.
+    const b = city.layoutBuilding(code);
+    const hp = (code & KIND) === PARTITION ? PARTITION_HP : b.wallHp;
     if (!city.hits.length) {
-      if (!(prof.breakPower > 0 && prof.breakPower >= city.layoutBuilding(code).wallHp)) return 0;
+      if (!(prof.breakPower > 0 && prof.breakPower >= hp)) return 0;
       cost = WALL_BREAK_COST;
     } else {
-      const b = city.layoutBuilding(code);
       if (!city.collapsed(b)) {
-        const left = b.wallHp - city.damageAt(x, y);
+        const left = hp - city.damageAt(x, y);
         if (left > 0) {
           if (!(prof.breakPower > 0 && prof.breakPower >= left)) return 0;
           cost = WALL_BREAK_COST;
@@ -551,34 +552,40 @@ export function reachable(city: CityState, prof: MoveProfile, a: P, maxCost: num
 
 /**
  * Can someone at `a` see the cell `b`? It takes a clear line (see lineClear)
- * and no tree, hedge or fence still standing between them. The cells they
- * stand in don't count: from the edge of a wood you can see out, and be seen.
+ * and nothing between them that hides what's beyond: a tree, hedge or fence,
+ * a doorway or a partition wall (see CityState.conceals). The cells they stand
+ * in don't count: from the edge of a wood you can see out, and be seen, and
+ * from a doorway you can see into the rooms either side of it.
  */
 export function lineOfSight(city: CityState, a: P, b: P, upto = city.hits.length): boolean {
-  return lineClear(city, a, b, upto) && !coverBetween(city, a, b, upto);
+  return lineClear(city, a, b, upto) && !concealedBetween(city, a, b, upto);
 }
 
-/** Can a shot get from a to b? It goes straight through cover, but needs a clear line, and not to be blown off course by a gale. */
+/**
+ * Can a shot get from a to b? It goes straight through cover, doorways and
+ * partition walls, but needs a clear line, and not to be blown off course by a gale.
+ */
 export function lineOfFire(city: CityState, a: P, b: P): boolean {
   return lineClear(city, a, b) && !(city.ground.length && groundDeflects(city.ground, a, b));
 }
 
-/** Is there a tree, hedge or fence still standing on the grid line between a and b, not counting their own cells? */
-function coverBetween(city: CityState, a: P, b: P, upto: number): boolean {
+/** Is anything that hides what's beyond it on the grid line between a and b, not counting their own cells? */
+function concealedBetween(city: CityState, a: P, b: P, upto: number): boolean {
   const n = cheb(a.x, a.y, b.x, b.y);
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   for (let i = 1; i < n; i++) {
-    if (city.coverStanding(a.x + Math.round((dx * i) / n), a.y + Math.round((dy * i) / n), upto)) return true;
+    if (city.conceals(a.x + Math.round((dx * i) / n), a.y + Math.round((dy * i) / n), upto)) return true;
   }
   return false;
 }
 
 /**
  * Is the line from a to b clear of everything that stops a shot as well as
- * sight? Intact walls block (doors are closed); holes and collapsed buildings
- * don't. Crags block too, and so does more than a few metres of mist. The
- * endpoint cells themselves never block.
+ * sight? Intact walls block: the outside walls, and the load-bearing ones
+ * inside. Doorways, partitions, holes and collapsed buildings don't. Crags
+ * block too, and so does more than a few metres of mist. The endpoint cells
+ * themselves never block.
  */
 export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length): boolean {
   const n = cheb(a.x, a.y, b.x, b.y);
@@ -613,9 +620,11 @@ export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length):
       if (city.collapsed(bd, upto)) continue;
       const i0 = Math.max(1, Math.floor(t0 * n) - 1);
       const i1 = Math.min(n - 1, Math.ceil(t1 * n) + 1);
+      const { parts } = planOf(bd);
+      const w = bd.x1 - bd.x0;
       for (let i = i0; i <= i1; i++) {
         const c = lineCell(a, b, n, i);
-        if (c.x < bd.x0 || c.x >= bd.x1 || c.y < bd.y0 || c.y >= bd.y1 || !onRing(bd, c.x, c.y)) continue;
+        if (c.x < bd.x0 || c.x >= bd.x1 || c.y < bd.y0 || c.y >= bd.y1 || parts[(c.y - bd.y0) * w + c.x - bd.x0] !== Part.Wall) continue;
         if (!city.wallBroken(bd, c.x, c.y, upto)) return false;
       }
     }

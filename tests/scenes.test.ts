@@ -13,7 +13,7 @@ import { buildingWeight, resolveBattle } from '../src/campaign/aftermath';
 import { landPoint } from '../src/campaign/places';
 import { battleScene, planCrime } from '../src/campaign/scenes';
 import { advanceDay, newCampaign, populateCity, starterChoices, type Campaign, type ThreatSighting } from '../src/campaign/state';
-import { buildingAt, buildingsInRect, isWater } from '../src/world/city';
+import { buildingAt, buildingsInRect, isWater, roomAt } from '../src/world/city';
 
 function campaign(seed: number): Campaign {
   const c = newCampaign(seed);
@@ -95,9 +95,13 @@ describe('crime scenes', () => {
       expect(b.city.inside(u.x, u.y)?.id).toBe(bd.id);
       expect(guarded(b, u)).toBe(true);
     }
-    // One goon watches the hostages; the other is on a door.
+    // One goon watches the hostages, all in the one room; the other is on a door.
     const goons = team(b, 1).filter((u) => u.kind === 'mook');
     expect(goons.filter((u) => civilians.some((v) => dist(u, v) <= 1)).length).toBeGreaterThanOrEqual(1);
+    const room = roomAt(bd, civilians[0].x, civilians[0].y);
+    expect(room).toBeGreaterThanOrEqual(0);
+    for (const u of civilians) expect(roomAt(bd, u.x, u.y)).toBe(room);
+    expect(goons.some((u) => roomAt(bd, u.x, u.y) === room)).toBe(true);
     expect(goons.filter((u) => bd.doors.some((d) => dist(u, d) <= 2)).length).toBeGreaterThanOrEqual(1);
     const sep = startSeparation(4, 4);
     for (const u of team(b, 0)) {

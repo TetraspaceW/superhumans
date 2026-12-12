@@ -5,12 +5,12 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
 import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
-import { COVER_HP, COVER_NAME, buildingsInRect, onStreet, type Building } from '../world/city';
+import { COVER_HP, COVER_NAME, Part, buildingsInRect, onStreet, partAt, roomAt, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
   castFlight, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
 } from './nav';
-import { CityState, touchesRect, type StructHit } from './structures';
+import { CityState, covers as hitCovers, touchesRect, type StructHit } from './structures';
 import {
   NEUTRAL, type ActionDef, type ActionKind, type Battle, type BattleEvent, type Crater, type P, type Side, type Status, type Target, type Team, type Unit,
 } from './types';
@@ -798,8 +798,8 @@ export function hearingRange(obs: Unit, tgt: Unit): number {
 
 /**
  * Does `o` notice `t`? Needs detection range, then either a clear line of
- * sight (no walls, trees, hedges or fences in the way), being close enough to
- * hear, or being a Thinker (who see through walls).
+ * sight (no walls, partitions, doorways, trees, hedges or fences in the way),
+ * being close enough to hear, or being a Thinker (who see through walls).
  */
 export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   // Vehicles don't look out for anything; whoever is riding in them does.
@@ -1259,10 +1259,10 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
       continue;
     }
     if (breach) continue;
-    // The wall cell nearest the impact.
+    // The wall cell nearest the impact: keep an interior wall, partition or door if hit directly.
     let wx = Math.max(bd.x0, Math.min(bd.x1 - 1, Math.floor(hit.x)));
     let wy = Math.max(bd.y0, Math.min(bd.y1 - 1, Math.floor(hit.y)));
-    if (wx > bd.x0 && wx < bd.x1 - 1 && wy > bd.y0 && wy < bd.y1 - 1) {
+    if (partAt(bd, wx, wy) === Part.Floor) {
       const toEdge = [wx - bd.x0, bd.x1 - 1 - wx, wy - bd.y0, bd.y1 - 1 - wy];
       const m = toEdge.indexOf(Math.min(...toEdge));
       if (m === 0) wx = bd.x0;
@@ -1270,7 +1270,11 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
       else if (m === 2) wy = bd.y0;
       else wy = bd.y1 - 1;
     }
-    if (city.wallBroken(bd, wx, wy) && city.damageAt(wx, wy) - hit.dmg < bd.wallHp) breach = { x: wx, y: wy };
+    if (hitCovers(hit, wx, wy)) {
+      const hp = city.wallHpAt(bd, wx, wy);
+      const dmgAt = city.damageAt(wx, wy);
+      if (dmgAt >= hp && dmgAt - hit.dmg < hp) breach = { x: wx, y: wy };
+    }
   }
   if (breach) ev.push({ t: 'breach', ...breach });
   b.toppled += fell;
@@ -1453,7 +1457,9 @@ function hitWall(b: Battle, u: Unit, a: ActionDef, x: number, y: number, ev: Bat
     const left = COVER_HP[cover] - (b.city.hits.length ? b.city.damageAt(x, y) : 0);
     log(b, ev, dmg >= left ? `${u.name} tears through the ${name} with ${a.label}.` : `${u.name} hits the ${name} with ${a.label} for ${S.formatNum(dmg)} (${name} ${COVER_HP[cover]}).`, u.id);
   } else {
-    log(b, ev, `${u.name} hits a wall with ${a.label} for ${S.formatNum(dmg)}${bd ? ` (wall ${S.formatNum(bd.wallHp)})` : ''}.`, u.id);
+    const c = b.city.cell(x, y);
+    const what = c.kind === 'door' ? 'door' : c.partition ? 'partition' : 'wall';
+    log(b, ev, `${u.name} hits a ${what} with ${a.label} for ${S.formatNum(dmg)}${bd ? ` (${what} ${S.formatNum(b.city.wallHpAt(bd, x, y))})` : ''}.`, u.id);
   }
   if (r > 0.25 && S.craterRadius(a.rating) > 0.25) {
     const crater = { x: x + 0.5, y: y + 0.5, r: S.craterRadius(a.rating), element: a.element };
@@ -2280,8 +2286,8 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
     : (x: number, y: number) => ['open', 'rubble'].includes(b.city.cell(x, y).kind);
   const R = bd ? Math.max(bd.x1 - bd.x0, bd.y1 - bd.y0) : 40;
   const somewhere = (): P => (bd ? { x: rng.int(bd.x0 + 1, bd.x1 - 2), y: rng.int(bd.y0 + 1, bd.y1 - 2) } : { x: at.x + rng.int(-12, 12), y: at.y + rng.int(-12, 12) });
-  const put = (u: Unit, p: P) => {
-    const q = findStandable(b, u, p.x, p.y, R, where) ?? findStandable(b, u, p.x, p.y, R) ?? findLandNear(b, u, p);
+  const put = (u: Unit, p: P, within = where) => {
+    const q = findStandable(b, u, p.x, p.y, R, within) ?? findStandable(b, u, p.x, p.y, R, where) ?? findStandable(b, u, p.x, p.y, R) ?? findLandNear(b, u, p);
     u.x = q.x;
     u.y = q.y;
     b.units.push(u);
@@ -2297,7 +2303,10 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
   // A goon keeps an eye on the hostages if there is one; otherwise the boss does it personally.
   const guard = setup.held && civilians.length ? (goons[0] ?? villains[0]) : null;
   if (guard) put(guard, pen);
-  if (!prize) for (const u of civilians) put(u, setup.held ? pen : somewhere());
+  // Hostages are herded into the room they're guarded in.
+  const room = bd && guard && guard.x >= bd.x0 && guard.x < bd.x1 && guard.y >= bd.y0 && guard.y < bd.y1 ? roomAt(bd, guard.x, guard.y) : -1;
+  const herded = room >= 0 ? (x: number, y: number) => where(x, y) && roomAt(bd!, x, y) === room : where;
+  if (!prize) for (const u of civilians) put(u, setup.held ? pen : somewhere(), setup.held ? herded : where);
   const doors = bd ? bd.doors.filter((_, i) => i % 2 === 0) : [];
   let d = 0;
   for (const u of villains) {

@@ -9,8 +9,8 @@
 import { covers, type CityState, type StructHit } from '../battle/structures';
 import { hash2 } from '../core/rng';
 import {
-  BLOCK, COVER_HP, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, blockZone, buildingsInBlock, elevation, isWater, riverValue, streetHalfWidth,
-  type Building,
+  BLOCK, COVER_HP, Part, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, blockZone, buildingsInBlock, elevation, isWater, onRing, riverValue, streetHalfWidth,
+  planOf, type Building,
 } from '../world/city';
 import { Camera } from './camera';
 
@@ -114,10 +114,16 @@ export class DamageLayer {
   private pool: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }[] = [];
   private holeCache = new Map<string, { n: number; holes: P[] }>();
   private patterns: { dust: CanvasPattern; heap: CanvasPattern } | null = null;
+  /** The map under it shows floor plans rather than roofs. */
+  private plans = false;
 
-  /** Draw `city` as it stood after its first `upto` structural hits. */
-  draw(ctx: CanvasRenderingContext2D, cam: Camera, city: CityState, upto = city.hits.length): void {
+  /**
+   * Draw `city` as it stood after its first `upto` structural hits. `plans`: the
+   * map is showing what's inside buildings, so a hole is rubble on the floor.
+   */
+  draw(ctx: CanvasRenderingContext2D, cam: Camera, city: CityState, upto = city.hits.length, plans = false): void {
     this.sync(city, upto);
+    this.plans = plans;
     // With nothing knocked down, there's only cover that might have been cleared, and that only shows close up.
     if (!this.ruins.size && !(upto && cam.mpp <= CELL_MPP)) return;
     if (BLOCK / cam.mpp < FAR_PX) {
@@ -280,7 +286,7 @@ export class DamageLayer {
 
   /** Tile (tx, ty) at level k, whose pixels are 2^k metres, painting it if it isn't cached. */
   private tile(k: number, tx: number, ty: number): HTMLCanvasElement | null {
-    const key = `${k}/${tx}/${ty}`;
+    const key = `${k}/${tx}/${ty}/${this.plans ? 1 : 0}`;
     const cached = this.tiles.get(key);
     if (cached !== undefined) {
       this.tiles.delete(key);
@@ -367,9 +373,11 @@ export class DamageLayer {
     }
 
     if (cam.mpp > CELL_MPP) return;
-    ctx.fillStyle = '#1e1a17';
+    ctx.fillStyle = this.plans ? '#7d7468' : '#1e1a17';
     for (const r of ruins) {
-      for (const b of r.hit) for (const c of this.holes(city, b, this.upto)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
+      for (const b of r.hit) for (const c of this.holes(city, b, this.upto)) {
+        if (this.plans || onRing(b, c.x, c.y)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
+      }
     }
   }
 
@@ -444,16 +452,9 @@ export class DamageLayer {
     const cached = this.holeCache.get(bd.id);
     if (cached && cached.n === upto) return cached.holes;
     const holes: P[] = [];
-    const check = (x: number, y: number) => {
-      if (city.wallBroken(bd, x, y, upto)) holes.push({ x, y });
-    };
-    for (let x = bd.x0; x < bd.x1; x++) {
-      check(x, bd.y0);
-      check(x, bd.y1 - 1);
-    }
-    for (let y = bd.y0 + 1; y < bd.y1 - 1; y++) {
-      check(bd.x0, y);
-      check(bd.x1 - 1, y);
+    const { parts } = planOf(bd);
+    for (let y = bd.y0, i = 0; y < bd.y1; y++) {
+      for (let x = bd.x0; x < bd.x1; x++, i++) if (parts[i] !== Part.Floor && city.wallBroken(bd, x, y, upto)) holes.push({ x, y });
     }
     this.holeCache.set(bd.id, { n: upto, holes });
     return holes;

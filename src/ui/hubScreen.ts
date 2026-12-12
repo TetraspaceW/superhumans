@@ -146,7 +146,7 @@ export class HubScreen implements Scene {
 
   drawGround(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const city = this.scars().city;
-    this.damage.draw(ctx, v.cam, city);
+    this.damage.draw(ctx, v.cam, city, city.hits.length, v.plans());
     this.ground.draw(ctx, v.cam, city, now);
   }
 

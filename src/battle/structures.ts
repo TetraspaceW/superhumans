@@ -7,7 +7,10 @@
 // (see fields.ts).
 
 import { REGION_HALF } from '../core/scale';
-import { BLOCK, COVER_HP, Cover, buildingAt, buildingsInBlock, coverAt, isDoor, isPaved, isWater, onRing, type Building } from '../world/city';
+import {
+  BLOCK, COVER_HP, Cover, PARTITION_HP, Part, buildingAt, buildingsInBlock, coverAt, isDoor, isPaved, isWater, onRing, partAt, planOf,
+  type Building,
+} from '../world/city';
 import type { Field } from './fields';
 
 export interface StructHit {
@@ -26,6 +29,8 @@ export type CellKind = 'open' | 'floor' | 'wall' | 'door' | 'hole' | 'rubble';
 export interface CellInfo {
   kind: CellKind;
   building: Building | null;
+  /** A wall that's only a partition: it hides what's behind it, but shots go straight through. */
+  partition?: boolean;
 }
 
 const BUCKET = 256;
@@ -35,18 +40,29 @@ const OPEN: CellInfo = { kind: 'open', building: null };
 /** Cells per side of a chunk of the layout cache. */
 const LAYOUT = 64;
 /**
- * Layout codes: 0 is open ground; otherwise the low two bits are one of these
- * and the bits above are 1 + the building's index in its chunk's list.
+ * Layout codes: 0 is open ground; otherwise the low three bits (KIND) are one
+ * of these and the bits above are 1 + the building's index in its chunk's list.
  */
-export const FLOOR = 1;
-export const WALL = 2;
-export const DOOR = 3;
+export const FLOOR = Part.Floor;
+export const WALL = Part.Wall;
+export const DOOR = Part.Door;
+export const PARTITION = Part.Partition;
+export const KIND = 7;
+/**
+ * The inside of a building whose floor plan the chunk hasn't been told yet.
+ * Searches that pass by buildings only ever meet their outside walls, so a
+ * plan is only worked out once something asks about a cell inside (see layout).
+ */
+const UNPLANNED = 0;
 
 /** What's underfoot on open ground (see `CityState.surface`). */
 export const Surface = { Paved: 1, Grass: 2, Water: 3 } as const;
 
 /** Which building, if any, covers each cell of a chunk, and whether the cell is floor, wall or door. */
 interface Layout {
+  /** The chunk's first cell. */
+  x0: number;
+  y0: number;
   code: Uint16Array;
   blds: Building[];
   /** Surface of each cell, filled in as cells are asked about (0 until then). */
@@ -165,13 +181,19 @@ export class CityState {
     return this.sum(x, y, x, y, upto, (h) => (covers(h, x, y) ? h.dmg : 0));
   }
 
+  /** Damage that knocks a hole in the wall or door at cell (x, y) of the building. Partitions and doors are flimsy. */
+  wallHpAt(b: Building, x: number, y: number): number {
+    const part = partAt(b, Math.floor(x), Math.floor(y));
+    return part === Part.Partition || part === Part.Door ? PARTITION_HP : b.wallHp;
+  }
+
   wallBroken(b: Building, x: number, y: number, upto = this.hits.length): boolean {
-    return this.hits.length > 0 && this.damageAt(x, y, upto) >= b.wallHp;
+    return this.hits.length > 0 && this.damageAt(x, y, upto) >= this.wallHpAt(b, x, y);
   }
 
   /** How much more damage this wall cell can take. */
   wallLeft(b: Building, x: number, y: number): number {
-    return b.wallHp - (this.hits.length ? this.damageAt(x, y) : 0);
+    return this.wallHpAt(b, x, y) - (this.hits.length ? this.damageAt(x, y) : 0);
   }
 
   cell(x: number, y: number, upto = this.hits.length): CellInfo {
@@ -180,10 +202,7 @@ export class CityState {
     if (!code) return OPEN;
     const b = this.layoutBuilding(code);
     if (this.collapsed(b, upto)) return { kind: 'rubble', building: b };
-    const kind = code & 3;
-    if (kind === FLOOR) return { kind: 'floor', building: b };
-    if (this.wallBroken(b, x, y, upto)) return { kind: 'hole', building: b };
-    return { kind: kind === DOOR ? 'door' : 'wall', building: b };
+    return this.partCell(b, code & KIND, x, y, upto);
   }
 
   /** `cell` worked out from the buildings directly, for points that aren't on the 1 m grid. */
@@ -191,18 +210,61 @@ export class CityState {
     const b = buildingAt(x, y, this.seed);
     if (!b) return OPEN;
     if (this.collapsed(b, upto)) return { kind: 'rubble', building: b };
-    if (!onRing(b, x, y)) return { kind: 'floor', building: b };
-    if (this.wallBroken(b, x, y, upto)) return { kind: 'hole', building: b };
-    return { kind: isDoor(b, x, y) ? 'door' : 'wall', building: b };
+    return this.partCell(b, partAt(b, Math.floor(x), Math.floor(y)), x, y, upto);
+  }
+
+  /** What's at (x, y), a `Part` of a building still standing. */
+  private partCell(b: Building, part: number, x: number, y: number, upto: number): CellInfo {
+    if (part === FLOOR) return { kind: 'floor', building: b };
+    if (this.hits.length && this.damageAt(x, y, upto) >= (part === WALL ? b.wallHp : PARTITION_HP)) return { kind: 'hole', building: b };
+    if (part === DOOR) return { kind: 'door', building: b };
+    return part === PARTITION ? { kind: 'wall', building: b, partition: true } : { kind: 'wall', building: b };
+  }
+
+  /**
+   * Does the 1 m cell (x, y) hide what's beyond it without stopping a shot? A
+   * tree, hedge or fence does, and so do a doorway and a partition wall, until
+   * they're knocked through or the building comes down.
+   */
+  conceals(x: number, y: number, upto = this.hits.length): boolean {
+    const code = this.layout(x, y);
+    if (!code) return this.coverStanding(x, y, upto) !== Cover.None;
+    const kind = code & KIND;
+    if (kind !== DOOR && kind !== PARTITION) return false;
+    const b = this.layoutBuilding(code);
+    return !this.hits.length || (!this.collapsed(b, upto) && this.damageAt(x, y, upto) < PARTITION_HP);
   }
 
   /**
    * Layout code of the 1 m cell (x, y) as the city was built, before any damage
-   * (see FLOOR, WALL, DOOR). x and y must be integers. Pathfinding asks this for
+   * (see FLOOR, WALL, DOOR, PARTITION). x and y must be integers. Pathfinding asks this for
    * every cell it looks at, so the layout is cached in chunks.
    */
   layout(x: number, y: number): number {
-    return this.chunk(x, y).code[(y & 63) * LAYOUT + (x & 63)];
+    const chunk = this.chunk(x, y);
+    const i = (y & 63) * LAYOUT + (x & 63);
+    const c = chunk.code[i];
+    return c & KIND || !c ? c : this.furnish(chunk, c, i);
+  }
+
+  /** Is there a building on the 1 m cell (x, y)? Quicker than `layout` where it doesn't matter which part of one. */
+  built(x: number, y: number): boolean {
+    return this.chunk(x, y).code[(y & 63) * LAYOUT + (x & 63)] !== 0;
+  }
+
+  /** Fill in the floor plan of the building behind the unplanned code `c` over the chunk, and return cell i's code. */
+  private furnish(chunk: Layout, c: number, i: number): number {
+    const b = chunk.blds[(c >> 3) - 1];
+    const { parts } = planOf(b);
+    const w = b.x1 - b.x0;
+    const tag = c & ~KIND;
+    for (let y = Math.max(b.y0, chunk.y0); y < Math.min(b.y1, chunk.y0 + LAYOUT); y++) {
+      for (let x = Math.max(b.x0, chunk.x0); x < Math.min(b.x1, chunk.x0 + LAYOUT); x++) {
+        const j = (y - chunk.y0) * LAYOUT + (x - chunk.x0);
+        if (chunk.code[j] === c) chunk.code[j] = tag | parts[(y - b.y0) * w + x - b.x0];
+      }
+    }
+    return chunk.code[i];
   }
 
   /**
@@ -258,7 +320,7 @@ export class CityState {
 
   /** The building behind a nonzero code just returned by `layout`. */
   layoutBuilding(code: number): Building {
-    return this.lastLayout!.blds[(code >> 2) - 1];
+    return this.lastLayout!.blds[(code >> 3) - 1];
   }
 
   /** Rasterise the buildings over chunk (kx, ky), each clipped to its own block as `buildingAt` sees it. */
@@ -277,29 +339,24 @@ export class CityState {
           const cy0 = Math.max(b.y0, y0, by * BLOCK);
           const cy1 = Math.min(b.y1, y1, (by + 1) * BLOCK);
           if (cx0 >= cx1 || cy0 >= cy1) continue;
-          const tag = blds.push(b) << 2;
+          const tag = blds.push(b) << 3;
           for (let y = cy0; y < cy1; y++) {
             for (let x = cx0; x < cx1; x++) {
               const i = (y - y0) * LAYOUT + (x - x0);
               // Where footprints overlap, the first building listed wins, as in buildingAt.
-              if (!code[i]) code[i] = tag | (onRing(b, x, y) ? WALL : FLOOR);
+              if (!code[i]) code[i] = tag | (onRing(b, x, y) ? (isDoor(b, x, y) ? DOOR : WALL) : UNPLANNED);
             }
-          }
-          for (const d of b.doors) {
-            if (d.x < cx0 || d.x >= cx1 || d.y < cy0 || d.y >= cy1) continue;
-            const i = (d.y - y0) * LAYOUT + (d.x - x0);
-            if (code[i] === (tag | WALL)) code[i] = tag | DOOR;
           }
         }
       }
     }
-    return { code, blds, surface: new Uint8Array(LAYOUT * LAYOUT), cover: new Uint8Array(LAYOUT * LAYOUT) };
+    return { x0, y0, code, blds, surface: new Uint8Array(LAYOUT * LAYOUT), cover: new Uint8Array(LAYOUT * LAYOUT) };
   }
 
-  /** The intact building a cell is inside of (floor or doorway), if any. */
+  /** The intact building a cell is inside of (floor, doorway or breach), if any. */
   inside(x: number, y: number): Building | null {
     const c = this.cell(x, y);
-    return c.kind === 'floor' || c.kind === 'door' ? c.building : null;
+    return c.kind === 'floor' || c.kind === 'door' || c.kind === 'hole' ? c.building : null;
   }
 
   /** Water, cached at 2 m resolution in 128 m chunks (it changes slowly and is expensive to evaluate). */
