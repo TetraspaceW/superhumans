@@ -21,6 +21,7 @@ import {
 import type { Camera } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { FieldLayer, fieldsMove } from '../render/fields';
+import { pulseArea } from '../render/pulse';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken } from '../render/tokens';
@@ -173,6 +174,7 @@ export class HubScreen implements Scene {
         ctx.strokeStyle = isHq ? 'rgba(255,215,106,0.55)' : traced ? 'rgba(77,227,255,0.55)' : threat ? 'rgba(255,77,94,0.35)' : 'rgba(150,210,255,0.3)';
         ctx.lineWidth = traced ? 1.5 : 1;
         ctx.stroke();
+        pulseArea(ctx, x, y, sig + 2);
       }
       const zoomedIn = cam.mpp < 15;
       drawToken(ctx, x, y, {

@@ -1,6 +1,7 @@
 // Canvas drawing for unit tokens and map markers, in CSS-pixel space.
 
 import type { VehicleShape } from '../core/vehicles';
+import { pulseArea } from './pulse';
 
 /** Your side, the villains, and civilians caught in the middle. */
 export const TEAM_COLORS = ['#4da3ff', '#ff4d5e', '#f2d36b'] as const;
@@ -37,6 +38,7 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
     ctx.beginPath();
     ctx.arc(x, y, r + 6 + pulse * 2, 0, Math.PI * 2);
     ctx.stroke();
+    pulseArea(ctx, x, y, r + 9);
   }
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 8;
@@ -130,6 +132,7 @@ export function drawStack(ctx: CanvasRenderingContext2D, x: number, y: number, c
     ctx.beginPath();
     ctx.arc(x, y, r + 6 + pulse * 2, 0, Math.PI * 2);
     ctx.stroke();
+    pulseArea(ctx, x, y, r + 9);
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
@@ -294,6 +297,7 @@ function vehicleDetail(ctx: CanvasRenderingContext2D, s: VehicleStyle): void {
       ctx.strokeStyle = 'rgba(30,34,40,0.85)';
       ctx.lineWidth = Math.max(1.5, L * 0.025);
       const spin = (s.now ?? 0) / 90;
+      pulseArea(ctx, L * 0.06, 0, L * 0.47 + 2);
       for (const k of [0, Math.PI / 2]) {
         const dx = Math.cos(spin + k) * L * 0.46;
         const dy = Math.sin(spin + k) * L * 0.46;
@@ -383,6 +387,7 @@ function drawMarker(ctx: CanvasRenderingContext2D, x: number, y: number, s: Vehi
     ctx.beginPath();
     ctx.arc(x, y, MARKER_R + 5 + pulse * 2, 0, Math.PI * 2);
     ctx.stroke();
+    pulseArea(ctx, x, y, MARKER_R + 8);
   }
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 8;
@@ -434,6 +439,7 @@ function drawBody(ctx: CanvasRenderingContext2D, x: number, y: number, s: Vehicl
     ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
     ctx.lineWidth = 7 + pulse * 2;
     ctx.stroke();
+    pulseArea(ctx, 0, 0, Math.hypot(L, W) / 2 + 6);
   }
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 8;

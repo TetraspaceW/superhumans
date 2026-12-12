@@ -219,8 +219,8 @@ export class BattleScreen implements Scene {
   }
 
   animating(): boolean {
-    // New fields spread out.
-    return this.fieldBorn.size > 0;
+    // New fields spread out, and new craters open up.
+    return this.fieldBorn.size > 0 || this.craterBorn.size > 0;
   }
 
   pulsing(): boolean {
@@ -228,7 +228,7 @@ export class BattleScreen implements Scene {
   }
 
   groundMoves(): boolean {
-    return this.fieldBorn.size > 0 || fieldsMove(this.b.city.ground);
+    return this.fieldBorn.size > 0 || this.craterBorn.size > 0 || fieldsMove(this.b.city.ground);
   }
 
   onViewChange(): void {

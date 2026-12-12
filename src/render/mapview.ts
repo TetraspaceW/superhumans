@@ -3,6 +3,7 @@ import { GRID_LEVELS, REGION_HALF, formatMeters, type GridLevel } from '../core/
 import type { Crater } from '../battle/types';
 import { Camera, MAX_MPP, clampMpp, easeInOut, zoomPath, type View } from './camera';
 import { withAlpha, type Effect } from './effects';
+import { pulsesOf } from './pulse';
 import { TileManager } from './tiles';
 
 export interface PointerInfo {
@@ -27,6 +28,7 @@ export interface Scene {
   /**
    * Something pulses or flickers just for the look of it (the selection, presence circles, fire). That's redrawn at
    * most PULSE_FPS times a second, and not at all on a machine that takes too long to draw the map (see `calm`).
+   * Whatever pulses in drawWorld says where (pulseArea), and only there is redrawn.
    */
   pulsing?(): boolean;
   /**
@@ -50,12 +52,12 @@ const SNAP_PX = 2;
 /** Most frames a second to draw for things that only pulse. */
 const PULSE_FPS = 30;
 /**
- * A machine whose frames for pulsing take longer than this (counting the browser's painting, in ms) stops pulsing
- * things: at PULSE_FPS that's already a sixth of its time, for nothing but looks.
+ * A machine whose frames that draw the ground afresh take longer than this (counting the browser's painting, in
+ * ms) goes calm: it has no time to spare for things that only pulse.
  */
-const PULSE_BUDGET_MS = 5;
-/** How many frames for pulsing to time before deciding. */
-const PULSE_SAMPLES = 20;
+const CALM_MS = 8;
+/** How many such frames to time before deciding. */
+const CALM_SAMPLES = 20;
 
 export class MapView {
   readonly cam = new Camera();
@@ -79,10 +81,17 @@ export class MapView {
   private groundStale = true;
   /** Where the camera was for the last frame, to tell when it's moving. */
   private lastAt = '';
-  /** How long recent frames for pulsing took, to see if this machine can spare it. */
-  private pulseCosts: number[] = [];
-  private pulseStart = 0;
-  private pulseTimer = new MessageChannel();
+  /** Where things pulsed in the last frame (see pulseArea). */
+  private pulses: number[] = [];
+  /** The timer for the next frame for pulsing (see pulseLater). */
+  private pulseWait = 0;
+  /** How long recent frames that drew the ground took, to see if this machine should go calm. */
+  private groundCosts: number[] = [];
+  /** When each frame still being timed started, and the channel that says when the browser has painted it. */
+  private timing: number[] = [];
+  private painted = new MessageChannel();
+  /** The frame being drawn draws the ground afresh. */
+  private groundDrawn = false;
   /**
    * This machine takes too long to draw a frame to spend them on things that only pulse: they hold still, and the
    * terrain is smoothed more cheaply.
@@ -103,7 +112,7 @@ export class MapView {
     this.resize();
     this.bindInput();
     // Posted while a frame is being drawn, this arrives once the browser has painted it.
-    this.pulseTimer.port1.onmessage = () => this.timedPulse(performance.now() - this.pulseStart);
+    this.painted.port1.onmessage = () => this.timedGround(performance.now() - this.timing.shift()!);
   }
 
   get scene(): Scene | null {
@@ -249,35 +258,52 @@ export class MapView {
       this.scene?.onViewChange?.();
     }
     const moving = this.wanted || flying || this.effects.length > 0 || now < this.shakeEnd || !!this.scene?.animating?.();
-    const pulsing = !this.calm && !!this.scene?.pulsing?.();
-    // Rendering frames at 60 Hz, every other one does for pulsing (a little slack for the timer).
-    if (moving || (pulsing && now - this.drawnAt >= 1000 / PULSE_FPS - 4)) {
+    // A little slack: at 60 Hz, every other frame does for pulsing.
+    if (moving || (this.pulsing() && now - this.drawnAt >= 1000 / PULSE_FPS - 4)) {
       this.wanted = false;
       this.drawnAt = now;
-      this.render(now);
-      if (!moving) {
-        this.pulseStart = start;
-        this.pulseTimer.port2.postMessage(0);
+      this.groundDrawn = false;
+      this.render(now, !moving);
+      if (this.groundDrawn && !this.calm) {
+        this.timing.push(start);
+        this.painted.port2.postMessage(0);
       }
     }
     this.effects = this.effects.filter((e) => now - e.start < e.dur);
-    if (this.camAnim || this.effects.length || now < this.shakeEnd || this.scene?.animating?.() || pulsing) this.schedule();
+    if (this.camAnim || this.effects.length || now < this.shakeEnd || this.scene?.animating?.()) this.schedule();
+    else if (this.pulsing()) this.pulseLater();
   }
 
-  /** A frame drawn only for pulsing took `ms`: once there are enough of them, see whether this machine can spare it. */
-  private timedPulse(ms: number): void {
+  /** Is anything in view pulsing, that's worth drawing frames for? */
+  private pulsing(): boolean {
+    return !this.calm && !!this.scene?.pulsing?.() && (this.pulses.length > 0 || !!this.scene?.groundMoves?.());
+  }
+
+  /** Ask for a frame in time for the next pulse, rather than waking up every frame to see if it's time. */
+  private pulseLater(): void {
+    if (this.raf || this.pulseWait) return;
+    const wait = this.drawnAt + 1000 / PULSE_FPS - 6 - performance.now();
+    this.pulseWait = window.setTimeout(() => {
+      this.pulseWait = 0;
+      this.schedule();
+    }, Math.max(0, wait));
+  }
+
+  /** A frame that drew the ground afresh took `ms`: once there are enough of them, see whether to go calm. */
+  private timedGround(ms: number): void {
     if (this.calm) return;
-    this.pulseCosts.push(ms);
-    if (this.pulseCosts.length < PULSE_SAMPLES) return;
-    const median = [...this.pulseCosts].sort((a, b) => a - b)[PULSE_SAMPLES >> 1];
-    this.pulseCosts = [];
-    if (median > PULSE_BUDGET_MS) {
+    this.groundCosts.push(ms);
+    if (this.groundCosts.length < CALM_SAMPLES) return;
+    const median = [...this.groundCosts].sort((a, b) => a - b)[CALM_SAMPLES >> 1];
+    this.groundCosts = [];
+    if (median > CALM_MS) {
       this.calm = true;
       console.info(`Drawing the map takes ${median.toFixed(1)} ms a frame here: things that pulse will hold still.`);
     }
   }
 
-  private render(now: number): void {
+  /** Draw a frame; or with `onlyPulses`, just where things pulse, if nothing else has changed. */
+  private render(now: number, onlyPulses = false): void {
     const ctx = this.ctx;
     const cam = this.cam;
     let ox = 0;
@@ -294,30 +320,48 @@ export class MapView {
 
     const at = `${cam.x},${cam.y},${cam.mpp},${cam.w},${cam.h},${this.dpr}`;
     const moves = !!this.scene?.groundMoves?.();
-    if (!this.groundStale && at === this.groundAt && !moves) {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(this.ground, 0, 0);
-    } else if (at !== this.lastAt || moves) {
-      // The camera is on the move (or the ground is): this ground won't last past the frame, so don't keep it.
-      this.drawGround(ctx, now);
-      this.groundAt = '';
+    const kept = !this.groundStale && at === this.groundAt && !moves;
+    if (onlyPulses && kept) {
+      // Everything else is as it was last frame: draw the frame again, but only where things pulse. A rectangle at a
+      // time: clipped to several at once, the canvas smooths the edges of what it draws a little differently.
+      for (const [x0, y0, x1, y1] of merged(this.pulses)) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath();
+        ctx.rect(x0, y0, x1 - x0, y1 - y0);
+        ctx.clip();
+        ctx.drawImage(this.ground, 0, 0);
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.scene?.drawWorld?.(ctx, this, now);
+        this.drawScale(ctx);
+        ctx.restore();
+      }
     } else {
-      this.drawGround(this.groundCtx, now);
-      this.groundAt = at;
-      this.groundStale = false;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(this.ground, 0, 0);
+      if (kept) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(this.ground, 0, 0);
+      } else if (at !== this.lastAt || moves) {
+        // The camera is on the move (or the ground is): this ground won't last past the frame, so don't keep it.
+        this.drawGround(ctx, now);
+        this.groundAt = '';
+      } else {
+        this.drawGround(this.groundCtx, now);
+        this.groundAt = at;
+        this.groundStale = false;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(this.ground, 0, 0);
+      }
+      this.lastAt = at;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.pulses = pulsesOf(() => this.scene?.drawWorld?.(ctx, this, now));
+      for (const e of this.effects) {
+        const t = Math.min(1, Math.max(0, (now - e.start) / e.dur));
+        ctx.save();
+        e.draw(ctx, cam, t);
+        ctx.restore();
+      }
+      this.drawScale(ctx);
     }
-    this.lastAt = at;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.scene?.drawWorld?.(ctx, this, now);
-    for (const e of this.effects) {
-      const t = Math.min(1, Math.max(0, (now - e.start) / e.dur));
-      ctx.save();
-      e.draw(ctx, cam, t);
-      ctx.restore();
-    }
-    this.drawScale(ctx);
 
     cam.x -= ox * cam.mpp;
     cam.y -= oy * cam.mpp;
@@ -325,6 +369,7 @@ export class MapView {
 
   /** Everything under the units: the terrain, what the scene draws on it, craters, the grid and the region's edge. */
   private drawGround(ctx: CanvasRenderingContext2D, now: number): void {
+    this.groundDrawn = true;
     const cam = this.cam;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#15181d';
@@ -540,6 +585,26 @@ export class MapView {
  * A dashed rectangle spanning millions of pixels at street zoom would otherwise
  * ask the canvas backend to tessellate hundreds of thousands of off-screen dashes.
  */
+/** Rectangles (four numbers each, as pulsesOf gives them), with those that overlap merged into one. */
+function merged(areas: number[]): [number, number, number, number][] {
+  const out: [number, number, number, number][] = [];
+  for (let i = 0; i < areas.length; i += 4) {
+    let r: [number, number, number, number] = [areas[i], areas[i + 1], areas[i + 2], areas[i + 3]];
+    for (let j = 0; j < out.length; ) {
+      const o = out[j];
+      if (o[0] < r[2] && r[0] < o[2] && o[1] < r[3] && r[1] < o[3]) {
+        r = [Math.min(o[0], r[0]), Math.min(o[1], r[1]), Math.max(o[2], r[2]), Math.max(o[3], r[3])];
+        out.splice(j, 1);
+        j = 0;
+      } else {
+        j++;
+      }
+    }
+    out.push(r);
+  }
+  return out;
+}
+
 export function strokeClippedRect(
   ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, w: number, h: number, dash?: number[],
 ): void {
