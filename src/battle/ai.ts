@@ -1,5 +1,5 @@
 import * as S from '../core/scale';
-import { findPath, lineOfFire, walkPath, type PathOpts } from './nav';
+import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
   actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, reachDist as gap, structureHit,
   hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, standError, suppressAmount, trumpAffected, unitById,
@@ -292,6 +292,121 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   return [];
 }
 
+// ------------------------------------------------------------------ keeping out of reach
+
+/** What a foe could do to `u` in its coming turn. */
+interface Menace {
+  foe: Unit;
+  /** How far it can get before it strikes, and how far its strike then carries. */
+  move: number;
+  range: number;
+  /** Its longest reach is a shot, which needs a clear line of fire. */
+  ranged: boolean;
+  /** The share of `u`'s health its hardest hit would take, expected. */
+  hit: number;
+}
+
+/** Everyone in sight who could hurt `u` in their coming turn: not the stunned, nor anyone still busy with the job. */
+function menaces(b: Battle, u: Unit): Menace[] {
+  const hp = Math.max(1, hpOf(u));
+  const out: Menace[] = [];
+  for (const e of alive(b)) {
+    if (!isFoe(u, e) || hasStatus(e, 'stun') || onTheJob(b, e) || !visibleTo(b, u.team, e)) continue;
+    let range = 0;
+    let ranged = false;
+    let hit = 0;
+    // A vehicle strikes with whoever is riding in it, once they're out.
+    for (const r of e.kind === 'vehicle' ? riders(b, e) : [e]) {
+      for (const a of actionsFor(b, r)) {
+        if (!isAttack(a)) continue;
+        hit = Math.max(hit, expectedDamage(r, u, a) / hp);
+        const reach = a.range + (a.radius ?? 0);
+        if (reach > range) [range, ranged] = [reach, a.kind === 'ranged'];
+      }
+    }
+    if (hit > 0) out.push({ foe: e, move: unitStats(e).move * (hasStatus(e, 'mire') ? 0.25 : 1), range, ranged, hit });
+  }
+  return out;
+}
+
+/**
+ * Could `m` strike someone standing at `p`? Anyone who can get right up to them can; a shot needs a clear line from
+ * where the shooter stands, or from somewhere it can step to: nobody can see round a building they can't get past.
+ */
+function canHit(b: Battle, m: Menace, p: P): boolean {
+  const d = reachDist(p, m.foe);
+  if (d > m.move + m.range) return false;
+  if (!m.ranged || d <= m.move + 1) return true;
+  if (d <= m.range && lineOfFire(b.city, m.foe, p)) return true;
+  if (m.move < 1) return false;
+  const ang = Math.atan2(p.y - m.foe.y, p.x - m.foe.x);
+  for (const turn of [0, Math.PI / 2, -Math.PI / 2]) {
+    const q = { x: Math.round(m.foe.x + Math.cos(ang + turn) * m.move), y: Math.round(m.foe.y + Math.sin(ang + turn) * m.move) };
+    if (dist(q, p) <= m.range && lineOfFire(b.city, q, p)) return true;
+  }
+  return false;
+}
+
+/** The share of its health a unit standing at `p` could lose to `ms` (it can come to more than all of it). */
+const riskAt = (b: Battle, ms: Menace[], p: P): number => ms.reduce((s, m) => (canHit(b, m, p) ? s + m.hit : s), 0);
+
+/** How far off `u` could be and still hit someone next turn. */
+function strikeReach(b: Battle, u: Unit): number {
+  const a = bestAttack(b, u);
+  return unitStats(u).move + (a ? a.range + (a.radius ?? 0) : 0);
+}
+
+/** With less of its health than this at stake, nobody bothers keeping out of reach. */
+const WARY = 0.15;
+/** What having nobody left in reach for next turn counts for, next to the share of health at stake. */
+const ALOOF = 0.3;
+/** Spots each way round, and rings of them out to as far as it can go, to consider falling back to. */
+const BEARINGS = 16;
+const RINGS = 3;
+/** Walkers who could go further than this don't flood their move to see where they can get to; they try routes. */
+const FALLBACK_FLOOD = 150;
+/** The search for a way back. */
+const BACK: PathOpts = { nodeLimit: 15_000 };
+
+/**
+ * After acting, use what's left of the move to get out of reach of whoever could hit back: behind a building from a
+ * Blaster, further off than a Brute can come. Spots that still leave someone in reach for next turn are better, so
+ * it's hit and run rather than run away.
+ */
+function fallBack(b: Battle, u: Unit): BattleEvent[] {
+  if (u.moveLeft < 1 || u.aboard || u.down || b.winner !== null) return [];
+  const ms = menaces(b, u);
+  if (!ms.length) return [];
+  const reach = strikeReach(b, u);
+  const score = (p: P, moved: number) =>
+    riskAt(b, ms, p) + (ms.some((m) => reachDist(p, m.foe) <= reach) ? 0 : ALOOF) + (hazardAt(b, p.x, p.y) ? 1 : 0) + 0.05 * moved;
+  const stay = score(u, 0);
+  if (stay < WARY) return [];
+  const prof = moveProfile(u);
+  const R = Math.floor(u.moveLeft);
+  const f = prof.fly || R > FALLBACK_FLOOD ? null : flood(b.city, prof, u, R);
+  const options: { p: P; s: number }[] = [];
+  for (let k = 1; k <= RINGS; k++) {
+    for (let i = 0; i < BEARINGS; i++) {
+      // Round a square, since a step along the diagonal costs no more.
+      const ang = (2 * Math.PI * i) / BEARINGS;
+      const r = (R * k) / RINGS / Math.max(Math.abs(Math.cos(ang)), Math.abs(Math.sin(ang)));
+      const p = { x: u.x + Math.round(Math.cos(ang) * r), y: u.y + Math.round(Math.sin(ang) * r) };
+      if ((p.x === u.x && p.y === u.y) || standError(b, u, p.x, p.y)) continue;
+      if (f && f.cost[(p.y - f.y0) * f.size + p.x - f.x0] < 0) continue;
+      options.push({ p, s: score(p, k / RINGS) });
+    }
+  }
+  options.sort((p, q) => p.s - q.s);
+  let tries = 0;
+  for (const o of options) {
+    if (o.s > stay - 0.1 || tries++ >= 6) break;
+    const route = findPath(b.city, prof, u, o.p, u.moveLeft, BACK);
+    if (route) return moveUnit(b, u, o.p, route);
+  }
+  return [];
+}
+
 /**
  * Carry out the best plan, if it's worth doing. Before moving, a feeble one can wait in case there's something better
  * further on; once `settled` (moved as far as it's going), anything that does some good beats standing about, even
@@ -334,18 +449,19 @@ function workTheJob(b: Battle, u: Unit): BattleEvent[] {
   }
 }
 
-/** One unit's whole turn: act if worthwhile, otherwise advance and look again. */
+/** One unit's whole turn: act if worthwhile, otherwise advance and look again; then fall back if need be. */
 export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   if (u.down || b.winner !== null) return [];
   // Until they notice the heroes, villains caught in the act carry on with the job.
   if (onTheJob(b, u)) return workTheJob(b, u);
   if (u.kind === 'vehicle') return drive(b, u);
   const acted = tryAct(b, u);
-  if (acted) return acted;
+  if (acted) return [...acted, ...fallBack(b, u)];
   // Riders stay aboard until there's something to do within reach of wherever they've been taken.
   if (u.aboard) return [];
   const moved = advance(b, u);
-  return [...moved, ...(tryAct(b, u, true) ?? [])];
+  const late = tryAct(b, u, true);
+  return [...moved, ...(late ? [...late, ...fallBack(b, u)] : [])];
 }
 
 /** Yields each unit's events in turn so the UI can animate between steps. */
