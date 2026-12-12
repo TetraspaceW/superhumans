@@ -8,7 +8,7 @@ import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stop
 import { buildingsInRect, onStreet } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
-  castLine, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
+  castFlight, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
 } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
 import {
@@ -1422,7 +1422,7 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
       }
       break;
     case 'gust':
-      if (!tgt.down) hurl(b, tgt, tgt.x - att.x, tgt.y - att.y, S.knockbackDist(a.rating), S.damageFor(a.rating), info.color, ev);
+      if (!tgt.down) knockBack(b, tgt, tgt.x - att.x, tgt.y - att.y, S.knockbackDist(a.rating), S.damageFor(a.rating), info.color, ev);
       break;
     case 'drain': {
       const heal = dmg * 0.3;
@@ -1447,21 +1447,90 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
   }
 }
 
-/** Fling `u` up to `kb` metres along (dx, dy). */
-function hurl(b: Battle, u: Unit, dx: number, dy: number, kb: number, power: number, color: string, ev: BattleEvent[]): void {
+/** In tonnes, like a vehicle's: what anyone on foot weighs, however strong or tough they are. */
+const PERSON_MASS = 0.08;
+const TURRET_MASS = 0.2;
+export const massOf = (u: Unit): number => (u.kind === 'vehicle' ? vehicleKind(u).mass : u.kind === 'turret' ? TURRET_MASS : PERSON_MASS);
+
+/** Breakers in breaker state can't be knocked about. */
+export const standsFirm = (u: Unit): boolean => u.breaker && effectivePowers(u).some((p) => p.cls === 'Breaker');
+
+/**
+ * Knock `u` away along (dx, dy), `force` behind it, with a blow that would send a person `kb` metres. It's the
+ * blow's energy that's fixed, so something twice as heavy goes half as far: a car a seventeenth as far as its
+ * driver would. A Breaker in breaker state stands firm.
+ */
+function knockBack(b: Battle, u: Unit, dx: number, dy: number, kb: number, force: number, color: string, ev: BattleEvent[]): void {
+  if (standsFirm(u)) {
+    ev.push({ t: 'status', id: u.id, text: 'Stands firm', color });
+    return;
+  }
+  hurl(b, u, dx, dy, (kb * PERSON_MASS) / massOf(u), force, color, ev);
+}
+
+/** How much a flung body is hurt for every point of force a wall takes out of it. */
+const WALL_HURT = 0.5;
+
+/**
+ * Fling `u` up to `kb` metres along (dx, dy), `force` behind it. It crashes through the walls it still has the force
+ * to break and is stopped by the rest (see `castFlight`), and every one of them hurts: it isn't braced for them, the
+ * way someone smashing through walls on their own two feet is. A vehicle keeps going, turned the way it was flung.
+ */
+function hurl(b: Battle, u: Unit, dx: number, dy: number, kb: number, force: number, color: string, ev: BattleEvent[]): void {
   const len = Math.hypot(dx, dy) || 1;
   const lim = S.REGION_HALF - 2;
   const aim = { x: Math.round(clamp(u.x + (dx / len) * kb, -lim, lim)), y: Math.round(clamp(u.y + (dy / len) * kb, -lim, lim)) };
-  // Flung bodies crash through walls they're hit hard enough to break, and stop at the rest.
-  const flight = castLine(b.city, { fly: false, aquatic: true, breakPower: power }, u, aim, kb);
+  // An aircraft up in the air goes over everything.
+  const flight = castFlight(b.city, { fly: airborne(u), aquatic: true, breakPower: 0 }, u, aim, (kb * Math.max(Math.abs(dx), Math.abs(dy))) / len, force);
   const from = { x: u.x, y: u.y };
-  for (const c of flight.breaks) structural(b, ev, { x: c.x + 0.5, y: c.y + 0.5, r: 1, square: true, dmg: power });
-  const to = findStandable(b, u, flight.end.x, flight.end.y, 6) ?? from;
-  ev.push({ t: 'knockback', id: u.id, from, to });
+  const broke = flight.hits.filter((h) => h.broke);
+  for (const h of broke) structural(b, ev, { x: h.at.x + 0.5, y: h.at.y + 0.5, r: 1, square: true, dmg: force });
+  const was = { facing: u.facing, speed: u.speed };
+  if (u.kind === 'vehicle') deflect(u, dx / len, dy / len, kb);
+  let to = findStandable(b, u, flight.end.x, flight.end.y, 6);
+  if (!to) {
+    // Nowhere for it to fetch up, turned the way it is now: it stays where it was, as it was.
+    if (u.kind === 'vehicle') Object.assign(u, was);
+    to = from;
+  }
+  ev.push({ t: 'knockback', id: u.id, from, to, ...(u.facing !== was.facing ? { facing: u.facing } : {}) });
   setPos(b, u, to);
-  if (u.kind === 'vehicle') u.speed = 0;
-  const walls = flight.breaks.length;
-  ev.push({ t: 'status', id: u.id, text: `Hurled ${S.formatMeters(dist(from, to))}${walls ? ` through ${walls} wall${walls === 1 ? '' : 's'}` : ''}`, color });
+  const walls = broke.length;
+  const stop = flight.hits.find((h) => !h.broke);
+  const what = [
+    walls ? `through ${walls} wall${walls === 1 ? '' : 's'}` : '',
+    stop ? `into ${b.city.cell(stop.at.x, stop.at.y).kind !== 'wall' ? 'rock' : walls ? 'another wall' : 'a wall'}` : '',
+  ].filter(Boolean).join(' and ');
+  const moved = dist(from, to);
+  ev.push({ t: 'status', id: u.id, text: moved ? `Hurled ${S.formatMeters(moved)}${what ? ` ${what}` : ''}` : what ? `Slammed ${what}` : 'Barely budges', color });
+  const hurt = WALL_HURT * flight.hits.reduce((sum, h) => sum + h.force, 0);
+  if (hurt > 0) {
+    log(b, ev, `${u.kind === 'vehicle' ? capital(theVehicle(u)) : u.name} is flung ${what} for ${S.formatNum(hurt)}.`, u.id);
+    applyDamage(b, u, hurt, ev);
+  }
+}
+
+/**
+ * Knocked `kb` metres along the unit vector (dx, dy), a vehicle doesn't stop dead: it carries on with its own
+ * momentum, turned toward the way it was knocked. The knock's push all goes into the shove, so it's going no faster
+ * than it was; a light knock barely turns it, and a hard one can turn it right round, or stop it dead head on.
+ * Going backwards, it keeps going backwards.
+ */
+function deflect(v: Unit, dx: number, dy: number, kb: number): void {
+  const s = speedOf(v);
+  if (Math.abs(s) <= STOPPED) return;
+  const f = v.facing ?? 0;
+  // As fast as it'd have to be skidding to go that far, the way a body thrown along the ground does.
+  const kick = Math.sqrt(2 * TUMBLE * kb);
+  const vx = s * Math.cos(f) + dx * kick;
+  const vy = s * Math.sin(f) + dy * kick;
+  const now = Math.min(Math.abs(s), Math.hypot(vx, vy));
+  if (now <= STOPPED) {
+    v.speed = 0;
+    return;
+  }
+  v.facing = s > 0 ? Math.atan2(vy, vx) : Math.atan2(-vy, -vx);
+  v.speed = Math.sign(s) * now;
 }
 
 // ------------------------------------------------------------------ terrain
@@ -1550,8 +1619,8 @@ function groundTurn(b: Battle, u: Unit, ev: BattleEvent[]): void {
     if (info.blows && !u.down) {
       // Out from the eye and round with the wind.
       const ang = u.x === f.x && u.y === f.y ? b.rng.next() * Math.PI * 2 : Math.atan2(u.y - f.y, u.x - f.x) + 0.9;
-      log(b, ev, `The gale throws ${u.name} about.`, u.id);
-      hurl(b, u, Math.cos(ang), Math.sin(ang), Math.max(2, f.r * 0.5), S.damageFor(f.rating), color, ev);
+      log(b, ev, standsFirm(u) ? `${u.name} stands firm in the gale.` : `The gale throws ${u.name} about.`, u.id);
+      knockBack(b, u, Math.cos(ang), Math.sin(ang), Math.max(2, f.r * 0.5), S.damageFor(f.rating) * SHAKE_MULT, color, ev);
     }
     if (info.exposes && u.hidden) {
       u.hidden = false;
