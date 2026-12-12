@@ -1530,12 +1530,6 @@ export class BattleScreen implements Scene {
       );
     }
     p.append(actions);
-    const going = Math.abs(speedOf(u)) > STOPPED;
-    p.append(
-      h('div', { class: 'hint' }, inside.length
-        ? `Click ground to ${k.air ? 'fly' : 'drive'} there: it can only speed up, slow down and turn so much in a round, so where it can get to depends on how it's going now. ${going ? `If you don't, it carries straight on at ${kmh(speedOf(u))}. ` : ''}Anyone inside rides along; nobody can get in or out above ${kmh(SAFE_EXIT)} without jumping.`
-        : going ? `Nobody at the wheel: it'll roll on at ${kmh(speedOf(u))} until it stops or hits something.` : 'Nobody aboard to drive it. Select someone and click it to get in.'),
-    );
   }
 
   private toggleArrival(): void {
