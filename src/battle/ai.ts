@@ -1,5 +1,5 @@
 import * as S from '../core/scale';
-import { findPath, lineOfFire, walkPath } from './nav';
+import { findPath, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
   actionsFor, alive, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, evasion, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
   moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
@@ -151,6 +151,13 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
   };
 }
 
+/**
+ * The search for a way toward the goal. Close by it finds the cheapest route; further off it settles for one that's
+ * nearly as cheap (see findPath), which looks at fewer cells and gets much further: a search for the cheapest runs
+ * out of cells a few hundred metres out, and anyone who can walk further than that would stop there.
+ */
+const ADVANCE: PathOpts = { partial: true, nodeLimit: 25_000, exactNodes: 2_000 };
+
 function bestAttack(b: Battle, u: Unit): ActionDef | null {
   const attacks = actionsFor(b, u).filter((a) => a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe');
   return attacks.length ? attacks.reduce((x, y) => (y.range > x.range ? y : x)) : null;
@@ -173,7 +180,7 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   if (inPosition(u)) return [];
   const prof = moveProfile(u);
   // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
-  const route = findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), { partial: true, nodeLimit: 25_000 });
+  const route = findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), ADVANCE);
   if (!route) return [];
   const walked = walkPath(b.city, prof, route, u.moveLeft, inPosition);
   // Back up along the walk until there's somewhere free to stand, out of the fire if we can help it.
