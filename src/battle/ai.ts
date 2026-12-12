@@ -474,19 +474,26 @@ function workTheJob(b: Battle, u: Unit): BattleEvent[] {
   }
 }
 
-/** One unit's whole turn: act if worthwhile, otherwise advance and look again; then fall back if need be. */
+/** After acting, with movement left: fall back out of reach if need be, or else carry on toward the fight. */
+function regroup(b: Battle, u: Unit): BattleEvent[] {
+  const back = fallBack(b, u);
+  return back.length ? back : advance(b, u);
+}
+
+/** One unit's whole turn: act if worthwhile, otherwise advance and look again; then regroup. */
 export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   if (u.down || b.winner !== null) return [];
   // Until they notice the heroes, villains caught in the act carry on with the job.
   if (onTheJob(b, u)) return workTheJob(b, u);
   if (u.kind === 'vehicle') return drive(b, u);
+  if (u.acted) return u.aboard ? [] : regroup(b, u);
   const acted = tryAct(b, u);
-  if (acted) return [...acted, ...fallBack(b, u)];
+  if (acted) return [...acted, ...regroup(b, u)];
   // Riders stay aboard until there's something to do within reach of wherever they've been taken.
   if (u.aboard) return [];
   const moved = advance(b, u);
   const late = tryAct(b, u, true);
-  return [...moved, ...(late ? [...late, ...fallBack(b, u)] : [])];
+  return [...moved, ...(late ? [...late, ...regroup(b, u)] : [])];
 }
 
 /** Yields each unit's events in turn so the UI can animate between steps. */
