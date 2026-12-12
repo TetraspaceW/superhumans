@@ -4,6 +4,9 @@
 // its tiles, and saves a .cpuprofile (open it in Chrome DevTools' Performance panel) to outdir.
 // Headless Chrome draws with a software GPU unless told otherwise; GPU=0 keeps it that way,
 // otherwise it uses the real GPU through ANGLE's OpenGL backend.
+// To play an old, slow PC: THROTTLE=6 slows the page's main thread six times over, CORES=2 tells the game it has
+// two cores (for its worker pools), and running it under `taskset -c 0,1` gives Chrome only two. `busy` is how much
+// of the scenario the main thread spent working.
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
@@ -27,9 +30,13 @@ page.on('console', (m) => {
   if (m.type() === 'error') console.log('[console.error]', m.text());
 });
 const cdp = await page.createCDPSession();
+if (process.env.THROTTLE) await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE) });
 await cdp.send('Profiler.enable');
 await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
 
+if (process.env.CORES) {
+  await page.evaluateOnNewDocument((n) => Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => n }), Number(process.env.CORES));
+}
 await page.evaluateOnNewDocument(() => {
   localStorage.clear();
   // Same world every run, so runs can be compared.
@@ -77,6 +84,8 @@ async function scenario(name, run) {
   await cdp.send('Profiler.start');
   const t0 = Date.now();
   const extra = (await run()) ?? {};
+  // Whether the map has given up on pulsing things, finding frames too dear on this machine.
+  extra.calm = await page.evaluate(() => window.__sh.view.calm);
   const wall = Date.now() - t0;
   const { profile } = await cdp.send('Profiler.stop');
   const { frames, long } = await page.evaluate(() => {
@@ -84,10 +93,17 @@ async function scenario(name, run) {
     return { frames: window.__frames, long: window.__long };
   });
   writeFileSync(`${out}/${name}.cpuprofile`, JSON.stringify(profile));
+  const idleId = new Set(profile.nodes.filter((n) => n.callFrame.functionName === '(idle)').map((n) => n.id));
+  let idle = 0;
+  let total = 0;
+  profile.samples.forEach((id, i) => {
+    total += profile.timeDeltas[i] ?? 0;
+    if (idleId.has(id)) idle += profile.timeDeltas[i] ?? 0;
+  });
   const dt = frames.slice(1).map((t, i) => t - frames[i]).sort((a, b) => a - b);
   const q = (p) => (dt.length ? dt[Math.min(dt.length - 1, Math.floor(p * dt.length))] : NaN);
   const r = {
-    name, wall, frames: dt.length, fps: (dt.length / wall) * 1000,
+    name, wall, frames: dt.length, fps: (dt.length / wall) * 1000, busy: `${((100 * (total - idle)) / Math.max(1, total)).toFixed(0)}%`,
     p50: q(0.5), p95: q(0.95), max: dt.at(-1) ?? NaN,
     longTasks: long.length, longMs: long.reduce((a, b) => a + b, 0), ...extra,
   };
