@@ -1,5 +1,5 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
+import { GRID_LEVELS, blastRange, formatMeters, formatNum, damageFor } from '../core/scale';
 import { vehicleSpeed } from '../core/vehicles';
 import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
@@ -8,7 +8,7 @@ import { flood, type PathResult } from '../battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
-  driveOptions, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  driveOptions, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, turretSpotError, turretSpotNear, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
@@ -116,6 +116,7 @@ export class BattleScreen implements Scene {
   private arrival: Arrival = 'slow';
   private hintCache: { key: string; text: string } | null = null;
   private boardCache: { key: string; ok: boolean } | null = null;
+  private turretCache: { key: string; at: P; err: string | null } | null = null;
   private damage = new DamageLayer();
   private ground = new FieldLayer();
   cinematic = true;
@@ -613,7 +614,32 @@ export class BattleScreen implements Scene {
       }).length;
       const warn = caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : '';
       this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * R + 1)}${leaves}${warn}`);
+    } else if (a.kind === 'turret') {
+      const m = this.turretInfo(a, this.hover);
+      const ok = !m.err;
+      const color = ok ? 'rgba(140,240,170,0.95)' : 'rgba(255,120,120,0.9)';
+      this.square(ctx, m.at, 0, ok ? 'rgba(120,230,160,0.25)' : 'rgba(255,90,90,0.2)', color, false, ok ? `turret here · fires ${formatMeters(blastRange(Math.max(1, a.rating - 1)))}` : m.err!);
+      const c = center(m.at);
+      ctx.beginPath();
+      ctx.arc(cam.sx(c.x), cam.sy(c.y), 5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
     }
+  }
+
+  /**
+   * Where clicking here would have the selected unit set its turret down, or
+   * why it can't. Zoomed out, any free spot in the picked grid cell will do.
+   */
+  private turretInfo(a: ActionDef, p: PointerInfo): { at: P; err: string | null } {
+    const u = this.selected!;
+    const s = this.view.snap(p.wx, p.wy);
+    const key = `${u.id}:${a.id}:${s.x},${s.y}:${this.b.version}`;
+    if (this.turretCache?.key === key) return this.turretCache;
+    const half = Math.min(8, Math.floor(this.view.snapLevel().size / 2));
+    const at = (half && turretSpotNear(this.b, u, a.power!, s.x, s.y, half)) || s;
+    this.turretCache = { key, at, err: turretSpotError(this.b, u, a.power!, at.x, at.y) };
+    return this.turretCache;
   }
 
   /**
@@ -732,7 +758,11 @@ export class BattleScreen implements Scene {
       const cx = Math.floor(p.wx);
       const cy = Math.floor(p.wy);
       const wall = ['wall', 'door'].includes(this.b.city.cell(cx, cy).kind);
-      if (a.target === 'point') {
+      if (a.kind === 'turret') {
+        const m = this.turretInfo(a, p);
+        if (m.err) toast(m.err, 'warn');
+        else void this.tryAction(a, m.at);
+      } else if (a.target === 'point') {
         const pt = target ? { x: target.x, y: target.y } : this.view.snap(p.wx, p.wy);
         void this.tryAction(a, pt);
       } else if (target) {
@@ -1445,6 +1475,7 @@ export class BattleScreen implements Scene {
     actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && moveBudget(this.b, u) < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
     p.append(actions);
     if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
+    else if (this.mode.kind === 'action' && this.mode.a.kind === 'turret') p.append(h('div', { class: 'hint' }, `Click a spot for the turret — ${u.name} walks over and sets it down there, if it's in reach this turn. Right-click to cancel.`));
     else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
   }
 

@@ -2,7 +2,7 @@ import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
   actionsFor, alive, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, evasion, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
-  moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
+  moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, turretSpotError, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
 
@@ -44,6 +44,25 @@ function hitValue(b: Battle, t: Unit, exp: number): number {
   return (frac * 10 + kill + threat) * fodder;
 }
 
+/** Where `u` sets a turret down: right beside them, on the side facing the nearest enemy if there is one. */
+function turretSpot(b: Battle, u: Unit, a: ActionDef, enemies: Unit[]): P | null {
+  const foe = enemies.length ? enemies.reduce((p, q) => (dist(u, q) < dist(u, p) ? q : p)) : null;
+  let best: P | null = null;
+  let bestD = Infinity;
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const c = { x: u.x + dx, y: u.y + dy };
+      if ((!dx && !dy) || turretSpotError(b, u, a.power!, c.x, c.y)) continue;
+      const d = foe ? Math.hypot(c.x - foe.x, c.y - foe.y) : 0;
+      if (d < bestD) {
+        best = c;
+        bestD = d;
+      }
+    }
+  }
+  return best;
+}
+
 export function planFor(b: Battle, u: Unit): Plan | null {
   if (u.acted) return null;
   const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
@@ -58,7 +77,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
 
   for (const a of actionsFor(b, u)) {
     // Nobody gets out of a vehicle just to power up: they wait until there's something to hit.
-    if (u.aboard && a.target === 'self') continue;
+    if (u.aboard && (a.target === 'self' || a.kind === 'turret')) continue;
     switch (a.kind) {
       case 'melee':
       case 'ranged':
@@ -85,9 +104,11 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'summon':
         consider({ action: a, target: {}, score: 7 });
         break;
-      case 'turret':
-        consider({ action: a, target: {}, score: enemies.length ? 5.5 : 2 });
+      case 'turret': {
+        const at = turretSpot(b, u, a, enemies);
+        if (at) consider({ action: a, target: at, score: enemies.length ? 5.5 : 2 });
         break;
+      }
       case 'analyze':
         for (const t of enemies) {
           if (!t.analyzed && t.kind !== 'vehicle' && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2.5 + unitStats(t).maxRating * 0.25 });
