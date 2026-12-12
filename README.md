@@ -35,12 +35,15 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
   what is, for it, close quarters (within a seventieth of its range) never misses.
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
-  real footprint with a 1 m wall ring, doors and a walkable interior, generated from the same functions the renderer
-  draws. Walkers path around walls (A* on the 1 m grid) or in through doors; Movers fly over; Brutes and Breakers in
-  breaker state crash through walls they can break in one blow. Walls block sight (Thinkers and anyone within
-  earshot still notice you) and Blasters need a clear line of fire. Damage to the city is a list of structural hits:
-  a wall cell is breached when the hits on it exceed its wall HP, and a building collapses, crushing anyone inside,
-  when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
+  real footprint with a 1 m outer wall, doors, and a floor plan inside (`planOf`) split into rooms with interior
+  doorways, load-bearing walls and plasterboard partitions, drawn in place of the roof once you zoom in close
+  (`s <= 0.5`). Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
+  in breaker state crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
+  and shots; partitions (30 HP) stop movement and sight, and doorways hide the next room (though from a doorway you can
+  see into the rooms either side), while shots go straight through both at anyone your side has spotted. Thinkers and
+  anyone within earshot still notice you through walls. Damage to the city is a list of structural hits: a wall,
+  partition or door cell is breached when the hits on it exceed its HP, and a building collapses, crushing anyone
+  inside, when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
 - **Cover** (`coverAt` in `src/world/city.ts`): tree canopies in parks, yards and woods, hedgerows round the fields,
   and the fences and hedges between suburban back yards block sight but not shots or anyone walking through. Someone
   behind a hedge can't be seen from beyond earshot, but a Blaster can shoot straight through it at anyone their side

@@ -1,6 +1,7 @@
 import { ELEMENT_INFO } from '../core/elements';
 import { GRID_LEVELS, REGION_HALF, formatMeters, type GridLevel } from '../core/scale';
 import type { Crater } from '../battle/types';
+import { PLAN_S } from '../world/city';
 import { Camera, MAX_MPP, clampMpp, easeInOut, zoomPath, type View } from './camera';
 import { withAlpha, type Effect } from './effects';
 import { pulsesOf } from './pulse';
@@ -141,6 +142,11 @@ export class MapView {
     this.ground.width = this.canvas.width;
     this.ground.height = this.canvas.height;
     this.requestRender();
+  }
+
+  /** Is the map in close enough to show what's inside buildings rather than their roofs? */
+  plans(): boolean {
+    return 2 ** this.tiles.levelFor(this.cam.mpp, this.dpr) <= PLAN_S;
   }
 
   /**

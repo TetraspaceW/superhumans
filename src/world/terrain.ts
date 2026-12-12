@@ -8,7 +8,7 @@ import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, CORE_IN, CORE_OUT, Cover, FIELD, HEDGEROW, LOT_D, LOT_W, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
   SUBURB_IN, Zone, bigPark, blockZone, buildingsInBlock, elevation, elevationSlope, fieldEdge, forestAt, isDoor,
-  majorRoadAt, onRing, riverSlope, riverValue, streetHalfWidth, treeAt, yardEdge, type Building,
+  majorRoadAt, onRing, PLAN_S, Part, partAt, riverSlope, riverValue, roomAt, streetHalfWidth, treeAt, yardEdge, type Building,
 } from './city';
 import { gridDist } from './noise';
 
@@ -52,6 +52,10 @@ const C = {
   suburbAvg: rgb(98, 112, 86),
   ac: rgb(170, 172, 176),
   door: rgb(122, 84, 52),
+  wall: rgb(48, 48, 54),
+  plaster: rgb(184, 178, 164),
+  boards: rgb(150, 118, 84),
+  carpet: rgb(112, 120, 128),
   outside: rgb(24, 26, 30),
 };
 const FIELDS: RGB[] = [rgb(104, 118, 58), rgb(125, 134, 68), rgb(93, 112, 64), rgb(138, 128, 80), rgb(84, 108, 52), rgb(146, 140, 92)];
@@ -96,15 +100,29 @@ function roofColor(b: Building, roof: RGB, x: number, y: number, s: number): RGB
   return null;
 }
 
-/** Roof, wall or door colour if (x, y) is inside a building, else null. */
+/** The floor plan: load-bearing walls, partitions, doorways, and each room's floor, matching the cells the rules use. */
+function planColor(b: Building, x: number, y: number, s: number): RGB {
+  const cx = Math.floor(x);
+  const cy = Math.floor(y);
+  const part = partAt(b, cx, cy);
+  if (part === Part.Wall) return C.wall;
+  if (part === Part.Partition) return C.plaster;
+  if (part === Part.Door) return C.door;
+  const c = shade(b.house ? C.boards : C.carpet, 0.9 + 0.14 * hash2(roomAt(b, cx, cy), b.roof, 19));
+  // Floorboards in a house, carpet tiles in an office.
+  return s <= 0.25 && (b.house ? Math.floor(y * 4) & 1 : (cx + cy) & 1) ? shade(c, 0.95) : c;
+}
+
+/** Roof, wall or door colour if (x, y) is inside a building (or its floor plan, close in), else null. */
 function buildingColor(x: number, y: number, seed: number, s: number, zone: Zone): RGB | null {
   const b = buildingHit(buildingsInBlock(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed), x, y);
   if (!b) return null;
+  if (s <= PLAN_S) return planColor(b, x, y, s);
   const roof = b.house ? HOUSE_ROOFS[b.roof % HOUSE_ROOFS.length] : ROOFS[b.roof % ROOFS.length];
   const edge = roofColor(b, roof, x, y, s);
   if (edge !== null) return edge;
   if (b.house) return x - b.x0 < (b.x1 - b.x0) / 2 ? roof : shade(roof, 0.84); // pitched roof: two tones
-  if (s <= 0.5 && zone === Zone.Core) {
+  if (s <= 1 && zone === Zone.Core) {
     const ax = Math.floor(x / 4);
     const ay = Math.floor(y / 4);
     if (hash2(ax, ay, seed + 15) < 0.08 && x - ax * 4 < 1.6 && y - ay * 4 < 1.6) return C.ac;
@@ -203,6 +221,9 @@ export function sampleColor(x: number, y: number, seed: number, s: number, facts
   if (Math.abs(x) > REGION_HALF || Math.abs(y) > REGION_HALF) c = mix(c, C.outside, 0.65);
   return c;
 }
+
+/** What each `Part` of a building but its floor looks like in a floor plan. */
+export const PART_COLOR: readonly RGB[] = [-1, -1, C.wall, C.door, C.plaster];
 
 /** What each kind of cover looks like close up, where the map draws it a cell at a time. */
 export const COVER_COLOR: readonly RGB[] = [-1, C.canopy, C.hedge, C.fence];

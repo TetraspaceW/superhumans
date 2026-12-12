@@ -2,7 +2,7 @@
 // The tile renderer draws from these and the battle rules collide with them,
 // so what you see on the map is exactly what blocks movement and sight.
 
-import { hash2 } from '../core/rng';
+import { hash2, makeRng } from '../core/rng';
 import { fbm, fbmSlope, gridDist } from './noise';
 
 export const SEA_LEVEL = 0.43;
@@ -182,7 +182,7 @@ export interface Building {
   wallHp: number;
   /** Total damage that brings the whole building down. */
   structHp: number;
-  /** Wall cells that are doors: passable, but closed to sight. */
+  /** Outside wall cells that are doors: passable, but closed to sight (see `planOf` for the ones inside). */
   doors: { x: number; y: number }[];
   roof: number;
 }
@@ -374,6 +374,156 @@ export function buildingsInRect(x0: number, y0: number, x1: number, y1: number, 
     }
   }
   return out;
+}
+
+// ------------------------------------------------------------------ floor plans
+
+/**
+ * What a cell of a building's footprint is. A wall stops people, sight and
+ * shots: the outside walls, and the load-bearing walls inside. A partition
+ * wall inside stops people and sight, but a shot goes straight through it,
+ * and so it does through a doorway, which people walk through but can't see
+ * through. The values are the battle layout's codes (see structures.ts).
+ */
+export const Part = { Floor: 1, Wall: 2, Door: 3, Partition: 4 } as const;
+export type Part = (typeof Part)[keyof typeof Part];
+
+/** Closer in than this many metres a sample, the map shows what's inside buildings rather than their roofs. */
+export const PLAN_S = 0.5;
+
+/** Damage that knocks a hole in a partition wall or a door, whatever the building. */
+export const PARTITION_HP = 30;
+
+export interface Room {
+  /** The room's floor, in 1 m cells: [x0, x1) × [y0, y1). */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface Plan {
+  /** A `Part` for each cell of the footprint, row by row from its corner. */
+  parts: Uint8Array;
+  rooms: Room[];
+  /** The room each cell of floor is in (an index into `rooms`), -1 for walls and doors; worked out when first asked. */
+  room?: Int16Array;
+}
+
+/** Plans worked out lately. They're quick to work out again, and a city's worth would take a lot of memory. */
+const plans = new Map<Building, Plan>();
+let lastPlanned: Building | null = null;
+let lastPlan: Plan | null = null;
+
+/** The building's floor plan: its rooms, the walls between them and the doorways through those. */
+export function planOf(b: Building): Plan {
+  if (b === lastPlanned) return lastPlan!;
+  let p = plans.get(b);
+  if (!p) {
+    if (plans.size >= 4_096) plans.clear();
+    plans.set(b, (p = makePlan(b)));
+  }
+  lastPlanned = b;
+  lastPlan = p;
+  return p;
+}
+
+/** What the cell (x, y) of the building's footprint is. x and y must be whole metres inside it. */
+export const partAt = (b: Building, x: number, y: number): Part => planOf(b).parts[(y - b.y0) * (b.x1 - b.x0) + x - b.x0] as Part;
+
+/** The room the cell (x, y) of the building's footprint is in, or -1 if it's a wall or a doorway. */
+export function roomAt(b: Building, x: number, y: number): number {
+  const p = planOf(b);
+  const w = b.x1 - b.x0;
+  if (!p.room) {
+    p.room = new Int16Array(w * (b.y1 - b.y0)).fill(-1);
+    p.rooms.forEach((r, k) => {
+      for (let ry = r.y0; ry < r.y1; ry++) p.room!.fill(k, (ry - b.y0) * w + r.x0 - b.x0, (ry - b.y0) * w + r.x1 - b.x0);
+    });
+  }
+  return p.room[(y - b.y0) * w + x - b.x0];
+}
+
+/**
+ * Split the inside of the building into rooms, one wall at a time, until no
+ * room is too long; then knock a doorway through every wall. The first walls
+ * across a building, the ones that span it, mostly hold it up; the rest are
+ * partitions. No wall inside meets the outside wall beside a front door.
+ */
+function makePlan(b: Building): Plan {
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  const parts = new Uint8Array(w * h).fill(Part.Floor);
+  const at = (x: number, y: number) => (y - b.y0) * w + x - b.x0;
+  for (let x = b.x0; x < b.x1; x++) parts[at(x, b.y0)] = parts[at(x, b.y1 - 1)] = Part.Wall;
+  for (let y = b.y0; y < b.y1; y++) parts[at(b.x0, y)] = parts[at(b.x1 - 1, y)] = Part.Wall;
+  for (const d of b.doors) parts[at(d.x, d.y)] = Part.Door;
+  const rng = makeRng(Math.floor(hash2(b.x0, b.y0, b.roof + 61) * 4_294_967_296));
+  const min = b.house ? 3 : 4;
+  const max = b.house ? 5 : rng.int(9, 15);
+  const rooms: Room[] = [];
+  /** Each wall inside, as the cells it runs along. */
+  const walls: { x0: number; y0: number; x1: number; y1: number; across: boolean }[] = [];
+  /** Would a wall across the room at `pos` (a column if `across`, else a row) meet the outside wall beside a door? */
+  const byDoor = (r: Room, across: boolean, pos: number): boolean =>
+    b.doors.some((d) =>
+      across
+        ? Math.abs(d.x - pos) <= 1 && ((d.y === b.y0 && r.y0 === b.y0 + 1) || (d.y === b.y1 - 1 && r.y1 === b.y1 - 1))
+        : Math.abs(d.y - pos) <= 1 && ((d.x === b.x0 && r.x0 === b.x0 + 1) || (d.x === b.x1 - 1 && r.x1 === b.x1 - 1)),
+    );
+  const split = (r: Room, depth: number): void => {
+    const rw = r.x1 - r.x0;
+    const rh = r.y1 - r.y0;
+    // Now and then an office keeps a big open-plan room.
+    if (!b.house && depth > 0 && Math.max(rw, rh) <= 2 * max && rng.chance(0.2)) {
+      rooms.push(r);
+      return;
+    }
+    // Split the long way first: a wall across it, from one side to the other.
+    const ways = rw > rh || (rw === rh && rng.chance(0.5)) ? [true, false] : [false, true];
+    for (const across of ways) {
+      const len = across ? rw : rh;
+      if (len <= max) continue;
+      const lo = across ? r.x0 : r.y0;
+      const options: number[] = [];
+      for (let pos = lo + min; pos < lo + len - min; pos++) if (!byDoor(r, across, pos)) options.push(pos);
+      if (!options.length) continue;
+      // Nearer the middle than the ends, so it isn't all slivers.
+      const pos = options[Math.floor(((rng.next() + rng.next()) / 2) * options.length)];
+      const span = across ? rh : rw;
+      const bearing = depth === 0 ? rng.chance(b.house ? 0.5 : 0.85) : depth === 1 && span >= 24 && rng.chance(0.5);
+      const wall = across ? { x0: pos, y0: r.y0, x1: pos + 1, y1: r.y1, across } : { x0: r.x0, y0: pos, x1: r.x1, y1: pos + 1, across };
+      for (let y = wall.y0; y < wall.y1; y++) for (let x = wall.x0; x < wall.x1; x++) parts[at(x, y)] = bearing ? Part.Wall : Part.Partition;
+      walls.push(wall);
+      split(across ? { ...r, x1: pos } : { ...r, y1: pos }, depth + 1);
+      split(across ? { ...r, x0: pos + 1 } : { ...r, y0: pos + 1 }, depth + 1);
+      return;
+    }
+    rooms.push(r);
+  };
+  split({ x0: b.x0 + 1, y0: b.y0 + 1, x1: b.x1 - 1, y1: b.y1 - 1 }, 0);
+  // A doorway through every wall, where it has floor on both sides rather than another wall meeting it. Offices get
+  // double doors where there's room, and a long wall a second doorway.
+  for (const wl of walls) {
+    const free: number[] = [];
+    const len = wl.across ? wl.y1 - wl.y0 : wl.x1 - wl.x0;
+    for (let i = 0; i < len; i++) {
+      const x = wl.across ? wl.x0 : wl.x0 + i;
+      const y = wl.across ? wl.y0 + i : wl.y0;
+      const a = wl.across ? at(x - 1, y) : at(x, y - 1);
+      const c = wl.across ? at(x + 1, y) : at(x, y + 1);
+      if (parts[a] === Part.Floor && parts[c] === Part.Floor) free.push(i);
+    }
+    const doors = !b.house && len >= 20 && rng.chance(0.5) ? 2 : 1;
+    for (let n = 0; n < doors && free.length; n++) {
+      const k = rng.int(0, free.length - 1);
+      const i = free[k];
+      const wide = !b.house && free.includes(i + 1);
+      for (const j of wide ? [i, i + 1] : [i]) parts[wl.across ? at(wl.x0, wl.y0 + j) : at(wl.x0 + j, wl.y0)] = Part.Door;
+      free.splice(Math.max(0, k - 3), 7);
+    }
+  }
+  return { parts, rooms };
 }
 
 // ------------------------------------------------------------------ cover

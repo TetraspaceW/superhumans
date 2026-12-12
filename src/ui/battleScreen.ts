@@ -19,7 +19,7 @@ import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects
 import { FieldLayer, fieldTip, fieldsMove } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
 import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
-import { COVER_HP, COVER_NAME } from '../world/city';
+import { COVER_HP, COVER_NAME, PARTITION_HP, onRing } from '../world/city';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
 
@@ -437,7 +437,7 @@ export class BattleScreen implements Scene {
 
   /** Damaged buildings, as of how far playback has got. */
   private drawStructures(ctx: CanvasRenderingContext2D): void {
-    this.damage.draw(ctx, this.view.cam, this.b.city, this.display ? this.structShown : this.b.city.hits.length);
+    this.damage.draw(ctx, this.view.cam, this.b.city, this.display ? this.structShown : this.b.city.hits.length, this.view.plans());
   }
 
   /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */
@@ -1558,28 +1558,37 @@ export class BattleScreen implements Scene {
       place();
       return;
     }
-    if (!u && this.hover && !this.busy && this.view.cam.mpp < 1 / 2) {
-      const cell = this.b.city.cell(Math.floor(this.hover.wx), Math.floor(this.hover.wy));
+    if (!u && this.hover && !this.busy && (this.view.cam.mpp < 1 / 2 || this.view.plans())) {
+      const cx = Math.floor(this.hover.wx);
+      const cy = Math.floor(this.hover.wy);
+      const cell = this.b.city.cell(cx, cy);
       const bd = cell.building;
       if (bd) {
         const dmg = this.b.city.damageOn(bd);
         const a = this.mode.kind === 'action' ? this.mode.a : null;
-        const state = cell.kind === 'rubble' ? 'Collapsed — rubble' : cell.kind === 'hole' ? 'Breached wall' : cell.kind === 'door' ? 'Door' : cell.kind === 'wall' ? 'Wall' : 'Inside';
+        const outside = onRing(bd, cx, cy);
+        const shown = outside || this.view.plans() || cell.kind === 'rubble' ? cell.kind : 'floor';
+        const wall = cell.partition ? 'Partition wall' : outside ? 'Outside wall' : 'Load-bearing wall';
+        const state = shown === 'rubble' ? 'Collapsed — rubble' : shown === 'hole' ? 'Breached wall' : shown === 'door' ? 'Doorway' : shown === 'wall' ? wall : 'Inside';
+        const what = shown === 'door' ? 'door' : cell.partition ? 'partition' : 'wall';
+        const note =
+          shown === 'door' ? "Hides what's beyond it, but shots go straight through"
+          : shown !== 'wall' ? null
+          : cell.partition ? 'Blocks movement and sight, but shots go straight through'
+          : 'Blocks movement, sight and shots';
         const scene = this.b.scene?.building === bd ? capital(this.b.scene.label) : null;
         const tall = bd.house ? '' : ` · ${bd.height} m tall`;
         clear(tip).append(
           ...[
           h('div', { class: 'tip-name' }, scene ? `${scene}${tall}` : bd.house ? 'House' : `Building${tall}`),
-          h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
-          cell.kind !== 'rubble' ? h('div', { class: 'muted small' }, 'Block movement and line-of-sight') : null,
-          a && (a.kind === 'melee' || a.kind === 'ranged') && (cell.kind === 'wall' || cell.kind === 'door') ? h('div', { class: 'hint' }, `Click to hit this wall with ${a.label}`) : null,
+          h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each, partitions and doors ${PARTITION_HP} · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
+          note ? h('div', { class: 'muted small' }, note) : null,
+          a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, `Click to hit this ${what} with ${a.label}`) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );
         place();
         return;
       }
-      const cx = Math.floor(this.hover.wx);
-      const cy = Math.floor(this.hover.wy);
       const cover = this.b.city.cover(cx, cy);
       if (cover) {
         const name = COVER_NAME[cover];
