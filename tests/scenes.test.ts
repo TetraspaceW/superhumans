@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { aiTurn } from '../src/battle/ai';
 import {
   GUARD_RANGE, actionsFor, beginTurn, checkWinner, createBattle, dist, doAction, endTurn, findStandable, guarded, startSeparation,
-  targetError, updateSightings,
+  targetError, updateSightings, wouldTopple,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
 import { CRIMES, generateMook, generatePower, type Hero } from '../src/core/generate';
 import type { Element } from '../src/core/elements';
 import type { PowerClass } from '../src/core/powers';
 import { makeRng } from '../src/core/rng';
-import { resolveBattle } from '../src/campaign/aftermath';
+import { buildingWeight, resolveBattle } from '../src/campaign/aftermath';
 import { landPoint } from '../src/campaign/places';
 import { battleScene, planCrime } from '../src/campaign/scenes';
 import { advanceDay, newCampaign, populateCity, starterChoices, type Campaign, type ThreatSighting } from '../src/campaign/state';
@@ -254,12 +254,48 @@ describe('crime scenes', () => {
     expect(a.freed).toBe(3);
     expect(a.harmed).toBe(1);
     expect(a.harmedByOthers).toBe(1);
-    expect(a.civilianRenown).toBe(Math.round(s.threat.reward * (0.1 * 3 - 0.2)));
+    expect(a.civilianRenown).toBe(Math.round(s.threat.reward * (0.1 * 3 - 0.5)));
     expect(c.renown).toBe(renown + s.threat.reward + a.civilianRenown);
     const story = c.news[c.news.length - 1].text;
     expect(story).toContain('3 civilians brought out safe.');
     expect(story).toContain('1 civilian hurt by your team.');
     expect(story).toContain(`1 civilian hurt by ${s.threat.name}.`);
+  });
+
+  it('level the city around the bank to win, and you would have done better to pull out', () => {
+    const levelIt = (c: Campaign) => {
+      const s = bankJob(c);
+      const b = heist(c, s, [person('Quake', [['Shaker', 7, '天']])]);
+      const hero = team(b, 0)[0];
+      Object.assign(hero, findStandable(b, hero, b.scene!.x, b.scene!.y - 200, 40, (x, y) => b.city.cell(x, y).kind === 'open')!);
+      const shake = actionsFor(b, hero).find((a) => a.kind === 'aoe')!;
+      const warned = wouldTopple(b, hero, shake, s);
+      doAction(b, hero, shake, { x: s.x, y: s.y });
+      for (const u of team(b, 1)) u.down = true;
+      b.winner = 0;
+      return { s, b, warned };
+    };
+    const c = campaign(7);
+    c.renown = 100_000;
+    const { s, b, warned } = levelIt(c);
+    // The targeting preview warned of exactly what came down, and it's all on your account.
+    expect(warned).toBeGreaterThan(1);
+    expect(b.razed[0].length).toBe(warned);
+    expect(b.razed[1].length).toBe(0);
+    const a = resolveBattle(c, s, b, false, { hits: 0, craters: 0, fields: 0 });
+    expect(a.won).toBe(true);
+    expect(a.razed).toBe(warned);
+    expect(a.razedRenown).toBe(-Math.round(s.threat.reward * 0.15 * b.razed[0].reduce((t, bd) => t + buildingWeight(bd), 0)));
+    // Pulling out would have left your renown where it was; winning like this costs more than the job was worth.
+    expect(a.reward + a.civilianRenown + a.razedRenown).toBeLessThan(-s.threat.reward);
+    expect(c.news[c.news.length - 1].text).toContain(`${warned} buildings brought down by your team.`);
+
+    // Even with nothing to lose, the papers take the reward back.
+    const broke = campaign(7);
+    broke.renown = 0;
+    const job = levelIt(broke);
+    resolveBattle(broke, job.s, job.b, false, { hits: 0, craters: 0, fields: 0 });
+    expect(broke.renown).toBe(0);
   });
 
   it('pull out and the crew keeps whoever it was still holding', () => {

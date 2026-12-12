@@ -5,7 +5,7 @@ import type { Power, PowerClass } from '../src/core/powers';
 import { damageFor, hpFor, moveRange } from '../src/core/scale';
 import {
   actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
-  minionCap, targetError, trumpAffected, turretSpotError, unitStats,
+  minionCap, targetError, trumpAffected, turretSpotError, turretSpotNear, unitStats,
 } from '../src/battle/rules';
 import { planFor } from '../src/battle/ai';
 import type { Battle, Unit } from '../src/battle/types';
@@ -133,6 +133,68 @@ describe('actions', () => {
     const afterEmp = effectivePowers(eqU);
     expect(afterEmp.find((p) => !p.gear)?.rating).toBe(6);
     expect(afterEmp.filter((p) => p.gear).map((p) => [p.gear, p.rating])).toEqual([['Body armour', 3], ['Shock-rifle', 3]]);
+  });
+
+  it('gadgets are unaffected by suppress, empower, and mimic, but the Tinker power itself is not', () => {
+    const rigger = H('Rigger', P('Tinker', 5, '山'));
+    const gadget = () => P('Blaster', 7, '火', { builtBy: 'Rigger' });
+    const sup = H('Null', P('Trump', 9, '天', { variant: 'suppress' }));
+    const emp = H('Boost', P('Trump', 8, '天', { variant: 'empower' }));
+    const mim = H('Echo', P('Trump', 9, '水', { variant: 'mimic' }));
+
+    const b = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: sup }, { hero: mim }],
+      enemy: [{ hero: rigger, kit: [gadget()] }],
+    });
+    const [supU, mimU, rig] = b.units;
+    expect(trumpAffected(rig)).toBe(true);
+    rig.x = supU.x + 1;
+    rig.y = supU.y;
+    mimU.x = supU.x;
+    mimU.y = supU.y + 1;
+
+    // Mimic skips the stronger Blaster 7 gadget and copies the Tinker 5.
+    doAction(b, mimU, act(b, mimU, 'mimic'), { unit: rig });
+    expect(mimU.mimic?.cls).toBe('Tinker');
+    expect(mimU.mimic?.rating).toBe(5);
+
+    // Suppress drags the Tinker power down, and the turrets it deploys with it, but the gadget keeps its rating.
+    doAction(b, supU, act(b, supU, 'suppress'), { unit: rig });
+    expect(effectivePowers(rig).map((p) => [p.cls, p.rating])).toEqual([['Tinker', 2], ['Blaster', 7]]);
+    expect(act(b, rig, 'turret').rating).toBe(2);
+
+    // Empower boosts an ally's Tinker power, but not the gadget they carry.
+    const bEmp = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: emp }, { hero: rigger, kit: [gadget()] }],
+      enemy: [{ hero: H('Foe', P('Brute', 4)) }],
+    });
+    const [empU, ally] = bEmp.units;
+    ally.x = empU.x + 1;
+    ally.y = empU.y;
+    doAction(bEmp, empU, act(bEmp, empU, 'empower'), { unit: ally });
+    expect(effectivePowers(ally).map((p) => [p.cls, p.rating])).toEqual([['Tinker', 7], ['Blaster', 7]]);
+  });
+
+  it('Trump powers cannot affect turrets, but can affect minions', () => {
+    const sup = H('Null', P('Trump', 9, '天', { variant: 'suppress' }));
+
+    const t = duel(sup, H('Gearwright', P('Tinker', 7, '山')));
+    t.v.acted = false;
+    const deploy = act(t.b, t.v, 'turret');
+    doAction(t.b, t.v, deploy, turretSpotNear(t.b, t.v, deploy.power!, t.v.x, t.v.y, 1)!);
+    const turret = t.b.units.find((x) => x.kind === 'turret')!;
+    expect(trumpAffected(turret)).toBe(false);
+    expect(targetError(t.b, t.u, act(t.b, t.u, 'suppress'), { unit: turret })).toBe('Unaffected by Trump powers');
+
+    const m = duel(sup, H('Herder', P('Master', 7, '山', { sub: [P('Brute', 6)] })));
+    m.v.acted = false;
+    doAction(m.b, m.v, act(m.b, m.v, 'summon'), {});
+    const minion = m.b.units.find((x) => x.kind === 'minion')!;
+    expect(trumpAffected(minion)).toBe(true);
+    doAction(m.b, m.u, act(m.b, m.u, 'suppress'), { unit: minion });
+    expect(effectivePowers(minion)[0].rating).toBe(3);
   });
 
   it('vanish hides and shrinks detection', () => {
