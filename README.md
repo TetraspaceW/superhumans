@@ -123,9 +123,13 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   down along the way: four battle seeds, with the squad's AI taking its turns all at once and one at a time, since a cape
   who has to transform first can win one way and lose the other. They're played out on a pool of web workers as soon as
   the goggles are on, and the real fight starts from the first seed. During it the coach explains driving there, then
-  attacking. The tutorial can't get stuck: whoever you hire besides the Thinker counts as a fighter, anyone it still
-  needs is put back on the hire board if they've gone, and if you can't afford to finish (you hired someone dear, spent
-  it elsewhere, or let the days go by) your backers make up the difference, plus a day's upkeep.
+  attacking. Until that fight it only lets you click what it counsels: the coach, whatever is glowing, the recommended
+  capes and hires, and whatever closes a dialog. Everything else is dimmed and shakes the coach if clicked, only the
+  first fight's marker can be picked on the map, the Investigate… menu offers only the Thinker, and the goggles' menu
+  only whoever the coach names. The fight itself is yours. The tutorial can't get stuck: whoever you hire besides the
+  Thinker counts as a fighter, anyone it still needs is put back on the hire board, recommended, if they've gone, and if
+  you can't afford to finish (in a city from before it locked everything else) your backers make up the difference,
+  plus a day's upkeep.
 
 ## Dev scripts
 

@@ -31,6 +31,9 @@ export interface TutorialState {
   won?: boolean;
 }
 
+/** Until the first fight, the tutorial only lets you do what it counsels. */
+export const railroaded = (c: Campaign): boolean => !!c.tutorial && c.tutorial.step !== 'done';
+
 /** What makes a good first fighter: one of these classes at this rating or better. */
 const FIGHTERS: PowerClass[] = ['Blaster', 'Brute', 'Striker'];
 export const FIRST_RATING = 4;
@@ -142,29 +145,33 @@ function stillToHire(c: Campaign): { thinker: boolean; hands: number } {
   return { thinker: !hiredThinker(c), hands: Math.max(0, HANDS - hiredHands(c).length) };
 }
 
+/** Those on the hire board the tutorial recommends: the only ones it lets you hire. */
+const recommendedHires = (c: Campaign) => c.forHire.filter((x) => c.tutorial?.hires.includes(x.hero.id));
+
 /**
- * Keep someone on the hire board for every hire the tutorial still needs, whoever has been hired, dismissed or moved
- * on in the meantime. Anyone it adds is recommended too.
+ * Keep someone recommended on the hire board for every hire the tutorial still needs, whoever has been hired,
+ * dismissed or moved on in the meantime.
  */
 export function stockTutorialBoard(c: Campaign): void {
   const t = c.tutorial;
   if (t?.step !== 'hire') return;
   const need = stillToHire(c);
-  const thinkerHere = c.forHire.some((x) => thinks(x.hero));
+  const board = recommendedHires(c);
+  const thinkerHere = board.some((x) => thinks(x.hero));
   // Anyone besides whoever would be the Thinker can fight.
-  const others = c.forHire.length - (need.thinker && thinkerHere ? 1 : 0);
+  const others = board.length - (need.thinker && thinkerHere ? 1 : 0);
   const wanted = [...(need.thinker && !thinkerHere ? [investigator] : []), ...Array.from({ length: Math.max(0, need.hands - others) }, () => fighter)];
   if (!wanted.length) return;
   const rng = campaignRng(c);
   for (const fits of wanted) t.hires.push(recommend(c, rng, fits));
 }
 
-/** The least it will cost to finish setting up: whoever is still to hire, from the board, and the goggles. */
+/** The least it will cost to finish setting up: whoever is still to hire, of those recommended, and the goggles. */
 export function stillToPay(c: Campaign): number {
   let cost = c.gear.some((g) => g.gear === GOGGLES) ? 0 : gearCost(gearKind(GOGGLES)!);
   if (c.tutorial?.step !== 'hire') return cost;
   const need = stillToHire(c);
-  const board = [...c.forHire].sort((a, b) => a.cost - b.cost);
+  const board = recommendedHires(c).sort((a, b) => a.cost - b.cost);
   const thinker = need.thinker ? board.find((x) => thinks(x.hero)) : undefined;
   if (thinker) cost += thinker.cost;
   for (const x of board.filter((y) => y !== thinker).slice(0, need.hands)) cost += x.cost;
