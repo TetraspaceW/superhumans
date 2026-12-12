@@ -293,6 +293,36 @@ describe('vehicles', () => {
     expect(spark.acted).toBe(true);
   });
 
+  it("gets shot at with the squad sitting in it, however little a shot does to it; an empty one is left alone", () => {
+    for (const rating of [2, 3]) {
+      const b = convoy([ride('car')], undefined, [generateMook(makeRng(rating), rating)]);
+      const [car] = vehicles(b);
+      const mook = b.units.find((u) => u.team === 1)!;
+      const from = { x: mook.x, y: mook.y };
+      const spot = findStandable(b, mook, car.x + 5, car.y, 6)!;
+      mook.x = spot.x;
+      mook.y = spot.y;
+      endTurn(b);
+      const ev = runUnit(b, mook);
+      expect(ev.some((e) => e.t === 'attack' && e.targetId === car.id)).toBe(true);
+      expect(car.health).toBeLessThan(1);
+      // The squad gets out and goes off where the mook came from: it has nothing better to do, but leaves the car be.
+      for (const u of riders(b, car)) {
+        const away = findStandable(b, u, from.x, from.y, 12)!;
+        u.aboard = undefined;
+        u.x = away.x;
+        u.y = away.y;
+      }
+      mook.x = spot.x;
+      mook.y = spot.y;
+      endTurn(b);
+      endTurn(b);
+      const health = car.health;
+      expect(runUnit(b, mook).some((e) => e.t === 'attack' && e.targetId === car.id)).toBe(false);
+      expect(car.health).toBe(health);
+    }
+  });
+
   it('on Auto, a vehicle drives its riders toward the fight', () => {
     const b = convoy([ride('car')]);
     const [car] = vehicles(b);

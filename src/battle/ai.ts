@@ -28,13 +28,18 @@ function expectedDamage(u: Unit, t: Unit, a: ActionDef): number {
 
 /** How much a target is worth hitting at all: an empty vehicle is just a vehicle. */
 const worth = (b: Battle, t: Unit): number => (t.kind !== 'vehicle' ? 1 : riders(b, t).length ? 1 : 0.15);
+const emptyVehicle = (b: Battle, t?: Unit): boolean => t?.kind === 'vehicle' && !riders(b, t).length;
+
+/** How dangerous `t` is: a vehicle is as dangerous as whoever is riding in it. */
+const dangerOf = (b: Battle, t: Unit): number =>
+  t.kind === 'vehicle' ? Math.max(0, ...riders(b, t).map((r) => unitStats(r).maxRating)) : unitStats(t).maxRating;
 
 /** How much the AI wants to deal `exp` damage to `t`. */
-function hitValue(t: Unit, exp: number): number {
+function hitValue(b: Battle, t: Unit, exp: number): number {
   const hp = Math.max(1, hpOf(t));
   const frac = Math.min(1, exp / hp);
   const kill = exp >= hp ? 4 : 0;
-  const threat = unitStats(t).maxRating * 0.15;
+  const threat = dangerOf(b, t) * 0.15;
   const fodder = t.kind === 'minion' || t.kind === 'turret' ? 0.6 : 1;
   return (frac * 10 + kill + threat) * fodder;
 }
@@ -58,7 +63,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'melee':
       case 'ranged':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: hitValue(t, expectedDamage(u, t, a)) * worth(b, t) });
+          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: hitValue(b, t, expectedDamage(u, t, a)) * worth(b, t) });
         }
         break;
       case 'aoe':
@@ -68,7 +73,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           for (const o of alive(b)) {
             if (o === u || reachDist(c, o) > (a.radius ?? 1)) continue;
             const exp = expectedDamage(u, o, a);
-            const v = hitValue(o, exp) * worth(b, o);
+            const v = hitValue(b, o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
             const ours = o.team === u.team || (o.team === NEUTRAL && u.team === 0);
@@ -129,7 +134,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
   const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
   if (enemies.length) {
-    const t = enemies.reduce((a, c) => (dist(u, c) / (1 + unitStats(c).maxRating) < dist(u, a) / (1 + unitStats(a).maxRating) ? c : a));
+    const t = enemies.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
     return { x: t.x, y: t.y, visible: true };
   }
   // Last known positions; once we're standing there and they're gone, forget them.
@@ -183,9 +188,15 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   return [];
 }
 
-function tryAct(b: Battle, u: Unit): BattleEvent[] | null {
+/**
+ * Carry out the best plan, if it's worth doing. Before moving, a feeble one can wait in case there's something better
+ * further on; once `settled` (moved as far as it's going), anything that does some good beats standing about, even
+ * chipping at a car the heroes are sitting in. Nobody bothers chipping at an empty one, though.
+ */
+function tryAct(b: Battle, u: Unit, settled = false): BattleEvent[] | null {
   const plan = planFor(b, u);
-  if (!plan?.action || plan.score <= 1) return null;
+  const min = settled && !emptyVehicle(b, plan?.target?.unit) ? 0 : 1;
+  if (!plan?.action || plan.score <= min) return null;
   try {
     return approachAndAct(b, u, plan.action, plan.target ?? {});
   } catch {
@@ -230,7 +241,7 @@ export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   // Riders stay aboard until there's something to do within reach of wherever they've been taken.
   if (u.aboard) return [];
   const moved = advance(b, u);
-  return [...moved, ...(tryAct(b, u) ?? [])];
+  return [...moved, ...(tryAct(b, u, true) ?? [])];
 }
 
 /** Yields each unit's events in turn so the UI can animate between steps. */
