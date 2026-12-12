@@ -26,8 +26,11 @@ const SUB_LABEL: Partial<Record<Power['cls'], string>> = {
 /** What a power's class does. Training and equipment work like powers, but a mundane Brute rating doesn't make anyone leap. */
 function classSummary(p: Power): string {
   if (!p.mundane) return CLASS_INFO[p.cls].summary;
-  const does = p.cls === 'Brute' ? 'Durability (HP) and a heavy melee hit.' : CLASS_INFO[p.cls].summary;
-  return `${does} ${p.gear ? 'Equipment: whoever carries it can use it.' : 'Training, not a power.'}`;
+  const does =
+    p.cls === 'Brute' ? 'Durability (HP) and a heavy melee hit.'
+    : p.cls === 'Master' && p.sub ? `Launches drones that fight under your command, each with ${p.sub.map(powerTitle).join(', ')}. Trump powers can't touch them.`
+    : CLASS_INFO[p.cls].summary;
+  return `${does} ${p.gear ? 'Equipment: whoever carries it can use it.' : p.machine ? 'Machinery, not a power.' : 'Training, not a power.'}`;
 }
 
 /** A power's name: "Flame Blaster", plain "Brute" for training, the item's name for equipment. */
@@ -72,7 +75,7 @@ export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null,
       ? h(
           'div',
           { class: 'subs' },
-          h('div', { class: 'sublabel' }, `${SUB_LABEL[p.cls] ?? 'Includes'}:`),
+          h('div', { class: 'sublabel' }, `${p.gear && p.cls === 'Master' ? 'Each drone has' : SUB_LABEL[p.cls] ?? 'Includes'}:`),
           p.sub.map((s) => h('div', { class: 'subrow' }, chip(s), h('span', { class: 'muted small' }, s.desc), extra?.(s) ?? null)),
         )
       : null,

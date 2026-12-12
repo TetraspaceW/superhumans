@@ -342,6 +342,7 @@ describe('armoury', () => {
       grenades: { total: 0, unequipped: 0 },
       armour: { total: 1, unequipped: 1 },
       goggles: { total: 1, unequipped: 1 },
+      drones: { total: 0, unequipped: 0 },
     });
     expect(gearCountsByName(c)['Assault rifle']).toEqual({ total: 1, unequipped: 1 });
     expect(gearCountsByName(c)['Body armour']).toEqual({ total: 1, unequipped: 1 });

@@ -170,7 +170,7 @@ export function generateMook(rng: Rng, rating = 3): Hero {
 type Skill = [PowerClass, number, Element, string];
 
 /** Category of buyable equipment, used to group the armoury and unequipped kit. */
-export type GearType = 'firearms' | 'melee' | 'grenades' | 'armour' | 'goggles';
+export type GearType = 'firearms' | 'melee' | 'grenades' | 'armour' | 'goggles' | 'drones';
 
 export const GEAR_TYPES: readonly { id: GearType; label: string }[] = [
   { id: 'firearms', label: 'Firearms' },
@@ -178,6 +178,7 @@ export const GEAR_TYPES: readonly { id: GearType; label: string }[] = [
   { id: 'grenades', label: 'Grenades' },
   { id: 'armour', label: 'Armour' },
   { id: 'goggles', label: 'Thermal goggles' },
+  { id: 'drones', label: 'Drones' },
 ];
 
 /** A piece of equipment you can buy. Ratings are the item's, whoever carries it. */
@@ -188,6 +189,8 @@ export interface GearKind {
   rating: number;
   element: Element;
   desc: string;
+  /** Drones: a Master power, and what each drone it launches has. Every drone flies, so each has a Mover rating. */
+  drone?: Skill[];
 }
 
 export const GEAR: GearKind[] = [
@@ -203,13 +206,22 @@ export const GEAR: GearKind[] = [
   { name: 'Flash-bangs', type: 'grenades', cls: 'Shaker', rating: 2, element: '天', desc: 'Nobody can hide or dodge in the glare.' },
   { name: 'Body armour', type: 'armour', cls: 'Brute', rating: 3, element: '山', desc: 'Ceramic plates over Kevlar, and an armoured elbow to hit back with.' },
   { name: 'Thermal goggles', type: 'goggles', cls: 'Thinker', rating: 2, element: '天', desc: 'Shows body heat, even through walls.' },
+  {
+    name: 'Recon drone', type: 'drones', cls: 'Master', rating: 2, element: '天', desc: 'A quadcopter with a camera, to fly ahead and see who is there.',
+    drone: [['Mover', 2, '風', 'Four rotors and a battery.']],
+  },
+  {
+    name: 'Strike drone', type: 'drones', cls: 'Master', rating: 3, element: '火', desc: 'Two armed quadcopters that dive on whoever you point them at.',
+    drone: [['Mover', 2, '風', 'Four rotors and a racing motor.'], ['Striker', 2, '火', 'Drops an incendiary charge from point-blank range.']],
+  },
 ];
 
 export const gearKind = (name: string): GearKind | undefined => GEAR.find((x) => x.name === name);
 
-/** A piece of equipment as a power: whoever carries it can use it. */
+/** A piece of equipment as a power: whoever carries it can use it. What its drones have is machinery. */
 export const gearPower = (g: GearKind, id: string): Power => ({
   id, cls: g.cls, rating: g.rating, element: g.element, desc: g.desc, mundane: true, gear: g.name,
+  ...(g.drone && { sub: g.drone.map(([cls, rating, element, desc], i) => ({ id: `${id}-${i}`, cls, rating, element, desc, mundane: true, machine: true })) }),
 });
 
 export function makeGear(rng: Rng, name: string): Power {
