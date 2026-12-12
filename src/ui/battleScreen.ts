@@ -98,6 +98,10 @@ export class BattleScreen implements Scene {
   private hover: PointerInfo | null = null;
   private busy = false;
   private skipping = false;
+  /** On a touchscreen, the spot tapped once to see what a tap would do there; tapping it again does it. */
+  private armed: { wx: number; wy: number } | null = null;
+  /** How many more times to say so. */
+  private static tapHints = 3;
   private ended = false;
   private display: Map<string, Display> | null = null;
   private craterCount: number;
@@ -742,6 +746,10 @@ export class BattleScreen implements Scene {
     const target = hit?.members[0].u;
     const u = this.selected;
     const mine = u && u.team === 0 && this.canPlay();
+    // With no hover to show what a tap would do first, the first tap on a spot shows it and the second does it.
+    // Picking someone out to look at needs only the one.
+    const selecting = target && (!mine || u.kind === 'vehicle' || (this.mode.kind === 'move' && target.team === u.team && !(target.kind === 'vehicle' && this.canBoard(target))));
+    if (mine && !selecting && this.needsSecondTap(p)) return;
 
     // Click a vehicle to get in, or to drive the one you're in.
     if (target?.kind === 'vehicle' && mine && this.mode.kind === 'move') {
@@ -803,6 +811,23 @@ export class BattleScreen implements Scene {
       }
       void this.perform(() => moveUnit(this.b, u, spot, route));
     }
+  }
+
+  /** A first tap on a touchscreen: show what tapping here again would do, and wait for it. */
+  private needsSecondTap(p: PointerInfo): boolean {
+    if ((p.ev as PointerEvent).pointerType !== 'touch') return false;
+    const a = this.armed;
+    const cam = this.view.cam;
+    if (a && Math.hypot(cam.sx(a.wx) - p.sx, cam.sy(a.wy) - p.sy) < 28) {
+      this.armed = null;
+      this.updateTip();
+      return false;
+    }
+    this.armed = { wx: p.wx, wy: p.wy };
+    if (BattleScreen.tapHints-- > 0) toast('Tap the same spot again to go ahead', 'info', 1800);
+    this.onHover(p);
+    this.view.requestRender(false);
+    return true;
   }
 
   private autoAttack(target: Unit): void {
@@ -871,6 +896,7 @@ export class BattleScreen implements Scene {
   private select(u: Unit | null): void {
     this.selected = u;
     this.mode = { kind: 'move' };
+    this.armed = null;
     this.previewAction = null;
     this.renderHud();
   }
@@ -1559,6 +1585,7 @@ export class BattleScreen implements Scene {
       return;
     }
     this.mode = this.mode.kind === 'action' && this.mode.a.id === a.id ? { kind: 'move' } : { kind: 'action', a };
+    this.armed = null;
     this.renderHud();
     this.view.requestRender();
   }
@@ -1567,8 +1594,8 @@ export class BattleScreen implements Scene {
     const tip = this.els.tip;
     const place = () => {
       tip.style.display = 'block';
-      tip.style.left = `${Math.min(this.hover!.sx + 18, window.innerWidth - 320)}px`;
-      tip.style.top = `${Math.min(this.hover!.sy + 18, window.innerHeight - 160)}px`;
+      tip.style.left = `${Math.max(4, Math.min(this.hover!.sx + 18, window.innerWidth - tip.offsetWidth - 4))}px`;
+      tip.style.top = `${Math.max(4, Math.min(this.hover!.sy + 18, window.innerHeight - tip.offsetHeight - 4))}px`;
     };
     const stack = !this.busy && this.hover ? this.hitTest(this.hover.sx, this.hover.sy) : null;
     if (stack && stack.members.length > 1) {

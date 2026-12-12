@@ -100,6 +100,10 @@ export class MapView {
   calm = false;
   private lastPointer: PointerInfo | null = null;
   private drag: { x: number; y: number; cx: number; cy: number; moved: boolean; button: number } | null = null;
+  /** Fingers (and other pointers) down on the map, for pinching. */
+  private touches = new Map<number, { x: number; y: number }>();
+  /** Two fingers on the map: where they were last, to zoom and pan by how they've moved since. */
+  private pinch: { d: number; mx: number; my: number } | null = null;
   /** Speed multiplier for camera flights and effects (set by the UI). */
   speed = 1;
 
@@ -524,17 +528,44 @@ export class MapView {
 
   private bindInput(): void {
     const c = this.canvas;
+    const pinchOf = () => {
+      const [a, b] = [...this.touches.values()];
+      const r = c.getBoundingClientRect();
+      return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: (a.x + b.x) / 2 - r.left, my: (a.y + b.y) / 2 - r.top };
+    };
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size === 2) {
+        // A second finger: pinch to zoom, and never a tap.
+        this.finishFlight();
+        this.pinch = pinchOf();
+        if (this.drag) this.drag.moved = true;
+        return;
+      }
+      if (this.touches.size > 2) return;
       this.drag = { x: e.clientX, y: e.clientY, cx: this.cam.x, cy: this.cam.y, moved: false, button: e.button };
     });
     c.addEventListener('pointermove', (e) => {
+      if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinch && this.touches.size >= 2) {
+        const now = pinchOf();
+        this.cam.x -= (now.mx - this.pinch.mx) * this.cam.mpp;
+        this.cam.y -= (now.my - this.pinch.my) * this.cam.mpp;
+        this.cam.zoomAt(now.mx, now.my, this.pinch.d / now.d);
+        this.pinch = now;
+        this.clampCamera();
+        this.scene?.onViewChange?.();
+        this.requestRender(false);
+        return;
+      }
       const d = this.drag;
       if (d) {
         const dx = e.clientX - d.x;
         const dy = e.clientY - d.y;
-        if (!d.moved && Math.hypot(dx, dy) > 5) {
+        // A finger wobbles more than a mouse does.
+        if (!d.moved && Math.hypot(dx, dy) > (e.pointerType === 'touch' ? 10 : 5)) {
           d.moved = true;
           this.finishFlight();
           d.cx = this.cam.x + dx * this.cam.mpp;
@@ -552,16 +583,41 @@ export class MapView {
       // Dragging moves the camera, which redraws the ground anyway; hovering only changes what's on top.
       this.requestRender(false);
     });
+    const lift = (e: PointerEvent) => {
+      this.touches.delete(e.pointerId);
+      if (!this.pinch) return false;
+      if (this.touches.size >= 2) this.pinch = pinchOf();
+      else {
+        this.pinch = null;
+        // Down to one finger: it carries on panning from where it is now, and won't count as a tap.
+        const [rest] = [...this.touches.values()];
+        this.drag = rest ? { x: rest.x, y: rest.y, cx: this.cam.x, cy: this.cam.y, moved: true, button: 0 } : null;
+      }
+      return true;
+    };
     c.addEventListener('pointerup', (e) => {
+      if (lift(e)) return;
       const d = this.drag;
+      if (this.touches.size) return;
       this.drag = null;
       if (!d || d.moved) return;
       const p = this.pointerInfo(e);
+      // A tap leaves what it touched under the "pointer", so what it would do stays on show.
+      if (e.pointerType === 'touch') {
+        this.lastPointer = p;
+        this.scene?.onHover?.(p);
+      }
       if (d.button === 0) this.scene?.onClick?.(p);
       else if (d.button === 2) this.scene?.onContext?.(p);
       this.requestRender();
     });
-    c.addEventListener('pointerleave', () => {
+    c.addEventListener('pointercancel', (e) => {
+      lift(e);
+      if (!this.touches.size) this.drag = null;
+    });
+    c.addEventListener('pointerleave', (e) => {
+      // A finger "leaves" every time it lifts; keep what it last touched on show.
+      if (e.pointerType === 'touch') return;
       this.lastPointer = null;
       this.scene?.onHover?.(null);
       this.requestRender(false);
