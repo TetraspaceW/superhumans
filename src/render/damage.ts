@@ -1,14 +1,15 @@
 // Damaged buildings drawn over the map tiles: heaps of rubble where they've
-// collapsed, holes where walls are breached, and debris strewn over the ground
-// of every block that came down. Shared by battles and the city view, so the
-// damage looks the same wherever you see it. The damage is tallied per city
-// block, so once buildings are too small to make out a flattened district is
-// still drawn as a ruin, block by block, rather than vanishing into the map.
+// collapsed, holes where walls are breached, debris strewn over the ground of
+// every block that came down, and gaps torn in trees, hedges and fences.
+// Shared by battles and the city view, so the damage looks the same wherever
+// you see it. The damage is tallied per city block, so once buildings are too
+// small to make out a flattened district is still drawn as a ruin, block by
+// block, rather than vanishing into the map.
 
-import type { CityState, StructHit } from '../battle/structures';
+import { covers, type CityState, type StructHit } from '../battle/structures';
 import { hash2 } from '../core/rng';
 import {
-  BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, blockZone, buildingsInBlock, elevation, isWater, riverValue, streetHalfWidth,
+  BLOCK, COVER_HP, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, blockZone, buildingsInBlock, elevation, isWater, riverValue, streetHalfWidth,
   type Building,
 } from '../world/city';
 import { Camera } from './camera';
@@ -51,6 +52,10 @@ const LEVELS = 8;
 const TEX = 256;
 /** Closer in, ruins are painted into cached tiles of this many pixels. */
 const TILE = 256;
+/** Holes in walls, and cover that's been cleared, show from this many metres a pixel. */
+const CELL_MPP = 1 / 1.2;
+/** Churned earth and broken branches where a tree, hedge or fence was. */
+const CLEARED = ['#5d5a3c', '#665f42', '#54523a'];
 
 const keyOf = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
 
@@ -113,9 +118,10 @@ export class DamageLayer {
   /** Draw `city` as it stood after its first `upto` structural hits. */
   draw(ctx: CanvasRenderingContext2D, cam: Camera, city: CityState, upto = city.hits.length): void {
     this.sync(city, upto);
-    if (!this.ruins.size) return;
+    // With nothing knocked down, there's only cover that might have been cleared, and that only shows close up.
+    if (!this.ruins.size && !(upto && cam.mpp <= CELL_MPP)) return;
     if (BLOCK / cam.mpp < FAR_PX) {
-      this.drawFar(ctx, cam);
+      if (this.ruins.size) this.drawFar(ctx, cam);
       return;
     }
     // Tiles are never stretched: each tile pixel is at most a CSS pixel.
@@ -287,10 +293,11 @@ export class DamageLayer {
     cam.x = (tx + 0.5) * TILE * cam.mpp;
     cam.y = (ty + 0.5) * TILE * cam.mpp;
     const ruins = this.inView(cam);
-    // Holes in walls only show from a pixel per metre; until then a block with nothing down has nothing to draw.
-    const holes = cam.mpp <= 1 / 1.2;
+    // Holes in walls and cleared cover only show from a pixel per metre; until then a block with nothing down has nothing to draw.
+    const holes = cam.mpp <= CELL_MPP;
+    const cleared = holes ? this.cleared(cam) : [];
     let entry: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
-    if (ruins.some((r) => r.share || (holes && r.hit.length))) {
+    if (cleared.length || ruins.some((r) => r.share || (holes && r.hit.length))) {
       entry = this.pool.pop() ?? null;
       if (entry) {
         entry.ctx.clearRect(0, 0, TILE, TILE);
@@ -299,19 +306,29 @@ export class DamageLayer {
         canvas.width = canvas.height = TILE;
         entry = { canvas, ctx: canvas.getContext('2d')! };
       }
-      this.paint(entry.ctx, cam, ruins);
+      this.paint(entry.ctx, cam, ruins, cleared);
     }
     this.tiles.set(key, entry);
     return entry ? entry.canvas : null;
   }
 
-  private paint(ctx: CanvasRenderingContext2D, cam: Camera, ruins: Ruin[]): void {
+  private paint(ctx: CanvasRenderingContext2D, cam: Camera, ruins: Ruin[], cleared: P[]): void {
     const city = this.city!;
     const blockPx = BLOCK / cam.mpp;
     const px = 1 / cam.mpp;
     const rect = (path: Path2D, x0: number, y0: number, x1: number, y1: number) =>
       path.rect(cam.sx(x0), cam.sy(y0), (x1 - x0) * px, (y1 - y0) * px);
     const { dust, heap } = this.texture(ctx, cam);
+
+    for (const c of cleared) {
+      const t = hash2(c.x, c.y, 73);
+      ctx.fillStyle = CLEARED[Math.floor(t * CLEARED.length)];
+      ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
+      if (px < 5) continue;
+      // A stump or a splintered post.
+      ctx.fillStyle = '#3b3326';
+      ctx.fillRect(cam.sx(c.x + 0.2 + 0.4 * t), cam.sy(c.y + 0.6 - 0.4 * t), 0.25 * px, 0.25 * px);
+    }
 
     // Debris over the whole block, thicker the more of it came down. Standing buildings are cut out (even-odd).
     const layers: Path2D[] = [];
@@ -349,7 +366,7 @@ export class DamageLayer {
       ctx.restore();
     }
 
-    if (cam.mpp > 1 / 1.2) return;
+    if (cam.mpp > CELL_MPP) return;
     ctx.fillStyle = '#1e1a17';
     for (const r of ruins) {
       for (const b of r.hit) for (const c of this.holes(city, b, this.upto)) ctx.fillRect(cam.sx(c.x), cam.sy(c.y), px, px);
@@ -389,6 +406,38 @@ export class DamageLayer {
     }
     g.putImageData(data, 0, 0);
     return { img, bx0, by0 };
+  }
+
+  /** Cells in the camera's view whose tree, hedge or fence the hits so far have cleared. */
+  private cleared(cam: Camera): P[] {
+    const city = this.city!;
+    const x0 = Math.floor(cam.wx(0));
+    const y0 = Math.floor(cam.wy(0));
+    const w = Math.ceil(cam.wx(cam.w)) - x0;
+    const h = Math.ceil(cam.wy(cam.h)) - y0;
+    const out: P[] = [];
+    let seen: Uint8Array | null = null;
+    for (let i = 0; i < this.upto; i++) {
+      const hit = city.hits[i];
+      const hx0 = Math.max(x0, Math.floor(hit.x - hit.r));
+      const hx1 = Math.min(x0 + w - 1, Math.floor(hit.x + hit.r));
+      const hy0 = Math.max(y0, Math.floor(hit.y - hit.r));
+      const hy1 = Math.min(y0 + h - 1, Math.floor(hit.y + hit.r));
+      for (let y = hy0; y <= hy1; y++) {
+        for (let x = hx0; x <= hx1; x++) {
+          if (!covers(hit, x, y)) continue;
+          const c = city.cover(x, y);
+          if (!c) continue;
+          seen ??= new Uint8Array(w * h);
+          const k = (y - y0) * w + (x - x0);
+          if (seen[k]) continue;
+          seen[k] = 1;
+          // One hit may have been enough on its own; otherwise add up all of them.
+          if (hit.dmg >= COVER_HP[c] || city.damageAt(x, y, this.upto) >= COVER_HP[c]) out.push({ x, y });
+        }
+      }
+    }
+    return out;
   }
 
   private holes(city: CityState, bd: Building, upto: number): P[] {

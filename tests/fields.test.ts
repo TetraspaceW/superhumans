@@ -21,15 +21,17 @@ function battle(me: Hero, foe: Hero): { b: Battle; u: Unit; v: Unit } {
   return { b, u: b.units[0], v: b.units[1] };
 }
 
-/** The corner of a square of open, dry ground `size` cells across. */
+/** The corner of a square of open, dry ground `size` cells across, with nothing growing on it to hide behind. */
 function openGround(b: Battle, size: number): P {
-  for (let i = 0; i < 400; i++) {
-    const x = 1_000 + (i % 20) * 400;
-    const y = -6_000 + Math.floor(i / 20) * 400;
+  // Downtown (a plaza, say), or failing that out in the country, inside a field's hedgerows.
+  for (let i = 0; i < 800; i++) {
+    const town = i < 400;
+    const x = (town ? 1_000 : -26_000 + 10) + (i % 20) * 400;
+    const y = (town ? -6_000 : -4_000 + 10) + Math.floor((i % 400) / 20) * 400;
     let ok = true;
-    for (let dx = 0; dx < size && ok; dx += 2) {
-      for (let dy = 0; dy < size && ok; dy += 2) {
-        if (b.city.cell(x + dx, y + dy).kind !== 'open' || b.city.isWater(x + dx, y + dy)) ok = false;
+    for (let dx = 0; dx < size && ok; dx++) {
+      for (let dy = 0; dy < size && ok; dy++) {
+        if (b.city.cell(x + dx, y + dy).kind !== 'open' || b.city.isWater(x + dx, y + dy) || b.city.cover(x + dx, y + dy)) ok = false;
       }
     }
     if (ok) return { x, y };

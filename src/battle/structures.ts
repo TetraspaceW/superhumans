@@ -2,10 +2,12 @@
 // battle keeps a list of structural hits (a point, a radius, an amount); a wall
 // cell is breached when the hits covering it add up to its wall HP, and a
 // building collapses when the hits touching it add up to its structure HP.
-// It also keeps the terrain Shakers have left behind (see fields.ts).
+// Trees, hedges and fences are cleared the same way, once the hits on a cell
+// add up to its cover's HP. It also keeps the terrain Shakers have left behind
+// (see fields.ts).
 
 import { REGION_HALF } from '../core/scale';
-import { BLOCK, buildingAt, buildingsInBlock, isDoor, isPaved, isWater, onRing, type Building } from '../world/city';
+import { BLOCK, COVER_HP, Cover, buildingAt, buildingsInBlock, coverAt, isDoor, isPaved, isWater, onRing, type Building } from '../world/city';
 import type { Field } from './fields';
 
 export interface StructHit {
@@ -49,6 +51,8 @@ interface Layout {
   blds: Building[];
   /** Surface of each cell, filled in as cells are asked about (0 until then). */
   surface: Uint8Array;
+  /** 1 + the cover on each cell, filled in as cells are asked about (0 until then). */
+  cover: Uint8Array;
 }
 
 export const covers = (h: StructHit, x: number, y: number): boolean => {
@@ -213,6 +217,25 @@ export class CityState {
     return s;
   }
 
+  /**
+   * The tree, hedge or fence on the 1 m cell (x, y) as the city was built (a
+   * `Cover`), whatever has happened to it since. x and y must be integers.
+   * Sight lines ask this of every cell they cross, so it's cached alongside the layout.
+   */
+  cover(x: number, y: number): Cover {
+    const chunk = this.chunk(x, y);
+    const i = (y & 63) * LAYOUT + (x & 63);
+    let c = chunk.cover[i];
+    if (!c) chunk.cover[i] = c = 1 + coverAt(x, y, this.seed);
+    return (c - 1) as Cover;
+  }
+
+  /** The cover still standing on the 1 m cell (x, y): none once the hits on it add up to its HP. */
+  coverStanding(x: number, y: number, upto = this.hits.length): Cover {
+    const c = this.cover(x, y);
+    return c && this.hits.length && this.damageAt(x, y, upto) >= COVER_HP[c] ? Cover.None : c;
+  }
+
   /** The layout chunk over the 1 m cell (x, y). */
   private chunk(x: number, y: number): Layout {
     const kx = x >> 6;
@@ -270,7 +293,7 @@ export class CityState {
         }
       }
     }
-    return { code, blds, surface: new Uint8Array(LAYOUT * LAYOUT) };
+    return { code, blds, surface: new Uint8Array(LAYOUT * LAYOUT), cover: new Uint8Array(LAYOUT * LAYOUT) };
   }
 
   /** The intact building a cell is inside of (floor or doorway), if any. */

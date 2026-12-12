@@ -19,6 +19,7 @@ import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects
 import { FieldLayer, fieldTip, fieldsMove } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
 import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
+import { COVER_HP, COVER_NAME } from '../world/city';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
 
@@ -548,7 +549,7 @@ export class BattleScreen implements Scene {
       }
     } else if (a.target !== 'self') {
       if (budget >= 1) this.square(ctx, u, Math.floor(budget) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, `reach (move + ${a.label})`);
-      this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, `${a.label} · ${formatMeters(a.range)}${a.kind === 'ranged' ? ' · needs line of sight' : ''}`);
+      this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, `${a.label} · ${formatMeters(a.range)}${a.kind === 'ranged' ? ' · needs a line of fire' : ''}`);
     }
     if (!this.hover || this.hoverUnit()) return;
     if (!a) {
@@ -762,7 +763,7 @@ export class BattleScreen implements Scene {
       const a = this.mode.a;
       const cx = Math.floor(p.wx);
       const cy = Math.floor(p.wy);
-      const wall = ['wall', 'door'].includes(this.b.city.cell(cx, cy).kind);
+      const smashable = ['wall', 'door'].includes(this.b.city.cell(cx, cy).kind) || !!this.b.city.coverStanding(cx, cy);
       if (a.kind === 'turret') {
         const m = this.turretInfo(a, p);
         if (m.err) toast(m.err, 'warn');
@@ -772,10 +773,10 @@ export class BattleScreen implements Scene {
         void this.tryAction(a, pt);
       } else if (target) {
         void this.tryAction(a, { unit: target });
-      } else if ((a.kind === 'melee' || a.kind === 'ranged') && wall) {
+      } else if ((a.kind === 'melee' || a.kind === 'ranged') && smashable) {
         void this.tryAction(a, { x: cx, y: cy });
       } else {
-        toast(a.kind === 'melee' || a.kind === 'ranged' ? 'Pick an enemy — or zoom in and pick a wall to smash' : 'Pick a target', 'warn');
+        toast(a.kind === 'melee' || a.kind === 'ranged' ? 'Pick an enemy — or zoom in and pick a wall or cover to smash' : 'Pick a target', 'warn');
       }
       return;
     }
@@ -1603,6 +1604,25 @@ export class BattleScreen implements Scene {
           h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
           cell.kind !== 'rubble' ? h('div', { class: 'muted small' }, 'Block movement and line-of-sight') : null,
           a && (a.kind === 'melee' || a.kind === 'ranged') && (cell.kind === 'wall' || cell.kind === 'door') ? h('div', { class: 'hint' }, `Click to hit this wall with ${a.label}`) : null,
+          ].filter((e): e is HTMLDivElement => e !== null),
+        );
+        place();
+        return;
+      }
+      const cx = Math.floor(this.hover.wx);
+      const cy = Math.floor(this.hover.wy);
+      const cover = this.b.city.cover(cx, cy);
+      if (cover) {
+        const name = COVER_NAME[cover];
+        const standing = this.b.city.coverStanding(cx, cy);
+        const left = COVER_HP[cover] - (this.b.city.hits.length ? this.b.city.damageAt(cx, cy) : 0);
+        const a = this.mode.kind === 'action' ? this.mode.a : null;
+        clear(tip).append(
+          ...[
+          h('div', { class: 'tip-name' }, standing ? capital(name) : `${capital(name)} (cleared)`),
+          h('div', { class: 'small' }, standing ? `${formatNum(left)} / ${formatNum(COVER_HP[cover])} HP · blocks line of sight` : 'Hides nobody now'),
+          standing ? h('div', { class: 'muted small' }, 'Shots go straight through, at anyone your side can see') : null,
+          standing && a && (a.kind === 'melee' || a.kind === 'ranged') ? h('div', { class: 'hint' }, `Click to hit this ${name} with ${a.label}`) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );
         place();

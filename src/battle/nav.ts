@@ -4,7 +4,8 @@
 //    straight steps, matching the Chebyshev ranges). Walls block; doors and
 //    holes don't. Units that can break a wall in one blow may crash through it
 //    at extra cost, leaving a hole.
-//  - Sight is blocked by intact walls (doors count as closed).
+//  - Sight is blocked by intact walls (doors count as closed), and by trees,
+//    hedges and fences. Shots go straight through those, but not through walls.
 //  - Terrain left by Shakers costs walkers extra (wading a flood, slogging
 //    through marsh) or stops them (crags, fissures), and can block sight.
 //  - Cars and bikes drive: they keep out of buildings altogether, doors and
@@ -549,10 +550,37 @@ export function reachable(city: CityState, prof: MoveProfile, a: P, maxCost: num
 }
 
 /**
- * Can someone at `a` see the cell `b`? Intact walls block (doors are closed);
- * holes and collapsed buildings don't. The endpoint cells themselves never block.
+ * Can someone at `a` see the cell `b`? It takes a clear line (see lineClear)
+ * and no tree, hedge or fence still standing between them. The cells they
+ * stand in don't count: from the edge of a wood you can see out, and be seen.
  */
 export function lineOfSight(city: CityState, a: P, b: P, upto = city.hits.length): boolean {
+  return lineClear(city, a, b, upto) && !coverBetween(city, a, b, upto);
+}
+
+/** Can a shot get from a to b? It goes straight through cover, but needs a clear line, and not to be blown off course by a gale. */
+export function lineOfFire(city: CityState, a: P, b: P): boolean {
+  return lineClear(city, a, b) && !(city.ground.length && groundDeflects(city.ground, a, b));
+}
+
+/** Is there a tree, hedge or fence still standing on the grid line between a and b, not counting their own cells? */
+function coverBetween(city: CityState, a: P, b: P, upto: number): boolean {
+  const n = cheb(a.x, a.y, b.x, b.y);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  for (let i = 1; i < n; i++) {
+    if (city.coverStanding(a.x + Math.round((dx * i) / n), a.y + Math.round((dy * i) / n), upto)) return true;
+  }
+  return false;
+}
+
+/**
+ * Is the line from a to b clear of everything that stops a shot as well as
+ * sight? Intact walls block (doors are closed); holes and collapsed buildings
+ * don't. Crags block too, and so does more than a few metres of mist. The
+ * endpoint cells themselves never block.
+ */
+export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length): boolean {
   const n = cheb(a.x, a.y, b.x, b.y);
   if (n <= 1) return true;
   const ax = a.x + 0.5;
@@ -593,11 +621,6 @@ export function lineOfSight(city: CityState, a: P, b: P, upto = city.hits.length
     }
   }
   return !(city.ground.length && groundBlocksSight(city.ground, a, b));
-}
-
-/** Can a shot get from a to b? It needs a line of sight, and not to be blown off course by a gale. */
-export function lineOfFire(city: CityState, a: P, b: P): boolean {
-  return lineOfSight(city, a, b) && !(city.ground.length && groundDeflects(city.ground, a, b));
 }
 
 /**

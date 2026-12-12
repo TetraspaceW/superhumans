@@ -158,7 +158,7 @@ describe('buildings in battle', () => {
     place(v, bd.x0 + 4, my);
     place(u, bd.x0 - 3, my); // can hear them, can't shoot them
     const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
-    expect(targetError(b, u, blast, { unit: v })).toBe('No line of sight');
+    expect(targetError(b, u, blast, { unit: v })).toBe('No line of fire');
   });
 
   it('Blasters step round a corner for a clear shot', () => {
@@ -183,7 +183,7 @@ describe('buildings in battle', () => {
     place(u, bd.x0 - 2, bd.y0 + 2);
     v.revealed = 1; // spotted by someone else
     const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
-    expect(targetError(b, u, blast, { unit: v })).toBe('No line of sight');
+    expect(targetError(b, u, blast, { unit: v })).toBe('No line of fire');
     const at = approachFor(b, u, blast, v)!;
     expect(at).not.toBeNull();
     expect(at.path!.cost).toBeLessThanOrEqual(3);

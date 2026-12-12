@@ -5,10 +5,10 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
 import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
-import { buildingsInRect, onStreet, type Building } from '../world/city';
+import { COVER_HP, COVER_NAME, buildingsInRect, onStreet, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
-  castFlight, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
+  castFlight, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
 } from './nav';
 import { CityState, touchesRect, type StructHit } from './structures';
 import {
@@ -798,7 +798,8 @@ export function hearingRange(obs: Unit, tgt: Unit): number {
 
 /**
  * Does `o` notice `t`? Needs detection range, then either a clear line of
- * sight, being close enough to hear, or being a Thinker (who see through walls).
+ * sight (no walls, trees, hedges or fences in the way), being close enough to
+ * hear, or being a Thinker (who see through walls).
  */
 export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   // Vehicles don't look out for anything; whoever is riding in them does.
@@ -1015,7 +1016,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
     if (S.cheb(u.x, u.y, t.x, t.y) > a.range) return 'Out of range';
     if (attack) {
       const kind = b.city.cell(t.x, t.y).kind;
-      if (kind !== 'wall' && kind !== 'door') return 'Pick an enemy or a wall';
+      if (kind !== 'wall' && kind !== 'door' && !b.city.coverStanding(t.x, t.y)) return 'Pick an enemy, a wall or cover';
       if (a.kind === 'ranged') return shotError(b, u, { x: t.x, y: t.y });
     }
     return a.kind === 'turret' ? turretSpotError(b, u, a.power!, t.x, t.y) : null;
@@ -1035,8 +1036,9 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   return a.kind === 'ranged' ? shotError(b, u, v) : null;
 }
 
+/** Shots go through trees, hedges and fences, so a target someone else has spotted can be hit through them. */
 function shotError(b: Battle, from: P, to: P): string | null {
-  if (!lineOfSight(b.city, from, to)) return 'No line of sight';
+  if (!lineClear(b.city, from, to)) return 'No line of fire';
   if (!lineOfFire(b.city, from, to)) return 'The gale would blow the shot off course';
   return null;
 }
@@ -1440,12 +1442,19 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   }
 }
 
-/** A melee or ranged attack aimed at a wall. */
+/** A melee or ranged attack aimed at a wall, or at a tree, hedge or fence. */
 function hitWall(b: Battle, u: Unit, a: ActionDef, x: number, y: number, ev: BattleEvent[]): void {
   const dmg = S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a);
   const r = Math.max(0.75, S.craterRadius(a.rating));
   const bd = b.city.cell(x, y).building;
-  log(b, ev, `${u.name} hits a wall with ${a.label} for ${S.formatNum(dmg)}${bd ? ` (wall ${S.formatNum(bd.wallHp)})` : ''}.`, u.id);
+  const cover = bd ? 0 : b.city.coverStanding(x, y);
+  if (cover) {
+    const name = COVER_NAME[cover];
+    const left = COVER_HP[cover] - (b.city.hits.length ? b.city.damageAt(x, y) : 0);
+    log(b, ev, dmg >= left ? `${u.name} tears through the ${name} with ${a.label}.` : `${u.name} hits the ${name} with ${a.label} for ${S.formatNum(dmg)} (${name} ${COVER_HP[cover]}).`, u.id);
+  } else {
+    log(b, ev, `${u.name} hits a wall with ${a.label} for ${S.formatNum(dmg)}${bd ? ` (wall ${S.formatNum(bd.wallHp)})` : ''}.`, u.id);
+  }
   if (r > 0.25 && S.craterRadius(a.rating) > 0.25) {
     const crater = { x: x + 0.5, y: y + 0.5, r: S.craterRadius(a.rating), element: a.element };
     b.craters.push(crater);

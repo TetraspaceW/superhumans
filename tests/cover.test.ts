@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest';
+import type { Element } from '../src/core/elements';
+import type { Hero } from '../src/core/generate';
+import type { Power, PowerClass } from '../src/core/powers';
+import { hash2 } from '../src/core/rng';
+import {
+  BLOCK, COVER_HP, Cover, FIELD, Zone, bigPark, blockZone, buildingsInBlock, coverAt, forestAt, yardEdge,
+} from '../src/world/city';
+import { COVER_COLOR, baseColor } from '../src/world/terrain';
+import { lineOfFire, lineOfSight } from '../src/battle/nav';
+import { actionsFor, canSee, createBattle, doAction, targetError } from '../src/battle/rules';
+import type { CityState } from '../src/battle/structures';
+import type { Battle, Unit } from '../src/battle/types';
+
+const SEED = 1234;
+let n = 0;
+const P = (cls: PowerClass, rating: number, element: Element = '山'): Power => ({ id: `p${n++}`, cls, rating, element, desc: '' });
+const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
+
+/** The first block, working out from the middle of the city, that `pred` likes. */
+function findBlock(pred: (bx: number, by: number) => boolean): [number, number] {
+  for (let r = 0; r < 200; r++) {
+    for (let bx = -r; bx <= r; bx++) {
+      for (let by = -r; by <= r; by++) {
+        if (Math.max(Math.abs(bx), Math.abs(by)) === r && pred(bx, by)) return [bx, by];
+      }
+    }
+  }
+  throw new Error('no such block');
+}
+
+const mid = (bx: number, by: number): [number, number] => [bx * BLOCK + 50, by * BLOCK + 50];
+
+/**
+ * A hedgerow along the west edge of a field, at row y, with nothing else in
+ * the way for 20 m either side of it. Its cells are x - 2 to x + 1.
+ */
+function findHedgerow(city: CityState): { x: number; y: number } {
+  for (let k = 3; k < 80; k++) {
+    for (const x of [k * FIELD, -k * FIELD]) {
+      for (let y = -12_000; y < 12_000; y += 211) {
+        let clear = true;
+        for (let dx = -20; dx <= 20 && clear; dx++) {
+          const hedge = dx >= -2 && dx <= 1;
+          for (const dy of [-6, 0]) {
+            if (city.cover(x + dx, y + dy) !== (hedge ? Cover.Hedge : Cover.None) || city.isWater(x + dx, y + dy)) clear = false;
+          }
+        }
+        if (clear) return { x, y };
+      }
+    }
+  }
+  throw new Error('no hedgerow found');
+}
+
+function setup(...heroes: Hero[]): { b: Battle; units: Unit[]; x: number; y: number } {
+  const [me, foe, ...rest] = heroes;
+  const b = createBattle({
+    worldSeed: SEED, seed: 7, center: { x: 3_000, y: 3_000 },
+    player: [me, ...rest].map((hero) => ({ hero })), enemy: [{ hero: foe }],
+  });
+  const { x, y } = findHedgerow(b.city);
+  // Everyone else is well out of the way.
+  for (const u of b.units) place(u, x + 2_000, y + 2_000 + b.units.indexOf(u) * 3);
+  return { b, units: b.units, x, y };
+}
+
+const place = (u: Unit, x: number, y: number) => {
+  u.x = x;
+  u.y = y;
+};
+
+describe('cover on the map', () => {
+  it('is drawn exactly where it hides people', () => {
+    const blocks = [
+      findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Suburb && buildingsInBlock(bx, by, SEED).length === 8),
+      findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Core && bigPark(...mid(bx, by), SEED)),
+      findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Core && !bigPark(...mid(bx, by), SEED) && hash2(bx, by, SEED + 11) < 0.06),
+      findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Rural && forestAt(...mid(bx, by), SEED)),
+      findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Rural && (bx * BLOCK) % FIELD === 0 && !forestAt(...mid(bx, by), SEED)),
+    ];
+    const kinds = new Set<Cover>();
+    const drawn = new Set(COVER_COLOR);
+    for (const [bx, by] of blocks) {
+      for (let y = by * BLOCK - 2; y < by * BLOCK + BLOCK + 2; y++) {
+        for (let x = bx * BLOCK - 2; x < bx * BLOCK + BLOCK + 2; x++) {
+          const c = coverAt(x, y, SEED);
+          kinds.add(c);
+          const color = baseColor(x + 0.5, y + 0.5, SEED, 1);
+          if (c ? color !== COVER_COLOR[c] : drawn.has(color)) throw new Error(`cover ${c} at ${x}, ${y} drawn as ${color.toString(16)}`);
+        }
+      }
+    }
+    expect([...kinds].sort()).toEqual([Cover.None, Cover.Tree, Cover.Hedge, Cover.Fence]);
+  });
+
+  it('puts fences and hedges between back yards, never through a house', () => {
+    const counts = [0, 0, 0, 0];
+    // The suburbs west of the core.
+    for (let bx = -215; bx < -170; bx += 3) {
+      for (let by = -30; by < 30; by += 3) {
+        if (blockZone(bx, by, SEED) !== Zone.Suburb) continue;
+        const houses = buildingsInBlock(bx, by, SEED);
+        for (let ly = 0; ly < BLOCK; ly++) {
+          for (let lx = 0; lx < BLOCK; lx++) {
+            const k = yardEdge(bx, by, lx, ly, SEED);
+            if (!k) continue;
+            counts[k]++;
+            const x = bx * BLOCK + lx;
+            const y = by * BLOCK + ly;
+            // Clear of every house, and of the shadow it casts.
+            for (const o of houses) expect(x >= o.x0 - 1 && x < o.x1 + 2 && y >= o.y0 - 1 && y < o.y1 + 2).toBe(false);
+          }
+        }
+      }
+    }
+    expect(counts[Cover.Fence]).toBeGreaterThan(counts[Cover.Hedge]);
+    expect(counts[Cover.Hedge]).toBeGreaterThan(100);
+    expect(counts[Cover.Tree]).toBe(0);
+  });
+});
+
+describe('cover in battle', () => {
+  it('hides people behind it, but not from the edge of it', () => {
+    const { b, units: [u, v], x, y } = setup(H('Watcher', P('Striker', 2)), H('Lurker', P('Striker', 2)));
+    place(u, x - 12, y);
+    place(v, x + 12, y);
+    expect(lineOfSight(b.city, u, v)).toBe(false);
+    expect(canSee(b, u, v)).toBe(false);
+    // Along the field, nothing's in the way.
+    place(u, x + 12, y - 6);
+    expect(canSee(b, u, v)).toBe(true);
+    // Standing in the hedge's last row, you can see out into the field, and be seen.
+    place(u, x + 1, y);
+    expect(canSee(b, v, u)).toBe(true);
+    place(u, x, y);
+    expect(canSee(b, v, u)).toBe(false);
+    // Thinkers see through it, and anyone close enough hears you.
+    place(u, x - 12, y);
+    u.powers = [P('Thinker', 2)];
+    expect(canSee(b, u, v)).toBe(true);
+    u.powers = [P('Striker', 2)];
+    place(u, x - 3, y);
+    place(v, x + 3, y);
+    expect(canSee(b, u, v)).toBe(true);
+  });
+
+  it('lets shots through at anyone your side has spotted', () => {
+    const { b, units, x, y } = setup(H('Gunner', P('Blaster', 2)), H('Lurker', P('Striker', 2)), H('Spotter', P('Striker', 2)));
+    const [u, v, w] = [units.find((o) => o.name === 'Gunner')!, units.find((o) => o.name === 'Lurker')!, units.find((o) => o.name === 'Spotter')!];
+    place(u, x - 12, y);
+    place(v, x + 12, y);
+    place(w, x - 14, y);
+    expect(lineOfFire(b.city, u, v)).toBe(true);
+    const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
+    expect(targetError(b, u, blast, { unit: v })).toBe('Cannot see target');
+    // Someone on the far side of the hedge sees them, and the shot goes straight through it.
+    place(w, x + 12, y - 5);
+    expect(targetError(b, u, blast, { unit: v })).toBeNull();
+    doAction(b, u, blast, { unit: v });
+    expect(b.log.some((l) => l.includes('Gunner') && l.includes('Lurker'))).toBe(true);
+  });
+
+  it('can be torn through, cell by cell', () => {
+    const { b, units: [u], x, y } = setup(H('Brute', P('Brute', 3)), H('Lurker', P('Striker', 2)));
+    place(u, x - 3, y);
+    const punch = actionsFor(b, u).find((a) => a.kind === 'melee')!;
+    expect(targetError(b, u, punch, { x: x - 3, y: y - 1 })).toBe('Pick an enemy, a wall or cover');
+    for (let i = 0; i < 10 && b.city.coverStanding(x - 2, y); i++) {
+      u.acted = false;
+      expect(targetError(b, u, punch, { x: x - 2, y })).toBeNull();
+      doAction(b, u, punch, { x: x - 2, y });
+    }
+    expect(b.city.coverStanding(x - 2, y)).toBe(Cover.None);
+    expect(b.city.cover(x - 2, y)).toBe(Cover.Hedge);
+    expect(b.city.coverStanding(x - 1, y)).toBe(Cover.Hedge);
+    expect(b.log.some((l) => l.includes('tears through the hedge'))).toBe(true);
+  });
+
+  it('is cleared by blasts, opening the sight line through it', () => {
+    const { b, x, y } = setup(H('Watcher', P('Striker', 2)), H('Lurker', P('Striker', 2)));
+    const a = { x: x - 12, y };
+    const c = { x: x + 12, y };
+    expect(lineOfSight(b.city, a, c)).toBe(false);
+    // Not enough to clear the hedge, then enough between the two.
+    b.city.addHit({ x: x + 0.5, y: y + 0.5, r: 3, square: true, dmg: COVER_HP[Cover.Hedge] / 2 });
+    expect(lineOfSight(b.city, a, c)).toBe(false);
+    b.city.addHit({ x: x + 0.5, y: y + 0.5, r: 3, square: true, dmg: COVER_HP[Cover.Hedge] / 2 });
+    expect(lineOfSight(b.city, a, c)).toBe(true);
+    expect(lineOfSight(b.city, { x: a.x, y: y - 6 }, { x: c.x, y: y - 6 })).toBe(false);
+  });
+});
