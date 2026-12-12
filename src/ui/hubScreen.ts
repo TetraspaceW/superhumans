@@ -66,7 +66,7 @@ const formatTypeCount = (n: GearCount): string =>
 const formatItemCount = (n: GearCount): string =>
   n.total === 0 ? '0 owned' : n.unequipped ? `${n.total} owned (${n.unequipped} unequipped)` : `${n.total} owned`;
 
-/** Group kit items by equipment type (Firearms, Melee, Grenades, Armour, Thermal goggles), with Tinker gadgets last. */
+/** Group kit items by equipment type (Firearms, Melee, Grenades, Armour, Thermal goggles, Drones), with Tinker gadgets last. */
 function groupKit(items: KitRef[]): [string, KitRef[]][] {
   const groups: [string, KitRef[]][] = [];
   for (const t of GEAR_TYPES) {

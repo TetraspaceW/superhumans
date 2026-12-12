@@ -29,8 +29,10 @@ function ratingDelta(u: Unit): number {
 /** Equipment, mundane training and Tinkers' gadgets: Trump powers can't touch any of it. */
 const trumpProof = (p: Power): boolean => !!(p.mundane || p.gear || p.builtBy);
 const isMundaneUnit = (u: Unit): boolean => u.kind === 'mook' || u.kind === 'civilian';
-/** Unpowered people, and turrets, which are machines like gadgets. */
-const trumpProofUnit = (u: Unit): boolean => isMundaneUnit(u) || u.kind === 'turret';
+/** A minion launched from equipment rather than called up by a power: nothing but machinery. */
+const isDrone = (u: Unit): boolean => u.kind === 'minion' && u.powers.some((p) => p.machine);
+/** Unpowered people, and turrets and drones, which are machines like gadgets. */
+const trumpProofUnit = (u: Unit): boolean => isMundaneUnit(u) || u.kind === 'turret' || isDrone(u);
 
 /** Whether Trump powers (suppress, empower, mimic) can affect this unit. Equipment, gadgets and mundanes are unaffected. */
 export function trumpAffected(u: Unit): boolean {
@@ -856,6 +858,27 @@ export const turretCap = (rating: number): number => 1 + Math.floor(rating / 5);
 
 const ownedBy = (b: Battle, u: Unit, kind: Unit['kind']): Unit[] =>
   b.units.filter((m) => !m.down && m.ownerId === u.id && m.kind === kind);
+/** The minions one of `u`'s Master powers is keeping going: a power and a drone kit each have their own. */
+const minionsOf = (b: Battle, u: Unit, p: Power): Unit[] => ownedBy(b, u, 'minion').filter((m) => m.fromPower === p.id);
+
+/** The turret `u` builds with Tinker power `p`, at `at` but not yet on the field. A probe uses up no ids. */
+function turretFor(b: Battle, u: Unit, p: Power, at: P, probe = false): Unit {
+  return newUnit(b, {
+    id: probe ? 'probe' : undefined,
+    name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
+    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
+  });
+}
+
+/** Why `u` can't set a turret from Tinker power `p` down at (x, y), wherever they stand, or null if it can. */
+export function turretSpotError(b: Battle, u: Unit, p: Power, x: number, y: number): string | null {
+  const err = standError(b, turretFor(b, u, p, { x, y }, true), x, y);
+  return err?.startsWith('Water') ? 'Water' : err;
+}
+
+/** The nearest spot to (x, y), within `maxR`, where `u` could set down a turret from Tinker power `p`. */
+export const turretSpotNear = (b: Battle, u: Unit, p: Power, x: number, y: number, maxR: number): P | null =>
+  findStandable(b, turretFor(b, u, p, { x, y }, true), x, y, maxR);
 
 const effectLine = (e: Element, chance: number): string =>
   `${ELEMENT_INFO[e].effectName} (${Math.round(chance * 100)}%): ${ELEMENT_INFO[e].effectDesc}`;
@@ -898,12 +921,16 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         break;
       }
       case 'Master': {
-        const have = ownedBy(b, u, 'minion').length;
+        const have = minionsOf(b, u, p).length;
         if (have < minionCap(p.rating)) {
+          const n = minionCap(p.rating) - have;
+          const template = (p.sub ?? []).map(powerTitle).join(', ');
           out.push({
-            id: `summon:${p.id}`, kind: 'summon', label: `Summon ${p.rating}`, power: p, rating: p.rating, element: p.element,
+            id: `summon:${p.id}`, kind: 'summon', label: p.gear ? label(p) : `Summon ${p.rating}`, power: p, rating: p.rating, element: p.element,
             range: 0, target: 'self',
-            desc: `Summon ${minionCap(p.rating) - have} minion(s) with ${(p.sub ?? []).map(powerTitle).join(', ')}.`,
+            desc: p.gear
+              ? `Launch ${n} drone${n === 1 ? '' : 's'} with ${template}. They're machines: Trump powers can't touch them.`
+              : `Summon ${n} minion(s) with ${template}. Whenever you're suppressed, so are they.`,
           });
         }
         break;
@@ -913,8 +940,8 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         if (have < turretCap(p.rating)) {
           out.push({
             id: `turret:${p.id}`, kind: 'turret', label: `Turret ${p.rating}`, power: p, rating: p.rating, element: p.element,
-            range: 1, target: 'self',
-            desc: `Deploy a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)}.`,
+            range: 1, target: 'point',
+            desc: `Walk over and set down a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)} on the chosen spot.`,
           });
         }
         break;
@@ -964,7 +991,8 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         break;
     }
   }
-  if (u.kind !== 'turret' && !out.some((a) => a.kind === 'melee')) {
+  // Turrets and drones are machines, with no fists to punch with.
+  if (u.kind !== 'turret' && !isDrone(u) && !out.some((a) => a.kind === 'melee')) {
     out.unshift({
       id: 'melee:punch', kind: 'melee', label: 'Punch', rating: 2, range: 1, mult: 1, proc: 0, target: 'enemy',
       desc: `An ordinary punch for ~${S.formatNum(S.damageFor(2))}.`,
@@ -991,7 +1019,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
       if (kind !== 'wall' && kind !== 'door' && !b.city.coverStanding(t.x, t.y)) return 'Pick an enemy, a wall or cover';
       if (a.kind === 'ranged') return shotError(b, u, { x: t.x, y: t.y });
     }
-    return null;
+    return a.kind === 'turret' ? turretSpotError(b, u, a.power!, t.x, t.y) : null;
   }
   const v = t.unit;
   if (!v || v.down) return 'Pick a target';
@@ -1262,10 +1290,11 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
   }
 }
 
-function newUnit(b: Battle, partial: Omit<Unit, 'id' | 'statuses' | 'moveLeft' | 'acted' | 'hidden' | 'revealed' | 'down' | 'known' | 'analyzed' | 'breaker' | 'changed' | 'health'>): Unit {
+/** A fresh unit; it takes the next free id unless given one. */
+function newUnit(b: Battle, partial: Omit<Unit, 'id' | 'statuses' | 'moveLeft' | 'acted' | 'hidden' | 'revealed' | 'down' | 'known' | 'analyzed' | 'breaker' | 'changed' | 'health'> & { id?: string }): Unit {
   return {
-    id: `u${b.nextId++}`, statuses: [], moveLeft: 0, acted: true, hidden: false, revealed: 0, down: false,
-    known: new Set(), analyzed: false, breaker: false, changed: false, health: 1, ...partial,
+    statuses: [], moveLeft: 0, acted: true, hidden: false, revealed: 0, down: false,
+    known: new Set(), analyzed: false, breaker: false, changed: false, health: 1, ...partial, id: partial.id ?? `u${b.nextId++}`,
   };
 }
 
@@ -1713,31 +1742,29 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     }
     case 'summon': {
       const p = a.power!;
-      const n = minionCap(p.rating) - ownedBy(b, u, 'minion').length;
+      const n = minionCap(p.rating) - minionsOf(b, u, p).length;
       const names = ELEMENT_INFO[p.element].lex.minion;
+      // Minions called up by a suppressed Master are suppressed along with them, until it wears off.
+      const smothered = hasStatus(u, 'suppress');
       for (let i = 0; i < n; i++) {
         const m = newUnit(b, {
-          name: b.rng.pick(names), team: u.team, kind: 'minion', ownerId: u.id, x: u.x, y: u.y,
+          name: p.gear ?? b.rng.pick(names), team: u.team, kind: 'minion', ownerId: u.id, fromPower: p.id, x: u.x, y: u.y,
           powers: (p.sub ?? []).map((s) => ({ ...s, id: `${s.id}-${b.nextId}` })),
         });
+        if (smothered && trumpAffected(m)) m.statuses.push({ ...smothered });
         if (!placeNear(b, m, u)) break;
         b.units.push(m);
         ev.push({ t: 'spawn', id: m.id });
       }
-      log(b, ev, `${u.name} summons ${n} minion${n === 1 ? '' : 's'}.`, u.id);
+      const what = p.gear ? `${p.gear.toLowerCase()}${n === 1 ? '' : 's'}` : `minion${n === 1 ? '' : 's'}`;
+      log(b, ev, `${u.name} ${p.gear ? 'launches' : 'summons'} ${n} ${what}.`, u.id);
       break;
     }
     case 'turret': {
-      const p = a.power!;
-      const m = newUnit(b, {
-        name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: u.x, y: u.y,
-        powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
-      });
-      if (placeNear(b, m, u)) {
-        b.units.push(m);
-        ev.push({ t: 'spawn', id: m.id });
-        log(b, ev, `${u.name} deploys a turret.`, u.id);
-      }
+      const m = turretFor(b, u, a.power!, at);
+      b.units.push(m);
+      ev.push({ t: 'spawn', id: m.id });
+      log(b, ev, `${u.name} deploys a turret.`, u.id);
       break;
     }
     case 'analyze': {
@@ -1752,9 +1779,15 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     }
     case 'suppress': {
       const v = t.unit!;
-      addStatus(v, { kind: 'suppress', turns: 2, value: suppressAmount(a.rating) });
-      ev.push({ t: 'status', id: v.id, text: `Suppressed −${suppressAmount(a.rating)}`, color: '#ff8aa0' });
-      log(b, ev, `${u.name} suppresses ${v.name}'s powers.`, u.id, v.id);
+      const amount = suppressAmount(a.rating);
+      // A Master's minions are their power at work: smother it and they weaken with it. Drones are only machines.
+      const minions = ownedBy(b, v, 'minion').filter(trumpAffected);
+      for (const o of [v, ...minions]) {
+        addStatus(o, { kind: 'suppress', turns: 2, value: amount });
+        ev.push({ t: 'status', id: o.id, text: `Suppressed −${amount}`, color: '#ff8aa0' });
+      }
+      const theirs = minions.length === 0 ? '' : minions.length === 1 ? ', and their minion with them' : `, and their ${minions.length} minions with them`;
+      log(b, ev, `${u.name} suppresses ${v.name}'s powers${theirs}.`, u.id, v.id);
       break;
     }
     case 'empower': {
@@ -1820,6 +1853,9 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
 export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target, orders = false): BattleEvent[] {
   const tp: P | null = t.unit ? t.unit : t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null;
   const ev: BattleEvent[] = [];
+  // No walking all the way over only to find there's no room for the turret.
+  const spot = a.kind === 'turret' && tp ? turretSpotError(b, u, a.power!, tp.x, tp.y) : null;
+  if (spot) throw new Error(spot);
   if (tp && a.target !== 'self') {
     const at = approachFor(b, u, a, tp, orders);
     if (!at) throw new Error(a.kind === 'ranged' ? 'No line of fire within reach this turn' : 'Out of reach this turn');

@@ -4,9 +4,10 @@ import { GEAR, gearPower, type Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { damageFor, hpFor, moveRange } from '../src/core/scale';
 import {
-  actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
-  minionCap, targetError, trumpAffected, unitStats,
+  actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, endTurn, findStandable, hpOf,
+  minionCap, moveProfile, targetError, trumpAffected, turretSpotError, turretSpotNear, unitStats,
 } from '../src/battle/rules';
+import { planFor } from '../src/battle/ai';
 import type { Battle, Unit } from '../src/battle/types';
 
 let n = 0;
@@ -181,7 +182,8 @@ describe('actions', () => {
 
     const t = duel(sup, H('Gearwright', P('Tinker', 7, '山')));
     t.v.acted = false;
-    doAction(t.b, t.v, act(t.b, t.v, 'turret'), {});
+    const deploy = act(t.b, t.v, 'turret');
+    doAction(t.b, t.v, deploy, turretSpotNear(t.b, t.v, deploy.power!, t.v.x, t.v.y, 1)!);
     const turret = t.b.units.find((x) => x.kind === 'turret')!;
     expect(trumpAffected(turret)).toBe(false);
     expect(targetError(t.b, t.u, act(t.b, t.u, 'suppress'), { unit: turret })).toBe('Unaffected by Trump powers');
@@ -193,6 +195,79 @@ describe('actions', () => {
     expect(trumpAffected(minion)).toBe(true);
     doAction(m.b, m.u, act(m.b, m.u, 'suppress'), { unit: minion });
     expect(effectivePowers(minion)[0].rating).toBe(3);
+  });
+
+  it('suppressing a Master suppresses their minions, and any they call up while it lasts', () => {
+    const sup = H('Null', P('Trump', 9, '天', { variant: 'suppress' }));
+    const herder = () => H('Herder', P('Master', 7, '山', { sub: [P('Brute', 6)] }));
+
+    const m = duel(sup, herder());
+    m.v.acted = false;
+    doAction(m.b, m.v, act(m.b, m.v, 'summon'), {});
+    const minions = m.b.units.filter((x) => x.kind === 'minion');
+    expect(minions.length).toBe(minionCap(7));
+    doAction(m.b, m.u, act(m.b, m.u, 'suppress'), { unit: m.v });
+    for (const x of minions) expect(effectivePowers(x)[0].rating).toBe(3);
+    // It wears off them when it wears off their master.
+    endTurn(m.b);
+    for (const x of [m.v, ...minions]) expect(x.statuses.some((s) => s.kind === 'suppress')).toBe(true);
+    endTurn(m.b);
+    endTurn(m.b);
+    for (const x of [m.v, ...minions]) expect(x.statuses.some((s) => s.kind === 'suppress')).toBe(false);
+    for (const x of minions) expect(effectivePowers(x)[0].rating).toBe(6);
+
+    // Suppressed first, the Master calls up fewer minions, and those suppressed too.
+    const late = duel(sup, herder());
+    doAction(late.b, late.u, act(late.b, late.u, 'suppress'), { unit: late.v });
+    late.v.acted = false;
+    doAction(late.b, late.v, act(late.b, late.v, 'summon'), {});
+    const called = late.b.units.filter((x) => x.kind === 'minion');
+    expect(called.length).toBe(minionCap(7 - 3));
+    for (const x of called) expect(effectivePowers(x)[0].rating).toBe(3);
+  });
+
+  it('drones are equipment: a Master power launching flying machines that Trumps cannot touch', () => {
+    const gear = (name: string) => gearPower(GEAR.find((g) => g.name === name)!, `${name}-${n++}`);
+    const b = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: H('Pilot', P('Blaster', 4)), kit: [gear('Recon drone'), gear('Strike drone')] }],
+      enemy: [{ hero: H('Null', P('Trump', 9, '天', { variant: 'suppress' })) }],
+    });
+    const [pilot, nul] = b.units;
+    const launch = (label: string) => {
+      const a = actionsFor(b, pilot).find((x) => x.label === label);
+      if (!a) throw new Error(`no ${label}`);
+      pilot.acted = false;
+      doAction(b, pilot, a, {});
+    };
+    // Each kit keeps its own drones going: launching one doesn't use up the other.
+    launch('Recon drone 2');
+    launch('Strike drone 3');
+    const recon = b.units.filter((x) => x.name === 'Recon drone');
+    const strike = b.units.filter((x) => x.name === 'Strike drone');
+    expect(recon.length).toBe(minionCap(2));
+    expect(strike.length).toBe(minionCap(3));
+    expect(actionsFor(b, pilot).some((a) => a.kind === 'summon')).toBe(false);
+    for (const d of [...recon, ...strike]) {
+      expect(d.kind).toBe('minion');
+      expect(d.ownerId).toBe(pilot.id);
+      expect(moveProfile(d).fly).toBe(true);
+      expect(trumpAffected(d)).toBe(false);
+    }
+    // A recon drone is all rotors and camera, without so much as a fist; a strike drone dives in to hit.
+    expect(unitStats(recon[0]).move).toBe(moveRange(2));
+    expect(actionsFor(b, recon[0])).toEqual([]);
+    expect(unitStats(strike[0]).move).toBe(moveRange(2));
+    expect(actionsFor(b, strike[0]).map((a) => a.label)).toEqual(['Strike 2']);
+
+    // Suppressing whoever flies them takes their own powers down, but not the drones or the kit that flies them.
+    const spot = findStandable(b, nul, pilot.x + 1, pilot.y, 4)!;
+    nul.x = spot.x;
+    nul.y = spot.y;
+    nul.acted = false;
+    doAction(b, nul, act(b, nul, 'suppress'), { unit: pilot });
+    expect(effectivePowers(pilot).map((p) => [p.cls, p.rating])).toEqual([['Blaster', 1], ['Master', 2], ['Master', 3]]);
+    for (const d of [...recon, ...strike]) expect(d.statuses).toEqual([]);
   });
 
   it('vanish hides and shrinks detection', () => {
@@ -226,6 +301,56 @@ describe('actions', () => {
     expect(minions.length).toBe(minionCap(7));
     expect(minions[0].powers.map((p) => p.cls)).toEqual(['Brute', 'Striker']);
     expect(new Set(minions.map((m) => `${m.x},${m.y}`)).size).toBe(minions.length);
+  });
+
+  it('a Tinker walks over to the chosen spot and sets the turret down right there', () => {
+    const { b, u } = duel(H('Smith', P('Tinker', 6, '火')), H('Target', P('Blaster', 3)));
+    const a = act(b, u, 'turret');
+    expect(a.target).toBe('point');
+    const spot = findStandable(b, u, u.x - 6, u.y + 3, 3)!;
+    approachAndAct(b, u, a, spot, true);
+    const turret = b.units.find((m) => m.kind === 'turret' && m.ownerId === u.id)!;
+    expect({ x: turret.x, y: turret.y }).toEqual(spot);
+    expect(Math.max(Math.abs(u.x - spot.x), Math.abs(u.y - spot.y))).toBe(1);
+    expect(u.acted).toBe(true);
+  });
+
+  it("won't walk over to put a turret where it can't go", () => {
+    const { b, u, v } = duel(H('Smith', P('Tinker', 6, '火')), H('Target', P('Blaster', 3)));
+    const a = act(b, u, 'turret');
+    const from = { x: u.x, y: u.y, moveLeft: u.moveLeft };
+    expect(() => approachAndAct(b, u, a, { x: v.x, y: v.y }, true)).toThrow('Occupied');
+    expect(targetError(b, u, a, { x: u.x, y: u.y })).toBe('Occupied');
+    expect({ x: u.x, y: u.y, moveLeft: u.moveLeft }).toEqual(from);
+    expect(u.acted).toBe(false);
+    expect(b.units.some((m) => m.kind === 'turret')).toBe(false);
+  });
+
+  it('only a water turret can stand on water', () => {
+    const b = createBattle({
+      worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 },
+      player: [{ hero: H('Smith', P('Tinker', 6, '火')) }, { hero: H('Tide', P('Tinker', 6, '水')) }], enemy: [{ hero: H('Target', P('Blaster', 3)) }],
+    });
+    const [dry, wet] = b.units;
+    const water = { x: -2_800, y: 3_850 };
+    expect(b.city.cell(water.x, water.y).kind === 'open' && b.city.isWater(water.x, water.y)).toBe(true);
+    expect(turretSpotError(b, dry, act(b, dry, 'turret').power!, water.x, water.y)).toBe('Water');
+    expect(turretSpotError(b, wet, act(b, wet, 'turret').power!, water.x, water.y)).toBeNull();
+  });
+
+  it('the AI sets its turret down beside it, toward the enemy', () => {
+    const b = createBattle({ worldSeed: 1234, seed: 99, center: { x: 1_000, y: 500 }, player: [{ hero: H('Target', P('Brute', 9)) }], enemy: [{ hero: H('Smith', P('Tinker', 6, '火')) }] });
+    const [v, u] = b.units;
+    const spot = findStandable(b, v, u.x + 20, u.y, 4)!;
+    v.x = spot.x;
+    v.y = spot.y;
+    b.lastSeen[1].set(v.id, { x: v.x, y: v.y, turn: b.turn });
+    u.acted = false;
+    const plan = planFor(b, u)!;
+    expect(plan.action?.kind).toBe('turret');
+    const at = plan.target as { x: number; y: number };
+    expect(Math.max(Math.abs(at.x - u.x), Math.abs(at.y - u.y))).toBe(1);
+    expect(at.x).toBe(u.x + 1);
   });
 
   it('breaker state appends its powers', () => {
