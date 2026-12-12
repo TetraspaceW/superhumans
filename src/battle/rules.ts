@@ -8,7 +8,8 @@ import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stop
 import { COVER_HP, COVER_NAME, Part, buildingsInRect, onStreet, partAt, roomAt, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
-  castFlight, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
+  castFlight, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, skyClear, walkPath, type Flood, type MoveProfile, type PathOpts,
+  type PathResult,
 } from './nav';
 import { CityState, covers as hitCovers, touchesRect, type StructHit } from './structures';
 import {
@@ -318,6 +319,13 @@ function parkError(b: Battle, v: Unit, x: number, y: number, facing: number, spe
 export const speedOf = (v: Unit): number => v.speed ?? 0;
 /** Is it an aircraft going faster than a hover? Then it's up in the air, over everything, and covers nothing below. */
 export const airborne = (v: Unit): boolean => v.kind === 'vehicle' && vehicleKind(v).air && Math.abs(speedOf(v)) > STOPPED;
+/** Is `p` up in the air: an aircraft in flight, or someone riding in one? Lines to it go over the rooftops (see skyClear). */
+function aloft(b: Battle, p: P): boolean {
+  const u = p as Unit;
+  if (u.kind === 'vehicle') return airborne(u);
+  const v = u.aboard ? vehicleOf(b, u) : undefined;
+  return !!v && airborne(v);
+}
 /** "54 km/h" */
 export const kmh = (v: number): string => `${Math.round(Math.abs(v) * 3.6)} km/h`;
 /** Slower than this you can step into or out of a vehicle. Any faster and you'd have to jump. */
@@ -828,6 +836,8 @@ export const blurOf = (u: Unit): number => Math.max(1, Math.round(unitStats(u).v
  * Does `o` notice `t`? Needs detection range, then either a clear line of
  * sight (no walls, partitions, doorways, trees, hedges or fences in the way),
  * being close enough to hear, or being a Thinker close enough to pinpoint them.
+ * Between the ground and an aircraft up in the air, only a roof or a tree over
+ * the head of whoever is on the ground gets in the way (see skyClear).
  */
 export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   // Vehicles don't look out for anything; whoever is riding in them does.
@@ -836,7 +846,9 @@ export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   const range = noticeRange(b, o, t);
   if (d > range) return false;
   if (d <= hearingRange(o, t) || (thinks(o) && d <= range / PINPOINT)) return true;
-  return lineOfSight(b.city, o, t);
+  const up = aloft(b, t);
+  if (aloft(b, o)) return up || skyClear(b.city, t, o, false);
+  return up ? skyClear(b.city, o, t, false) : lineOfSight(b.city, o, t);
 }
 
 /** Does Thinker `o` sense that `t` is out there, if not exactly where? */
@@ -1151,10 +1163,14 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   return a.kind === 'ranged' ? shotError(b, u, v) : null;
 }
 
-/** Shots go through trees, hedges and fences, so a target someone else has spotted can be hit through them. */
+/**
+ * Shots go through trees, hedges and fences, so a target someone else has spotted can be hit through them. An aircraft
+ * up in the air can be hit over the rooftops from anywhere out of doors (see skyClear).
+ */
 function shotError(b: Battle, from: P, to: P): string | null {
-  if (!lineClear(b.city, from, to)) return 'No line of fire';
-  if (!lineOfFire(b.city, from, to)) return 'The gale would blow the shot off course';
+  const up = aloft(b, to);
+  if (!(up ? skyClear(b.city, from, to, true) : lineClear(b.city, from, to))) return 'No line of fire';
+  if (!lineOfFire(b.city, from, to, up)) return 'The gale would blow the shot off course';
   return null;
 }
 
@@ -1192,7 +1208,8 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
   // A vehicle can be reached anywhere along its body.
   const body = vehicleAt(tp);
   const near = (x: number, y: number) => (body ? reachDist({ x, y }, body) : S.cheb(x, y, tp.x, tp.y)) <= a.range;
-  const fits = (x: number, y: number) => near(x, y) && (!los || lineOfFire(b.city, { x, y }, tp));
+  const up = los && aloft(b, tp);
+  const fits = (x: number, y: number) => near(x, y) && (!los || lineOfFire(b.city, { x, y }, tp, up));
   // Riders get out first: nobody fights from inside a vehicle, and nobody steps out of one going at speed.
   if (u.aboard && Math.abs(speedOf(vehicleOf(b, u) ?? u)) > SAFE_EXIT) return null;
   if (!u.aboard && fits(u.x, u.y)) return { x: u.x, y: u.y, path: null };

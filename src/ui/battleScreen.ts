@@ -923,11 +923,16 @@ export class BattleScreen implements Scene {
     }
     const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target, true));
     if (!options.length) {
-      toast(`${target.name} is out of reach this turn${this.b.city.inside(target.x, target.y) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
+      toast(`${target.name} is out of reach this turn${this.sheltering(target) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
       return;
     }
     const best = options.reduce((x, y) => (damageFor(y.rating) * (y.mult ?? 1) > damageFor(x.rating) * (x.mult ?? 1) ? y : x));
     void this.tryAction(best, { unit: target });
+  }
+
+  /** Is `u` inside a building? Not an aircraft in the air over one. */
+  private sheltering(u: Unit): boolean {
+    return !airborne(u) && !!this.b.city.inside(u.x, u.y);
   }
 
   private async tryAction(a: ActionDef, t: Target): Promise<void> {
@@ -1798,13 +1803,13 @@ export class BattleScreen implements Scene {
       const key = `${sel.id}:${u.id}:${this.b.version}:${sel.moveLeft}`;
       if (this.hintCache?.key !== key) {
         const options = actionsFor(this.b, sel).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, sel, a, u, true));
-        const sheltered = this.b.city.inside(u.x, u.y);
+        const sheltered = this.sheltering(u);
         this.hintCache = { key, text: options.length ? `Click: ${options.map((a) => a.label).join(' / ')}` : `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}` };
       }
       lines.push(h('div', { class: 'hint' }, this.hintCache.text));
     }
     if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, 'Pinned down by Analyze: you know where they are until they move.'));
-    if (this.b.city.inside(u.x, u.y)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
+    if (this.sheltering(u)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
     for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
     clear(tip).append(...lines);
     place();

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { aiTurn, runUnit } from '../src/battle/ai';
-import { findPath, stepCost } from '../src/battle/nav';
+import { findPath, skyClear, stepCost } from '../src/battle/nav';
 import {
-  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
+  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
   WEAR_MAX, dodgeAt, driveOptions, driveToward, endTurn, evasion, findStandable, handling, running, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
-  occupant, reachDist, riders, routeTo, speedOf, standError, targetError, unitStats, visibleTo,
+  canSee, occupant, reachDist, riders, routeTo, speedOf, standError, targetError, unitStats, visibleTo,
   type Ride,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type P, type Unit } from '../src/battle/types';
@@ -20,7 +20,7 @@ import { resolveBattle } from '../src/campaign/aftermath';
 import {
   advanceDay, buyVehicle, defaultRides, newCampaign, parseSave, populateCity, starterChoices, type ThreatSighting,
 } from '../src/campaign/state';
-import { buildingsInRect, onStreet } from '../src/world/city';
+import { Cover, buildingsInRect, onStreet } from '../src/world/city';
 
 let ids = 0;
 function person(name: string, powers: [PowerClass, number, Element][]): Hero {
@@ -641,6 +641,81 @@ describe('momentum', () => {
     expect(standError(b, v, v.x, v.y)).toBeNull();
     v.speed = 0;
     expect(occupant(b, v.x, v.y)).toBe(v);
+  });
+
+  it('an aircraft in the air can be seen and shot over the rooftops, though not through a roof, and a tree hides it', () => {
+    const b = convoy([ride('helicopter')], [person('Rock', [['Brute', 5, '山']])], [person('Gun', [['Blaster', 6, '火']])]);
+    const [heli] = vehicles(b);
+    const crew = riders(b, heli)[0];
+    const gun = b.units.find((u) => u.team === 1)!;
+    gun.acted = false;
+    const blast = actionsFor(b, gun).find((a) => a.kind === 'ranged')!;
+    const fly = (x: number, y: number, speed = 30) => {
+      heli.speed = speed;
+      heli.x = crew.x = x;
+      heli.y = crew.y = y;
+    };
+    const stand = (p: P) => {
+      gun.x = p.x;
+      gun.y = p.y;
+    };
+    // A building with open ground either side, solid wall on its west side and a room just inside.
+    const bd = buildingsInRect(heli.x - 400, heli.y - 400, heli.x + 400, heli.y + 400, b.worldSeed).find((o) => {
+      const y = Math.floor((o.y0 + o.y1) / 2);
+      const open = (x: number) => b.city.cell(x, y).kind === 'open' && b.city.cover(x, y) === Cover.None;
+      return o.x1 - o.x0 > 12 && open(o.x0 - 2) && open(o.x1 + 1) && b.city.cell(o.x0, y).kind === 'wall' && b.city.cell(o.x0 + 1, y).kind === 'floor';
+    })!;
+    expect(bd).toBeDefined();
+    const y = Math.floor((bd.y0 + bd.y1) / 2);
+    const out = { x: bd.x0 - 2, y };
+    const indoors = { x: bd.x0 + 1, y };
+    const middle = { x: Math.floor((bd.x0 + bd.x1) / 2), y };
+
+    // From outside, over the building or beyond it, it's in plain view. Landed beyond it, the building's in the way.
+    stand(out);
+    fly(bd.x1 + 5, y);
+    expect(targetError(b, gun, blast, { unit: heli })).toBeNull();
+    expect(approachFor(b, gun, blast, heli)?.path).toBeNull();
+    fly(bd.x1 + 5, y, 0);
+    expect(targetError(b, gun, blast, { unit: heli })).toBe('No line of fire');
+    fly(middle.x, middle.y);
+    expect(targetError(b, gun, blast, { unit: heli })).toBeNull();
+    // Too far off to hear, it's still seen over the rooftops, and its crew see out.
+    fly(bd.x1 + 300, y);
+    expect(dist(gun, heli)).toBeGreaterThan(hearingRange(gun, heli));
+    expect(canSee(b, gun, heli)).toBe(true);
+    expect(canSee(b, crew, gun)).toBe(true);
+    fly(bd.x1 + 300, y, 0);
+    expect(canSee(b, gun, heli)).toBe(false);
+
+    // Indoors the roof's in the way: the line has to get out through a doorway or a hole.
+    stand(indoors);
+    fly(middle.x, middle.y);
+    expect(targetError(b, gun, blast, { unit: heli })).toBe('No line of fire');
+    fly(bd.x0 - 300, y);
+    expect(canSee(b, gun, heli)).toBe(false);
+    expect(canSee(b, crew, gun)).toBe(false);
+    b.city.addHit({ x: bd.x0 + 0.5, y: y + 0.5, r: 0.4, square: true, dmg: bd.wallHp });
+    expect(b.city.cell(bd.x0, y).kind).toBe('hole');
+    expect(canSee(b, gun, heli)).toBe(true);
+    expect(canSee(b, crew, gun)).toBe(true);
+    expect(targetError(b, gun, blast, { unit: heli })).toBeNull();
+    fly(middle.x, middle.y);
+    expect(targetError(b, gun, blast, { unit: heli })).toBe('No line of fire');
+
+    // Under a tree you can't see it, nor it you, but a shot still goes up through the branches.
+    let tree: P | null = null;
+    for (let dy = -1_500; dy <= 1_500 && !tree; dy += 5) {
+      for (let dx = -1_500; dx <= 1_500 && !tree; dx += 5) {
+        if (b.city.cover(out.x + dx, out.y + dy) === Cover.Tree && b.city.cell(out.x + dx, out.y + dy).kind === 'open') tree = { x: out.x + dx, y: out.y + dy };
+      }
+    }
+    expect(tree).not.toBeNull();
+    stand(tree!);
+    fly(tree!.x + 300, tree!.y);
+    expect(canSee(b, gun, heli)).toBe(false);
+    expect(canSee(b, crew, gun)).toBe(false);
+    expect(skyClear(b.city, gun, heli, true)).toBe(true);
   });
 
   it("on Auto it never ends a round going too fast to stop before a wall, so it doesn't crash", () => {

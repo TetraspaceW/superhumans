@@ -6,7 +6,8 @@
 //    at extra cost, leaving a hole.
 //  - Sight is blocked by intact walls, doorways and partition walls (inside
 //    buildings, the ones that don't hold anything up), and by trees, hedges and
-//    fences. Shots go straight through all of those but the walls.
+//    fences. Shots go straight through all of those but the walls. An aircraft
+//    up in the air is over all of it, so only a roof or a tree overhead hides it.
 //  - Terrain left by Shakers costs walkers extra (wading a flood, slogging
 //    through marsh) or stops them (crags, fissures), and can block sight.
 //  - Cars and bikes drive: they keep out of buildings altogether, doors and
@@ -14,7 +15,7 @@
 //    at half speed off the road.
 
 import { cheb } from '../core/scale';
-import { BLOCK, PARTITION_HP, Part, buildingsInBlock, isPaved, planOf } from '../world/city';
+import { BLOCK, Cover, PARTITION_HP, Part, buildingsInBlock, isPaved, planOf } from '../world/city';
 import { blockedAt, groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
 import { KIND, PARTITION, Surface, WALL, type CityState } from './structures';
 import type { P } from './types';
@@ -564,9 +565,35 @@ export function lineOfSight(city: CityState, a: P, b: P, upto = city.hits.length
 /**
  * Can a shot get from a to b? It goes straight through cover, doorways and
  * partition walls, but needs a clear line, and not to be blown off course by a gale.
+ * `up`: b is an aircraft up in the air (see skyClear).
  */
-export function lineOfFire(city: CityState, a: P, b: P): boolean {
-  return lineClear(city, a, b) && !(city.ground.length && groundDeflects(city.ground, a, b));
+export function lineOfFire(city: CityState, a: P, b: P, up = false): boolean {
+  return (up ? skyClear(city, a, b, true) : lineClear(city, a, b)) && !(city.ground.length && groundDeflects(city.ground, a, b));
+}
+
+/**
+ * Can someone on the ground at `a` see an aircraft up in the air over `b`, or,
+ * if `shot`, is the line clear for a shot at it (see lineClear)? It's above the
+ * rooftops, the trees and the crags, so only what's over their head can be in
+ * the way. Indoors that's the roof: the line has to get out of the building
+ * through doorways and holes, as a line along the ground would, and can't if
+ * the aircraft is over the same building. Out of doors it's a tree, which hides
+ * it but doesn't stop a shot. Mist still hides it.
+ */
+export function skyClear(city: CityState, a: P, b: P, shot: boolean, upto = city.hits.length): boolean {
+  const here = city.cell(a.x, a.y, upto);
+  const bd = here.kind === 'floor' || here.kind === 'door' || here.kind === 'hole' ? here.building : null;
+  if (bd) {
+    const n = cheb(a.x, a.y, b.x, b.y);
+    for (let i = 1; ; i++) {
+      if (i > n) return false;
+      const c = lineCell(a, b, n, i);
+      const cell = city.cell(c.x, c.y, upto);
+      if (cell.building !== bd) break;
+      if ((cell.kind === 'wall' && !cell.partition) || (!shot && city.conceals(c.x, c.y, upto))) return false;
+    }
+  } else if (!shot && city.coverStanding(a.x, a.y, upto) === Cover.Tree) return false;
+  return !(city.ground.length && groundBlocksSight(city.ground, a, b, false));
 }
 
 /** Is anything that hides what's beyond it on the grid line between a and b, not counting their own cells? */
