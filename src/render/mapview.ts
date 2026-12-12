@@ -22,8 +22,18 @@ export interface Scene {
   onContext?(p: PointerInfo): void;
   onHover?(p: PointerInfo | null): void;
   onViewChange?(): void;
-  /** Keep rendering every frame (e.g. pulsing selection). */
+  /** Keep rendering every frame: something is on its way somewhere (a field spreading out, say). */
   animating?(): boolean;
+  /**
+   * Something pulses or flickers just for the look of it (the selection, presence circles, fire). That's redrawn at
+   * most PULSE_FPS times a second, and not at all on a machine that takes too long to draw the map (see `calm`).
+   */
+  pulsing?(): boolean;
+  /**
+   * Does what drawGround draws change by itself from frame to frame? If not, the ground (terrain, drawGround,
+   * craters, grid) is kept from one frame to the next until the camera moves or someone calls requestRender.
+   */
+  groundMoves?(): boolean;
 }
 
 interface CamAnim {
@@ -37,11 +47,20 @@ interface CamAnim {
 const GRID_PX = 20;
 /** Cells of this many pixels or more can still be clicked individually before snapping gloms up a level. */
 const SNAP_PX = 2;
+/** Most frames a second to draw for things that only pulse. */
+const PULSE_FPS = 30;
+/**
+ * A machine whose frames for pulsing take longer than this (counting the browser's painting, in ms) stops pulsing
+ * things: at PULSE_FPS that's already a sixth of its time, for nothing but looks.
+ */
+const PULSE_BUDGET_MS = 5;
+/** How many frames for pulsing to time before deciding. */
+const PULSE_SAMPLES = 20;
 
 export class MapView {
   readonly cam = new Camera();
   dpr = 1;
-  scene: Scene | null = null;
+  private current: Scene | null = null;
   private ctx: CanvasRenderingContext2D;
   private tiles: TileManager;
   private effects: Effect[] = [];
@@ -49,6 +68,26 @@ export class MapView {
   private shakeMag = 0;
   private shakeEnd = 0;
   private raf = 0;
+  /** Something asked for a frame (rather than only something pulsing). */
+  private wanted = false;
+  /** When the last frame was drawn. */
+  private drawnAt = -Infinity;
+  /** The ground as last drawn, in device pixels, and the camera it was drawn for. */
+  private ground = document.createElement('canvas');
+  private groundCtx = this.ground.getContext('2d')!;
+  private groundAt = '';
+  private groundStale = true;
+  /** Where the camera was for the last frame, to tell when it's moving. */
+  private lastAt = '';
+  /** How long recent frames for pulsing took, to see if this machine can spare it. */
+  private pulseCosts: number[] = [];
+  private pulseStart = 0;
+  private pulseTimer = new MessageChannel();
+  /**
+   * This machine takes too long to draw a frame to spend them on things that only pulse: they hold still, and the
+   * terrain is smoothed more cheaply.
+   */
+  calm = false;
   private lastPointer: PointerInfo | null = null;
   private drag: { x: number; y: number; cx: number; cy: number; moved: boolean; button: number } | null = null;
   /** Speed multiplier for camera flights and effects (set by the UI). */
@@ -63,6 +102,18 @@ export class MapView {
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
     this.bindInput();
+    // Posted while a frame is being drawn, this arrives once the browser has painted it.
+    this.pulseTimer.port1.onmessage = () => this.timedPulse(performance.now() - this.pulseStart);
+  }
+
+  get scene(): Scene | null {
+    return this.current;
+  }
+
+  /** What the map shows; switching it draws everything afresh. */
+  set scene(s: Scene | null) {
+    this.current = s;
+    this.requestRender();
   }
 
   setWorld(seed: number): void {
@@ -78,10 +129,22 @@ export class MapView {
     this.cam.h = Math.max(1, r.height);
     this.canvas.width = Math.round(r.width * this.dpr);
     this.canvas.height = Math.round(r.height * this.dpr);
+    this.ground.width = this.canvas.width;
+    this.ground.height = this.canvas.height;
     this.requestRender();
   }
 
-  requestRender(): void {
+  /**
+   * Draw a fresh frame. `ground`: what's under the units may have changed too, so draw that again as well; false
+   * when it's only the overlays on top (hovering, a preview).
+   */
+  requestRender(ground = true): void {
+    this.wanted = true;
+    if (ground) this.groundStale = true;
+    this.schedule();
+  }
+
+  private schedule(): void {
     if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -173,6 +236,8 @@ export class MapView {
 
   private frame(now: number): void {
     this.raf = 0;
+    const start = performance.now();
+    const flying = this.camAnim !== null;
     if (this.camAnim) {
       const a = this.camAnim;
       const t = Math.max(0, Math.min(1, (now - a.start) / a.dur));
@@ -183,10 +248,32 @@ export class MapView {
       }
       this.scene?.onViewChange?.();
     }
-    this.render(now);
+    const moving = this.wanted || flying || this.effects.length > 0 || now < this.shakeEnd || !!this.scene?.animating?.();
+    const pulsing = !this.calm && !!this.scene?.pulsing?.();
+    // Rendering frames at 60 Hz, every other one does for pulsing (a little slack for the timer).
+    if (moving || (pulsing && now - this.drawnAt >= 1000 / PULSE_FPS - 4)) {
+      this.wanted = false;
+      this.drawnAt = now;
+      this.render(now);
+      if (!moving) {
+        this.pulseStart = start;
+        this.pulseTimer.port2.postMessage(0);
+      }
+    }
     this.effects = this.effects.filter((e) => now - e.start < e.dur);
-    if (this.camAnim || this.effects.length || this.tiles.pending || now < this.shakeEnd || this.scene?.animating?.()) {
-      this.requestRender();
+    if (this.camAnim || this.effects.length || now < this.shakeEnd || this.scene?.animating?.() || pulsing) this.schedule();
+  }
+
+  /** A frame drawn only for pulsing took `ms`: once there are enough of them, see whether this machine can spare it. */
+  private timedPulse(ms: number): void {
+    if (this.calm) return;
+    this.pulseCosts.push(ms);
+    if (this.pulseCosts.length < PULSE_SAMPLES) return;
+    const median = [...this.pulseCosts].sort((a, b) => a - b)[PULSE_SAMPLES >> 1];
+    this.pulseCosts = [];
+    if (median > PULSE_BUDGET_MS) {
+      this.calm = true;
+      console.info(`Drawing the map takes ${median.toFixed(1)} ms a frame here: things that pulse will hold still.`);
     }
   }
 
@@ -205,19 +292,24 @@ export class MapView {
     cam.x += ox * cam.mpp;
     cam.y += oy * cam.mpp;
 
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#15181d';
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    this.tiles.draw(ctx, cam, this.dpr);
-
+    const at = `${cam.x},${cam.y},${cam.mpp},${cam.w},${cam.h},${this.dpr}`;
+    const moves = !!this.scene?.groundMoves?.();
+    if (!this.groundStale && at === this.groundAt && !moves) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.ground, 0, 0);
+    } else if (at !== this.lastAt || moves) {
+      // The camera is on the move (or the ground is): this ground won't last past the frame, so don't keep it.
+      this.drawGround(ctx, now);
+      this.groundAt = '';
+    } else {
+      this.drawGround(this.groundCtx, now);
+      this.groundAt = at;
+      this.groundStale = false;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.ground, 0, 0);
+    }
+    this.lastAt = at;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.scene?.drawGround?.(ctx, this, now);
-    // Dim the map slightly so units and overlays pop.
-    ctx.fillStyle = 'rgba(10,12,18,0.18)';
-    ctx.fillRect(0, 0, cam.w, cam.h);
-    this.drawCraters(ctx);
-    this.drawGrid(ctx);
-    this.drawBoundary(ctx);
     this.scene?.drawWorld?.(ctx, this, now);
     for (const e of this.effects) {
       const t = Math.min(1, Math.max(0, (now - e.start) / e.dur));
@@ -229,6 +321,25 @@ export class MapView {
 
     cam.x -= ox * cam.mpp;
     cam.y -= oy * cam.mpp;
+  }
+
+  /** Everything under the units: the terrain, what the scene draws on it, craters, the grid and the region's edge. */
+  private drawGround(ctx: CanvasRenderingContext2D, now: number): void {
+    const cam = this.cam;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#15181d';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    // A machine slow enough to have stopped pulsing things is spared some of the cost of smoothing the terrain too.
+    this.tiles.draw(ctx, cam, this.dpr, this.calm ? 'low' : 'medium');
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.scene?.drawGround?.(ctx, this, now);
+    // Dim the map slightly so units and overlays pop.
+    ctx.fillStyle = 'rgba(10,12,18,0.18)';
+    ctx.fillRect(0, 0, cam.w, cam.h);
+    this.drawCraters(ctx);
+    this.drawGrid(ctx);
+    this.drawBoundary(ctx);
   }
 
   private drawGrid(ctx: CanvasRenderingContext2D): void {
@@ -387,7 +498,8 @@ export class MapView {
       }
       this.lastPointer = this.pointerInfo(e);
       this.scene?.onHover?.(this.lastPointer);
-      this.requestRender();
+      // Dragging moves the camera, which redraws the ground anyway; hovering only changes what's on top.
+      this.requestRender(false);
     });
     c.addEventListener('pointerup', (e) => {
       const d = this.drag;
@@ -401,7 +513,7 @@ export class MapView {
     c.addEventListener('pointerleave', () => {
       this.lastPointer = null;
       this.scene?.onHover?.(null);
-      this.requestRender();
+      this.requestRender(false);
     });
     c.addEventListener(
       'wheel',

@@ -32,6 +32,9 @@ export interface FieldDrawOpts {
   grow?: (f: Field) => number;
 }
 
+/** Do any of these fields move by themselves (fire flickers, water ripples, storms flash), or do they all sit still? */
+export const fieldsMove = (fields: readonly Field[]): boolean => fields.some((f) => f.kind !== 'crags' && f.kind !== 'rift');
+
 export class FieldLayer {
   private patterns = new Map<Tex, CanvasPattern>();
 
