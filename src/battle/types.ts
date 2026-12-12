@@ -122,6 +122,10 @@ export interface Battle {
   center: P;
   /** lastSeen[team] maps enemy unit id → where that team last saw it. */
   lastSeen: [Map<string, Sighting>, Map<string, Sighting>];
+  /** located[team]: the ids of those that team has pinned down with Analyze, seen wherever they are until they next move. */
+  located: [Set<string>, Set<string>];
+  /** mapped[team]: the ids of the buildings whose floor plans that team's Thinkers know. */
+  mapped: [Set<string>, Set<string>];
   nextId: number;
   /** Buildings and the damage done to them. */
   city: CityState;

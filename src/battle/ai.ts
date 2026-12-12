@@ -1,9 +1,9 @@
 import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  SAFE_EXIT, actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, mimicSource, running,
-  reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, speedOf, standError,
-  suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo,
+  SAFE_EXIT, actionsFor, alive, analyzeBonus, approachFor, approachAndAct, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, mimicSource,
+  pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders,
+  speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Blip,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
 
@@ -193,15 +193,32 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         if (at) consider({ action: a, target: at, score: foes.length ? 5.5 : 2 });
         break;
       }
-      case 'analyze':
+      case 'analyze': {
+        // Anyone it pins down that the others can't see is worth what their hits on them this turn are worth.
+        const pinned = (at: P): number => {
+          let sum = 0;
+          for (const o of alive(b)) {
+            if (!isFoe(u, o) || emptyVehicle(b, o) || visibleTo(b, u.team, o) || dist(at, o) > pinpointRange(b, u, o)) continue;
+            sum += value(o, followUp(o, true)) + 0.5;
+          }
+          return sum;
+        };
         for (const t of enemies) {
           if (t.kind === 'vehicle' || !reach(a, t)) continue;
           // Worth what it adds to everyone else's hits on them while it lasts, and a little for what it tells us.
           const was = hasStatus(t, 'exposed')?.value ?? 0;
-          const score = sharper(t, (1 + Math.max(was, analyzeBonus(a.rating))) / (1 + was)) + (t.analyzed ? 0 : 1);
+          const score = sharper(t, (1 + Math.max(was, analyzeBonus(a.rating))) / (1 + was)) + (t.analyzed ? 0 : 1) + pinned(t);
           if (score > 0) consider({ action: a, target: { unit: t }, score });
         }
+        // Wherever a Thinker senses foes it can't see.
+        for (const s of foesSensed(b, u)) {
+          const at = middleOf(s);
+          if (dist(u, at) - a.range > budget) continue;
+          const score = pinned(at);
+          if (score > 0) consider({ action: a, target: at, score });
+        }
         break;
+      }
       case 'suppress':
         for (const t of enemies) {
           if (!trumpAffected(t) || hasStatus(t, 'suppress') || !reach(a, t)) continue;
@@ -249,6 +266,17 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   return null;
 }
 
+/** The squares where `u`'s side senses foes it can't see. */
+function foesSensed(b: Battle, u: Unit): Blip[] {
+  if (u.team === NEUTRAL) return [];
+  return blips(b, u.team).filter((s) => s.ids.some((id) => {
+    const o = unitById(b, id);
+    return !!o && isFoe(u, o) && !emptyVehicle(b, o);
+  }));
+}
+
+const middleOf = (s: Blip): P => ({ x: s.x + Math.floor(s.size / 2), y: s.y + Math.floor(s.size / 2) });
+
 /** Where the unit should head when it has nothing to do in range, and whether an enemy is actually there. */
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
   const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
@@ -256,6 +284,9 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
     const t = enemies.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
     return { x: t.x, y: t.y, visible: true };
   }
+  // Roughly where a Thinker senses them.
+  const sensed = foesSensed(b, u).map(middleOf);
+  if (sensed.length) return sensed.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Last known positions; once we're standing there and they're gone, forget them.
   const memory = b.lastSeen[u.team as Team];
   for (const [id, s] of memory) if (dist(u, s) <= 12) memory.delete(id);

@@ -35,6 +35,18 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Movers dodge 6% of attacks a rating and Thinkers 3% (up to 60%). A shot fired from half its range or more gives
   the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
   what is, for it, close quarters (within a seventieth of its range) never misses.
+- **Thinkers** (`canSee`, `blips`, `pinDown` in `src/battle/rules.ts`): a Thinker's power senses people through walls
+  in three tiers. Out to as far as anyone could see them (vision + signature, shrunk by stealth) it knows roughly
+  where they are: the map shows a dashed square marked `?` (`Blip`) as big as the Thinker can pinpoint someone quiet
+  from (vision / `PINPOINT`, 83 m at Thinker 2), the smallest any Thinker on the side manages. `PINPOINT` (20) times
+  closer it knows exactly where they are, as if it could see them. Closer still (vision / `LAYOUT`, 33 m at Thinker 2)
+  it maps the floor plans of the buildings round it (`Battle.mapped`, kept for the rest of the fight); zoomed in,
+  unmapped buildings are bare hatched floor inside their outer walls. Analyze does at a distance what the passive does
+  close by: aimed at any spot within vision, it pins down everyone within pinpointing range of it (`Battle.located`,
+  seen wherever they are until their side's next turn starts) and maps the buildings within layout range; aimed at
+  someone you can see, it also reveals their powers and exposes them. The usual turn is the Thinker analyzing a
+  sensed square first, so the rest of the squad can hit whoever turns up. The AI heads for sensed squares when it
+  can see nobody, and analyzes one when what the rest of its side could then hit is worth more than acting itself.
 - **AI** (`src/battle/ai.ts`): the villains, and anyone on your side you put on Auto, fight to win. A wound doesn't make
   anyone hit softer, only putting them down does, so they go for whoever does the most harm for the share of their
   health a hit takes, counting the minions and turrets that go down with them. Analyze, Suppress and Empower are
@@ -48,11 +60,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m outer wall, doors, and a floor plan inside (`planOf`) split into rooms with interior
   doorways, load-bearing walls and plasterboard partitions, drawn in place of the roof once you zoom in close
-  (`s <= 0.5`). Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
+  (`s <= 0.5`) for the buildings your Thinkers have mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
   in breaker state crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
   and shots; partitions (30 HP) stop movement and sight, and doorways hide the next room (though from a doorway you can
-  see into the rooms either side), while shots go straight through both at anyone your side has spotted. Thinkers and
-  anyone within earshot still notice you through walls. Damage to the city is a list of structural hits: a wall,
+  see into the rooms either side), while shots go straight through both at anyone your side has spotted. A Thinker
+  close enough to pinpoint you, and anyone within earshot, still notice you through walls. Damage to the city is a list of structural hits: a wall,
   partition or door cell is breached when the hits on it exceed its HP, and a building collapses, crushing anyone
   inside, when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
 - **Cover** (`coverAt` in `src/world/city.ts`): tree canopies in parks, yards and woods, hedgerows round the fields,

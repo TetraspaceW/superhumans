@@ -1,6 +1,7 @@
 // The tutorial's coach: a panel beside whatever is on screen that says what to do next and why, makes the button to
 // press glow, and ticks off what's been done. The first fight is found by playing it out on workers.
 
+import { LAYOUT, PINPOINT } from '../battle/rules';
 import type { Battle } from '../battle/types';
 import { isInvestigating, leadWorkPerDay } from '../campaign/arcs';
 import { placeName } from '../campaign/places';
@@ -528,8 +529,8 @@ export class Tutorial {
           step: stepOf('gear'),
           title: 'Kit out',
           body: [
-            h('p', null, `A Thinker rating in your squad lets you see and find enemies in the city: ${formatMeters(visionRange(2))} off rather than ${formatMeters(visionRange(0))}, even through walls. ${thinkerName} is busy on the case, so the squad needs eyes of its own.`),
-            h('p', null, `${kind.name} are rated Thinker ${kind.rating}, and whoever carries them can use them, superhumans included. They'll also be able to Analyze an enemy, exposing them to extra damage.`),
+            h('p', null, `A Thinker rating in your squad senses people in the city, even through walls: roughly where they are up to ${formatMeters(visionRange(2))} off, exactly where within about ${formatMeters(visionRange(2) / PINPOINT)}, and what the buildings within ${formatMeters(visionRange(2) / LAYOUT)} are like inside. ${thinkerName} is busy on the case, so the squad needs eyes of its own.`),
+            h('p', null, `${kind.name} are rated Thinker ${kind.rating}, and whoever carries them can use them, superhumans included. They'll also be able to Analyze: pin down whoever is somewhere they sense people, and expose an enemy to extra damage.`),
             h('p', null, 'Click ', b('Armoury'), ` in the top bar and buy a pair (◆ ${gearCost(kind)}). Then, under `, b('Your kit'), ` at the bottom, give them to ${wearer?.name ?? superhumanName}.`),
           ],
           checks: [
@@ -641,7 +642,7 @@ export class Tutorial {
         body: [
           h('p', null, "Select someone and click an enemy to attack. If they're in the car they get out first; if the enemy is out of reach they move in first. Everyone gets one move and one action a turn: the ➤ and ● by their names in the Squad panel show what they've got left."),
           f ? h('p', null, `${superhuman.name}${f.via?.cls === 'Breaker' ? ", once they've spent an action going into breaker state," : f.via?.cls === 'Changer' ? ", once they've spent an action changing," : f.via ? ', with their gadget,' : ''} is a ${f.power.cls} ${f.power.rating}: ${fighting(f.power)}.`) : null,
-          goggled ? h('p', null, `With the goggles on, ${goggled.name} can also Analyze an enemy: it shows all their powers and exposes them to extra damage for 2 turns.`) : null,
+          goggled ? h('p', null, `With the goggles on, ${goggled.name} senses people they can't see as dashed squares marked ?. Analyze one of those squares and you'll know exactly who's in it and where, for everyone to hit, until they move. Analyze an enemy you can see and it shows all their powers and exposes them to extra damage for 2 turns.`) : null,
           h('p', null, "When everyone's had their go, End turn (Enter), and the crew take theirs."),
         ],
       };
