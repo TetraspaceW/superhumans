@@ -6,7 +6,8 @@
 // people, and a hired badass and a superhuman in body armour in a fight), heist (a crew caught robbing a bank, with
 // hostages, played out on Auto), convoy (the garage, picking vehicles to deploy, swapping from the helicopter to the
 // car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
-// its first fight played out on Auto), saves (saving to slots, loading them, deleting them, and a great many of them).
+// its first fight played out on Auto), saves (saving to slots, loading them, deleting them, and a great many of them),
+// sense (a Thinker senses a crew in a bank, Analyzes the square they're in, and the floor plan comes up).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -1197,6 +1198,78 @@ if (scenario === 'saves') {
   await onSlot('Copy 1', 'Load');
   await yes('Load');
   console.log('loaded "Copy 1":', await state());
+}
+
+if (scenario === 'sense') {
+  await newGame();
+  const job = await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.length >= 2) ?? c.sightings.find((x) => x.kind === 'threat');
+    s.found = true;
+    const p = sh.stage(s, 'bank');
+    const squad = [sh.hero(5, 'Thinker'), sh.hero(5, 'Brute'), sh.hero(5, 'Blaster')];
+    // As sharp as a pair of thermal goggles: a better Thinker pinpoints the whole crew from where the squad pulls up.
+    for (const p of squad[0].powers) if (p.cls === 'Thinker') p.rating = 2;
+    sh.startBattle(s, squad);
+    return { crew: s.threat.members.map((m) => m.name), squad: squad.map((h) => `${h.name}: ${h.powers.map((x) => `${x.cls} ${x.rating}`).join(', ')}`) };
+  });
+  console.log('job', job);
+  await sleep(4500);
+  await shot('opening');
+  const info = () => page.evaluate(() => {
+    const scr = window.__sh.screen();
+    const b = scr.b;
+    const bd = b.scene.building;
+    return {
+      bank: bd && { id: bd.id, x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1, mapped: b.mapped[0].has(bd.id) },
+      blips: scr.sensed().map((s) => ({ x: s.x, y: s.y, size: s.size, people: s.people })),
+      seen: b.units.filter((u) => u.team !== 0 && scr.shown(u)).map((u) => u.name),
+      squad: b.units.filter((u) => u.team === 0).map((u) => `${u.name} ${u.x},${u.y}${u.aboard ? ' aboard' : ''}`),
+    };
+  });
+  const before = await info();
+  console.log('before', before);
+  const bd = before.bank;
+  const closeup = async (name) => {
+    if (!bd) return;
+    await page.evaluate((r) => window.__sh.view.flyTo(window.__sh.view.fitPoints([{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y1 }], 140, 1 / 40)), bd);
+    await sleep(2200);
+    await shot(name);
+  };
+  await closeup('bank-unmapped');
+  const blip = before.blips[0];
+  if (blip) {
+    // Frame the Thinker and the sensed square, pick Analyze, and hover over the square.
+    await page.evaluate((s) => {
+      const scr = window.__sh.screen();
+      const u = scr.b.units.find((x) => x.team === 0 && x.powers.some((p) => p.cls === 'Thinker'));
+      scr.select(u);
+      const v = window.__sh.view;
+      // Leave room at the bottom for the unit panel.
+      const pts = [{ x: u.x, y: u.y }, { x: s.x, y: s.y }, { x: s.x + s.size, y: s.y + s.size }];
+      const y0 = Math.min(...pts.map((q) => q.y));
+      const y1 = Math.max(...pts.map((q) => q.y));
+      pts.push({ x: u.x, y: y1 + 0.6 * (y1 - y0 + 50) });
+      return v.flyTo(v.fitPoints(pts, 160, 1 / 10));
+    }, blip);
+    await sleep(2200);
+    await clickText('button.act', 'Analyze');
+    await sleep(300);
+    const at = await page.evaluate((s) => {
+      const cam = window.__sh.view.cam;
+      return { x: cam.sx(s.x + s.size / 2), y: cam.sy(s.y + s.size / 2) };
+    }, blip);
+    await page.mouse.move(at.x, at.y);
+    await sleep(500);
+    await shot('analyze-aim');
+    await page.mouse.click(at.x, at.y);
+    await sleep(4000);
+    await shot('analyzed');
+    console.log('after', await info());
+    console.log('log', await page.evaluate(() => [...document.querySelectorAll('.log div')].slice(-4).map((d) => d.textContent)));
+    await closeup('bank-mapped');
+  }
 }
 
 await browser.close();

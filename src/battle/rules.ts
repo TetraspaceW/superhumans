@@ -805,9 +805,37 @@ export function hearingRange(obs: Unit, tgt: Unit): number {
 }
 
 /**
+ * A Thinker's power senses roughly where people are as far off as anyone's eyes would notice them, and exactly where
+ * they are PINPOINT times closer. It knows what the buildings are like inside within its vision over LAYOUT.
+ */
+export const PINPOINT = 20;
+export const LAYOUT = 50;
+
+const thinks = (u: Unit): boolean => unitStats(u).best.Thinker > 0;
+
+/** How close `obs` must be to notice `tgt` at all. A loud superhuman is felt coming whatever they're riding in. */
+function noticeRange(b: Battle, obs: Unit, tgt: Unit): number {
+  let range = detectRange(obs, tgt);
+  if (tgt.kind === 'vehicle') for (const r of riders(b, tgt)) range = Math.max(range, detectRange(obs, r));
+  return range;
+}
+
+/** How close Thinker `obs` must be to `tgt` to know exactly where it is, walls or no walls. */
+export const pinpointRange = (b: Battle, obs: Unit, tgt: Unit): number => noticeRange(b, obs, tgt) / PINPOINT;
+
+/** How close a Thinker must be to a building to know its floor plan. */
+export const layoutRange = (u: Unit): number => unitStats(u).vision / LAYOUT;
+
+/**
+ * How big the squares are that Thinker `u` senses people in, when it can't tell exactly where they are: as big as
+ * it can pinpoint someone quiet from, so an Analyze anywhere in the square finds them.
+ */
+export const blurOf = (u: Unit): number => Math.max(1, Math.round(unitStats(u).vision / PINPOINT));
+
+/**
  * Does `o` notice `t`? Needs detection range, then either a clear line of
  * sight (no walls, partitions, doorways, trees, hedges or fences in the way),
- * being close enough to hear, or being a Thinker (who see through walls).
+ * being close enough to hear, or being a Thinker close enough to pinpoint them.
  * Between the ground and an aircraft up in the air, only a roof or a tree over
  * the head of whoever is on the ground gets in the way (see skyClear).
  */
@@ -815,24 +843,99 @@ export function canSee(b: Battle, o: Unit, t: Unit): boolean {
   // Vehicles don't look out for anything; whoever is riding in them does.
   if (o.down || o.kind === 'vehicle') return false;
   const d = dist(o, t);
-  let range = detectRange(o, t);
-  // A loud superhuman is felt coming whatever they're riding in.
-  if (t.kind === 'vehicle') for (const r of riders(b, t)) range = Math.max(range, detectRange(o, r));
+  const range = noticeRange(b, o, t);
   if (d > range) return false;
-  if (d <= hearingRange(o, t) || unitStats(o).best.Thinker > 0) return true;
+  if (d <= hearingRange(o, t) || (thinks(o) && d <= range / PINPOINT)) return true;
   const up = aloft(b, t);
   if (aloft(b, o)) return up || skyClear(b.city, t, o, false);
   return up ? skyClear(b.city, o, t, false) : lineOfSight(b.city, o, t);
 }
 
+/** Does Thinker `o` sense that `t` is out there, if not exactly where? */
+export const senses = (b: Battle, o: Unit, t: Unit): boolean =>
+  !o.down && o.kind !== 'vehicle' && thinks(o) && dist(o, t) <= noticeRange(b, o, t);
+
 export function visibleTo(b: Battle, team: Side, u: Unit): boolean {
   if (u.team === team) return true;
   if (u.down || u.aboard) return false;
   if (u.revealed > 0 || inGlare(b, u.x, u.y)) return true;
+  if (team !== NEUTRAL && b.located[team].has(u.id)) return true;
   for (const o of b.units) {
     if (o.team === team && canSee(b, o, u)) return true;
   }
   return false;
+}
+
+/** Somewhere in this square there are people a Thinker senses but can't see. */
+export interface Blip {
+  /** The square: its corner and how big it is. */
+  x: number;
+  y: number;
+  size: number;
+  /** How many people: everyone in a vehicle counts. */
+  people: number;
+  /** Who they are, which the rules and the AI may know but the player may not. */
+  ids: string[];
+}
+
+/** Roughly where `team`'s Thinkers sense the people it can't see are: in the smallest square any of them manages. */
+export function blips(b: Battle, team: Team): Blip[] {
+  const thinkers = b.units.filter((o) => o.team === team && !o.down && o.kind !== 'vehicle' && thinks(o));
+  if (!thinkers.length) return [];
+  const out = new Map<string, Blip>();
+  for (const u of b.units) {
+    if (u.team === team || u.down || u.aboard) continue;
+    // Thinkers sense people, not machinery.
+    const people = u.kind === 'vehicle' ? riders(b, u).length : 1;
+    if (!people || visibleTo(b, team, u)) continue;
+    let size = Infinity;
+    for (const o of thinkers) if (senses(b, o, u)) size = Math.min(size, blurOf(o));
+    if (size === Infinity) continue;
+    const x = Math.floor(u.x / size) * size;
+    const y = Math.floor(u.y / size) * size;
+    const key = `${size}:${x}:${y}`;
+    let blip = out.get(key);
+    if (!blip) out.set(key, (blip = { x, y, size, people: 0, ids: [] }));
+    blip.people += people;
+    blip.ids.push(u.id);
+  }
+  return [...out.values()];
+}
+
+/** Add a building to the floor plans `team` knows; whether it didn't know it already. */
+function mapBuilding(b: Battle, team: Team, bd: Building): boolean {
+  if (b.mapped[team].has(bd.id)) return false;
+  b.mapped[team].add(bd.id);
+  return true;
+}
+
+/** Add the buildings within `r` of `p` to the floor plans `team` knows; how many it didn't know already. */
+function mapAround(b: Battle, team: Team, p: P, r: number): number {
+  let n = 0;
+  for (const bd of buildingsInRect(p.x - r, p.y - r, p.x + r, p.y + r, b.city.seed)) if (mapBuilding(b, team, bd)) n++;
+  return n;
+}
+
+/** Where each Thinker last took in the floor plans around it, so standing still doesn't mean doing it again. */
+const lastMapped = new WeakMap<Unit, string>();
+
+/**
+ * Pin down everyone within `u`'s pinpointing range of `at`: `u`'s side knows exactly where they are until they next
+ * move, and what the buildings they're in are like inside. Returns the people it couldn't see before, and how many
+ * floor plans it learned.
+ */
+function pinDown(b: Battle, u: Unit, at: P): { found: Unit[]; plans: number } {
+  const team = u.team as Team;
+  const found: Unit[] = [];
+  let plans = 0;
+  for (const o of b.units) {
+    if (o.team === team || o.down || o.aboard || dist(at, o) > pinpointRange(b, u, o)) continue;
+    if (!visibleTo(b, team, o) && (o.kind !== 'vehicle' || riders(b, o).length)) found.push(o);
+    b.located[team].add(o.id);
+    const bd = b.city.inside(o.x, o.y);
+    if (bd && mapBuilding(b, team, bd)) plans++;
+  }
+  return { found, plans };
 }
 
 export function updateSightings(b: Battle, ev?: BattleEvent[]): void {
@@ -843,6 +946,15 @@ export function updateSightings(b: Battle, ev?: BattleEvent[]): void {
       if (u.down) seen.delete(u.id);
       else if (visibleTo(b, team, u)) seen.set(u.id, { x: u.x, y: u.y, turn: b.turn });
     }
+  }
+  // Thinkers know what the buildings around them are like inside.
+  for (const u of b.units) {
+    if (u.down || u.team === NEUTRAL || u.kind === 'vehicle' || !thinks(u)) continue;
+    const r = Math.floor(layoutRange(u));
+    const key = `${u.x},${u.y},${r}`;
+    if (lastMapped.get(u) === key) continue;
+    lastMapped.set(u, key);
+    mapAround(b, u.team, u, r);
   }
   if (b.lastSeen[1].size) raiseAlarm(b, ev);
 }
@@ -958,13 +1070,15 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         }
         break;
       }
-      case 'Thinker':
+      case 'Thinker': {
+        const area = blurOf(u);
         out.push({
           id: `analyze:${p.id}`, kind: 'analyze', label: `Analyze ${p.rating}`, power: p, rating: p.rating, element: p.element,
-          range: Math.round(st.vision), target: 'enemy',
-          desc: `Reveal all of a target's powers and expose it: +${Math.round(analyzeBonus(p.rating) * 100)}% damage taken for 2 turns.`,
+          range: Math.round(st.vision), radius: area, target: 'enemy',
+          desc: `Pin down everyone within ${S.formatMeters(area)} of a spot up to ${S.formatMeters(st.vision)} away until they next move, and map the buildings within ${S.formatMeters(layoutRange(u))} of it. Aimed at someone, it also reveals all their powers and exposes them: +${Math.round(analyzeBonus(p.rating) * 100)}% damage taken for 2 turns.`,
         });
         break;
+      }
       case 'Trump': {
         const v = p.variant ?? 'suppress';
         if (v === 'mimic' && u.mimic) break;
@@ -1023,7 +1137,8 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   if (u.aboard) return `Get out of ${theVehicle(vehicleOf(b, u) ?? u)} first`;
   if (a.target === 'self') return null;
   const attack = a.kind === 'melee' || a.kind === 'ranged';
-  if (a.target === 'point' || (attack && !t.unit)) {
+  // An attack with nobody to aim at hits a wall; an Analyze with nobody to aim at looks around a spot.
+  if (a.target === 'point' || ((attack || a.kind === 'analyze') && !t.unit)) {
     if (t.x === undefined || t.y === undefined) return 'Pick a point';
     if (S.cheb(u.x, u.y, t.x, t.y) > a.range) return 'Out of range';
     if (attack) {
@@ -1785,13 +1900,25 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       break;
     }
     case 'analyze': {
-      const v = t.unit!;
-      v.analyzed = true;
-      for (const p of v.powers) v.known.add(p.id);
-      addStatus(v, { kind: 'exposed', turns: 2, value: analyzeBonus(a.rating) });
-      ev.push({ t: 'status', id: v.id, text: 'Analyzed', color: '#ffd76a' });
-      const list = v.powers.length ? v.powers.map(powerTitle).join(', ') : 'no powers';
-      log(b, ev, `${u.name} analyzes ${v.name}: ${list}.`, u.id, v.id);
+      const v = t.unit;
+      if (v) {
+        v.analyzed = true;
+        for (const p of v.powers) v.known.add(p.id);
+        addStatus(v, { kind: 'exposed', turns: 2, value: analyzeBonus(a.rating) });
+        ev.push({ t: 'status', id: v.id, text: 'Analyzed', color: '#ffd76a' });
+        const list = v.powers.length ? v.powers.map(powerTitle).join(', ') : 'no powers';
+        log(b, ev, `${u.name} analyzes ${v.name}: ${list}.`, u.id, v.id);
+      }
+      const pinned = pinDown(b, u, at);
+      const found = pinned.found.filter((o) => o !== v);
+      for (const o of found) ev.push({ t: 'status', id: o.id, text: 'Located', color: '#ffd76a' });
+      const plans = pinned.plans + mapAround(b, u.team as Team, at, Math.floor(layoutRange(u)));
+      const people = found.reduce((n, o) => n + (o.kind === 'vehicle' ? riders(b, o).length : 1), 0);
+      const who = people ? `${people} ${people === 1 ? 'person' : 'people'}` : 'nobody';
+      const maps = plans ? `maps ${plans} building${plans === 1 ? '' : 's'}` : '';
+      if (!v) log(b, ev, `${u.name} analyzes the area: finds ${who}${maps && ` and ${maps}`}.`, u.id);
+      else if (people) log(b, ev, `${u.name} also finds ${who} nearby${maps && ` and ${maps}`}.`, u.id);
+      else if (plans) log(b, ev, `${u.name} also ${maps}.`, u.id);
       break;
     }
     case 'suppress': {
@@ -1981,6 +2108,8 @@ export function beginTurn(b: Battle, team: Team): BattleEvent[] {
   // The other side's round is over: whatever of theirs nobody drove carries on the way it was going.
   momentum(b, (v) => v.team === 1 - team || (team === 0 && v.team === NEUTRAL), ev);
   b.active = team;
+  // Whoever the other side pinned down is about to move: it'll have to find them again.
+  b.located[1 - team].clear();
   if (team === 0) {
     b.turn++;
     weatherRound(b, ev);
@@ -2144,7 +2273,7 @@ export function createBattle(opts: BattleSetup): Battle {
   const rng = makeRng(opts.seed);
   const b: Battle = {
     worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [...(opts.scars?.craters ?? [])], log: [], winner: null,
-    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
+    center: opts.center, lastSeen: [new Map(), new Map()], located: [new Set(), new Set()], mapped: [new Set(), new Set()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
   };
   for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
   for (const f of opts.scars?.fields ?? []) b.city.addField({ ...f });

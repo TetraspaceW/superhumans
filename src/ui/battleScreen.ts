@@ -6,12 +6,12 @@ import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, FIELD_OF, fieldsAt, type Field } from '../battle/fields';
 import { flood, type PathResult } from '../battle/nav';
 import {
-  EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
+  EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, blips, blurOf, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
   driveOptions, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, turretSpotError, turretSpotNear, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
-  wouldTopple,
+  layoutRange, wouldTopple,
 } from '../battle/rules';
-import type { Arrival, DriveRoute } from '../battle/rules';
+import type { Arrival, Blip, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
 import { easeInOut, type View } from '../render/camera';
 import { DamageLayer } from '../render/damage';
@@ -19,7 +19,7 @@ import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects
 import { FieldLayer, fieldTip, fieldsMove } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
 import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
-import { COVER_HP, COVER_NAME, PARTITION_HP, onRing } from '../world/city';
+import { COVER_HP, COVER_NAME, PARTITION_HP, buildingsInRect, onRing } from '../world/city';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
 
@@ -114,6 +114,8 @@ export class BattleScreen implements Scene {
   /** When fresh fields started spreading. */
   private fieldBorn = new Map<Field, number>();
   private visCache = { v: -1, map: new Map<string, boolean>() };
+  private blipCache: { v: number; list: Blip[] } = { v: -1, list: [] };
+  private unmappedFill: CanvasPattern | null = null;
   private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null; facing?: number; speed?: number } | null = null;
   /** The spot a long move's preview is waiting to settle on, and since when. */
   private previewWait: { key: string; since: number } | null = null;
@@ -180,6 +182,22 @@ export class BattleScreen implements Scene {
       this.visCache.map.set(u.id, v);
     }
     return v;
+  }
+
+  /** Roughly where your Thinkers sense people you can't see. During playback, where they were when it began. */
+  private sensed(): Blip[] {
+    if (this.blipCache.v !== this.b.version && !this.display) this.blipCache = { v: this.b.version, list: blips(this.b, 0) };
+    return this.blipCache.list;
+  }
+
+  /** The sensed square under the pointer, if any. */
+  private blipAt(p: PointerInfo): Blip | null {
+    const cam = this.view.cam;
+    for (const s of this.sensed()) {
+      const r = Math.max(s.size / 2, 10 * cam.mpp);
+      if (Math.abs(p.wx - (s.x + s.size / 2)) <= r && Math.abs(p.wy - (s.y + s.size / 2)) <= r) return s;
+    }
+    return null;
   }
 
   private shown(u: Unit): boolean {
@@ -272,6 +290,7 @@ export class BattleScreen implements Scene {
         r: 12, fill: '#555b66', ring: TEAM_COLORS[1], symbol: '?', alpha: 0.5, dashed: true, label: `${u.name} (last seen)`,
       });
     }
+    for (const s of this.sensed()) this.drawBlip(ctx, s);
 
     this.drawVehicles(ctx, now);
     const placed: Placed[] = [];
@@ -377,6 +396,52 @@ export class BattleScreen implements Scene {
     }
   }
 
+  /** A square a Thinker senses people in: somewhere in there, but not where. Never smaller than a token. */
+  private drawBlip(ctx: CanvasRenderingContext2D, s: Blip): void {
+    const cam = this.view.cam;
+    const cx = cam.sx(s.x + s.size / 2);
+    const cy = cam.sy(s.y + s.size / 2);
+    const half = Math.max(10, s.size / cam.mpp / 2);
+    if (cx < -half || cy < -half || cx > cam.w + half || cy > cam.h + half) return;
+    ctx.save();
+    // Fainter the bigger it is on screen, so zoomed in it's a tint rather than a wash.
+    ctx.fillStyle = `rgba(255,77,94,${half > 300 ? 0.04 : 0.1})`;
+    ctx.fillRect(cx - half, cy - half, 2 * half, 2 * half);
+    ctx.strokeStyle = 'rgba(255,140,150,0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(cx - half, cy - half, 2 * half, 2 * half);
+    ctx.setLineDash([]);
+    ctx.font = `600 ${half >= 14 ? 14 : 12}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    const mark = s.people > 1 ? `?×${s.people}` : '?';
+    // Its mark stays in view, in whatever part of the square is.
+    const keep = (c: number, lo: number, hi: number, pad: number) => (half > pad ? Math.max(c - half + pad, Math.min(c + half - pad, Math.max(lo, Math.min(hi, c)))) : c);
+    const mx = keep(cx, 30, cam.w - 30, 20);
+    const my = keep(cy, 70, cam.h - 30, 12);
+    ctx.strokeText(mark, mx, my);
+    ctx.fillStyle = '#ffb0b8';
+    ctx.fillText(mark, mx, my);
+    ctx.restore();
+  }
+
+  /**
+   * Close in, the map shows what's inside buildings, but only the ones your Thinkers have mapped: the rest are bare
+   * floor inside their outer walls, with no telling where the rooms are.
+   */
+  private drawUnmapped(ctx: CanvasRenderingContext2D): void {
+    const cam = this.view.cam;
+    const upto = this.display ? this.structShown : this.b.city.hits.length;
+    ctx.fillStyle = (this.unmappedFill ??= unmappedPattern(ctx));
+    for (const bd of buildingsInRect(cam.wx(0), cam.wy(0), cam.wx(cam.w), cam.wy(cam.h), this.b.city.seed)) {
+      if (this.b.mapped[0].has(bd.id) || this.b.city.collapsed(bd, upto)) continue;
+      ctx.fillRect(cam.sx(bd.x0 + 1), cam.sy(bd.y0 + 1), (bd.x1 - bd.x0 - 2) / cam.mpp, (bd.y1 - bd.y0 - 2) / cam.mpp);
+    }
+  }
+
   private square(ctx: CanvasRenderingContext2D, p: P, R: number, fill: string, stroke: string, dashed = false, label?: string): void {
     const cam = this.view.cam;
     const x0 = cam.sx(p.x - R);
@@ -440,9 +505,10 @@ export class BattleScreen implements Scene {
     ctx.restore();
   }
 
-  /** Damaged buildings, as of how far playback has got. */
+  /** Damaged buildings, as of how far playback has got, and the floor plans nobody has mapped. */
   private drawStructures(ctx: CanvasRenderingContext2D): void {
     this.damage.draw(ctx, this.view.cam, this.b.city, this.display ? this.structShown : this.b.city.hits.length, this.view.plans());
+    if (this.view.plans()) this.drawUnmapped(ctx);
   }
 
   /** Where a walker can get to this turn, as an image (null for flyers and long moves: the square says it all). */
@@ -624,6 +690,17 @@ export class BattleScreen implements Scene {
       const fall = this.toppleCache.n;
       const warn = `${caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : ''}${fall ? ` · brings down ${fall} building${fall === 1 ? '' : 's'}!` : ''}`;
       this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * R + 1)}${leaves}${warn}`);
+    } else if (a.kind === 'analyze') {
+      const p = this.analyzeSpot(this.hover);
+      const R = a.radius ?? 1;
+      const L = Math.floor(layoutRange(u));
+      const near = Math.max(Math.abs(p.x - u.x), Math.abs(p.y - u.y)) <= a.range + moveBudget(this.b, u);
+      if (L > R) this.square(ctx, p, L, 'rgba(255,215,106,0.04)', 'rgba(255,215,106,0.45)', true);
+      this.square(
+        ctx, p, R, near ? 'rgba(255,215,106,0.1)' : 'rgba(255,90,90,0.12)', near ? 'rgba(255,215,106,0.9)' : 'rgba(255,120,120,0.9)', false,
+        near ? `pins down anyone within ${formatMeters(R)} · maps buildings within ${formatMeters(L)}` : 'out of reach this turn',
+      );
+      if (L <= R) this.square(ctx, p, L, 'rgba(0,0,0,0)', 'rgba(255,215,106,0.45)', true);
     } else if (a.kind === 'turret') {
       const m = this.turretInfo(a, this.hover);
       const ok = !m.err;
@@ -635,6 +712,12 @@ export class BattleScreen implements Scene {
       ctx.fillStyle = color;
       ctx.fill();
     }
+  }
+
+  /** Where clicking here would Analyze: the middle of a sensed square, or else the spot under the pointer. */
+  private analyzeSpot(p: PointerInfo): P {
+    const s = this.blipAt(p);
+    return s ? { x: s.x + Math.floor(s.size / 2), y: s.y + Math.floor(s.size / 2) } : { x: Math.floor(p.wx), y: Math.floor(p.wy) };
   }
 
   /**
@@ -776,6 +859,8 @@ export class BattleScreen implements Scene {
         const m = this.turretInfo(a, p);
         if (m.err) toast(m.err, 'warn');
         else void this.tryAction(a, m.at);
+      } else if (a.kind === 'analyze' && (!target || target.team === 0 || target.kind === 'vehicle')) {
+        void this.tryAction(a, this.analyzeSpot(p));
       } else if (a.target === 'point') {
         const pt = target ? { x: target.x, y: target.y } : this.view.snap(p.wx, p.wy);
         void this.tryAction(a, pt);
@@ -1137,7 +1222,7 @@ export class BattleScreen implements Scene {
             if (e.kind === 'melee') {
               // The money shot: whatever the scale of the approach, the hit lands at arm's reach.
               await this.view.flyTo({ x: (from.x + at.x) / 2, y: (from.y + at.y) / 2, mpp: 1 / 56 }, { maxMs: 2200 });
-            } else if (e.kind === 'aoe') {
+            } else if (e.kind === 'aoe' || e.kind === 'analyze') {
               const R = (e.radius ?? 1) * 1.3;
               await this.frame([{ x: at.x - R, y: at.y - R }, { x: at.x + R, y: at.y + R }, from], 1 / 20);
             } else if (self) {
@@ -1171,6 +1256,9 @@ export class BattleScreen implements Scene {
               this.view.addEffect(flash(at, color, 90));
               break;
             case 'analyze':
+              this.view.addEffect(beam(from, at, color, 1.5, 700));
+              this.view.addEffect(ring(at, (e.radius ?? 1) * 1.41, color, 1000));
+              break;
             case 'suppress':
             case 'empower':
             case 'mimic':
@@ -1448,6 +1536,9 @@ export class BattleScreen implements Scene {
     p.append(
       h('div', { class: 'small stats' }, `Move ${formatMeters(u.moveLeft)} / ${formatMeters(st.move)} · Vision ${formatMeters(st.vision)} · Dodge ${Math.round(st.dodge * 100)}% · Crit ${Math.round(st.crit * 100)}%`),
     );
+    if (st.best.Thinker > 0) {
+      p.append(h('div', { class: 'muted small' }, `Senses roughly where people are within ${formatMeters(st.vision)}, exactly where within about ${formatMeters(blurOf(u))} (further for loud powers), and knows the floor plans within ${formatMeters(layoutRange(u))}.`));
+    }
     const v = vehicleOf(this.b, u);
     const fast = !!v && Math.abs(speedOf(v)) > SAFE_EXIT;
     if (v && fast) {
@@ -1513,6 +1604,7 @@ export class BattleScreen implements Scene {
     p.append(actions);
     if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
     else if (this.mode.kind === 'action' && this.mode.a.kind === 'turret') p.append(h('div', { class: 'hint' }, `Click a spot for the turret — ${u.name} walks over and sets it down there, if it's in reach this turn. Right-click to cancel.`));
+    else if (this.mode.kind === 'action' && this.mode.a.kind === 'analyze') p.append(h('div', { class: 'hint' }, `Click a spot to pin down anyone within ${formatMeters(this.mode.a.radius ?? 1)} of it and map the buildings around it: a sensed square is the place to look. Click someone you can see to analyze them as well. Right-click to cancel.`));
     else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
   }
 
@@ -1607,6 +1699,18 @@ export class BattleScreen implements Scene {
       return;
     }
     const u = this.busy ? null : this.hoverUnit();
+    const blip = !u && this.hover && !this.busy ? this.blipAt(this.hover) : null;
+    if (blip) {
+      const a = this.mode.kind === 'action' ? this.mode.a : null;
+      const n = blip.people;
+      clear(tip).append(
+        h('div', { class: 'tip-name' }, `Sensed: ${n} ${n === 1 ? 'person' : 'people'}`),
+        h('div', { class: 'small' }, `Somewhere in this ${formatMeters(blip.size)} square, but your Thinker can't tell exactly where, or who.`),
+        h('div', { class: a?.kind === 'analyze' ? 'hint' : 'muted small' }, a?.kind === 'analyze' ? `Click to ${a.label} here and pin them down` : 'Analyze it to pin them down.'),
+      );
+      place();
+      return;
+    }
     const ground = !u && this.hover && !this.busy ? fieldsAt(this.b.city.ground, Math.floor(this.hover.wx), Math.floor(this.hover.wy)) : [];
     if (ground.length) {
       clear(tip).append(
@@ -1624,7 +1728,8 @@ export class BattleScreen implements Scene {
         const dmg = this.b.city.damageOn(bd);
         const a = this.mode.kind === 'action' ? this.mode.a : null;
         const outside = onRing(bd, cx, cy);
-        const shown = outside || this.view.plans() || cell.kind === 'rubble' ? cell.kind : 'floor';
+        const mapped = this.b.mapped[0].has(bd.id);
+        const shown = outside || (mapped && this.view.plans()) || cell.kind === 'rubble' ? cell.kind : 'floor';
         const wall = cell.partition ? 'Partition wall' : outside ? 'Outside wall' : 'Load-bearing wall';
         const state = shown === 'rubble' ? 'Collapsed — rubble' : shown === 'hole' ? 'Breached wall' : shown === 'door' ? 'Doorway' : shown === 'wall' ? wall : 'Inside';
         const what = shown === 'door' ? 'door' : cell.partition ? 'partition' : 'wall';
@@ -1640,6 +1745,7 @@ export class BattleScreen implements Scene {
           h('div', { class: 'tip-name' }, scene ? `${scene}${tall}` : bd.house ? 'House' : `Building${tall}`),
           h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each, partitions and doors ${PARTITION_HP} · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
           note ? h('div', { class: 'muted small' }, note) : null,
+          !mapped && !outside && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, 'Floor plan unknown: a Thinker close by maps it, or an Analyze from further off.') : null,
           a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, `Click to hit this ${what} with ${a.label}`) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );
@@ -1702,6 +1808,7 @@ export class BattleScreen implements Scene {
       }
       lines.push(h('div', { class: 'hint' }, this.hintCache.text));
     }
+    if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, 'Pinned down by Analyze: you know where they are until they move.'));
     if (this.sheltering(u)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
     for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
     clear(tip).append(...lines);
@@ -1715,6 +1822,21 @@ export class BattleScreen implements Scene {
 }
 
 
+
+/** Bare floor, faintly hatched: somewhere inside there are rooms, but nobody knows where. */
+function unmappedPattern(ctx: CanvasRenderingContext2D): CanvasPattern {
+  const c = document.createElement('canvas');
+  c.width = c.height = 8;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#5a534b';
+  g.fillRect(0, 0, 8, 8);
+  g.strokeStyle = 'rgba(255,255,255,0.07)';
+  g.beginPath();
+  g.moveTo(0, 8);
+  g.lineTo(8, 0);
+  g.stroke();
+  return ctx.createPattern(c, 'repeat')!;
+}
 
 /** How shot up it is, if it is. */
 function wearNote(u: Unit): string {
