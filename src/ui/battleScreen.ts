@@ -9,6 +9,7 @@ import {
   EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
   driveOptions, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  wouldTopple,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, Unit } from '../battle/types';
@@ -116,6 +117,7 @@ export class BattleScreen implements Scene {
   private arrival: Arrival = 'slow';
   private hintCache: { key: string; text: string } | null = null;
   private boardCache: { key: string; ok: boolean } | null = null;
+  private toppleCache: { key: string; n: number } | null = null;
   private damage = new DamageLayer();
   private ground = new FieldLayer();
   cinematic = true;
@@ -611,7 +613,10 @@ export class BattleScreen implements Scene {
         const v = vehicleOf(this.b, o);
         return v ? !o.down && this.shown(v) : this.shown(o);
       }).length;
-      const warn = caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : '';
+      const key = `${u.id}:${a.label}:${p.x},${p.y}:${this.b.version}`;
+      if (this.toppleCache?.key !== key) this.toppleCache = { key, n: wouldTopple(this.b, u, a, p) };
+      const fall = this.toppleCache.n;
+      const warn = `${caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : ''}${fall ? ` · brings down ${fall} building${fall === 1 ? '' : 's'}!` : ''}`;
       this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * R + 1)}${leaves}${warn}`);
     }
   }

@@ -5,7 +5,7 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
 import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
-import { buildingsInRect, onStreet } from '../world/city';
+import { buildingsInRect, onStreet, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
   castFlight, findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type Flood, type MoveProfile, type PathOpts, type PathResult,
@@ -1182,6 +1182,28 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
   return ev;
 }
 
+/** Only look at buildings near an impact: a rating-10 Shaker zone can span the whole city. */
+const NEAR_HIT = 600;
+
+/** The buildings near enough a hit to take its damage. */
+const touchedBy = (city: CityState, hit: StructHit): Building[] => {
+  const R = Math.min(hit.r, NEAR_HIT);
+  return buildingsInRect(hit.x - R, hit.y - R, hit.x + R, hit.y + R, city.seed, 5_000).filter((bd) => touchesRect(hit, bd));
+};
+
+/** Where an area attack lands on the city, aimed at `at`. */
+const aoeHit = (u: Unit, a: ActionDef, at: P): StructHit =>
+  ({ x: at.x + 0.5, y: at.y + 0.5, r: (a.radius ?? 1) + 0.5, square: true, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a) });
+
+/** How many buildings an area attack aimed at `at` would bring down, for the targeting preview. */
+export function wouldTopple(b: Battle, u: Unit, a: ActionDef, at: P): number {
+  const hit = aoeHit(u, a, at);
+  return touchedBy(b.city, hit).filter((bd) => {
+    const dmg = b.city.damageOn(bd);
+    return dmg < bd.structHp && dmg + hit.dmg >= bd.structHp;
+  }).length;
+}
+
 /**
  * Damage the city. Buildings whose accumulated damage passes their structure HP
  * collapse, crushing anyone sheltering inside.
@@ -1194,16 +1216,15 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
     .filter((s) => s.bd && touchesRect(hit, s.bd));
   city.addHit(hit);
   ev.push({ t: 'struct', count: city.hits.length });
-  // Only look at buildings near the impact: a rating-10 Shaker zone can span the whole city.
-  const R = Math.min(hit.r, 600);
-  const touched = buildingsInRect(hit.x - R, hit.y - R, hit.x + R, hit.y + R, city.seed, 5_000).filter((bd) => touchesRect(hit, bd));
+  const touched = touchedBy(city, hit);
   let fell = 0;
   let breach: P | null = null;
   for (const bd of touched) {
     const dmg = city.damageOn(bd);
     if (dmg >= bd.structHp) {
-      if (dmg - hit.dmg < bd.structHp && ++fell <= 24) {
-        ev.push({ t: 'collapse', x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1, height: bd.height });
+      if (dmg - hit.dmg < bd.structHp) {
+        if (++fell <= 24) ev.push({ t: 'collapse', x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1, height: bd.height });
+        if (b.actor !== undefined) b.razed[b.actor].push(bd);
       }
       continue;
     }
@@ -1224,7 +1245,7 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
   if (breach) ev.push({ t: 'breach', ...breach });
   b.toppled += fell;
   if (fell) {
-    const wide = hit.r > R;
+    const wide = hit.r > NEAR_HIT;
     log(b, ev, fell === 1 && !wide ? 'A building collapses.' : `${fell}${wide ? '+' : ''} buildings collapse${wide ? ` across ${S.formatMeters(2 * hit.r)}` : ''}.`);
   }
   for (const { u, bd } of sheltering) {
@@ -1671,7 +1692,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         if (o === u) continue;
         if (reachDist(at, o) <= r) strike(b, u, o, a, ev);
       }
-      structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: r + 0.5, square: true, dmg: S.damageFor(a.rating) * (a.mult ?? 1) * structMult(u, a) });
+      structural(b, ev, aoeHit(u, a, at));
       if (a.element) raiseField(b, u, a, at, ev);
       break;
     }
@@ -2055,7 +2076,7 @@ export function createBattle(opts: BattleSetup): Battle {
   const rng = makeRng(opts.seed);
   const b: Battle = {
     worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [...(opts.scars?.craters ?? [])], log: [], winner: null,
-    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, version: 0,
+    center: opts.center, lastSeen: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
   };
   for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
   for (const f of opts.scars?.fields ?? []) b.city.addField({ ...f });

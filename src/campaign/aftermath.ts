@@ -3,6 +3,7 @@
 
 import type { Battle } from '../battle/types';
 import { heroTier, type Hero } from '../core/generate';
+import type { Building } from '../world/city';
 import { onBattleResolved, orgDefectionMultiplier, type Lead } from './arcs';
 import { recordDamage, repairEstimate } from './damage';
 import { placeName } from './places';
@@ -39,6 +40,10 @@ export interface Aftermath {
   harmedByOthers: number;
   /** Renown for the civilians you got out, less what the papers took off for the ones you hurt. */
   civilianRenown: number;
+  /** Buildings your side brought down. */
+  razed: number;
+  /** What the papers took off for them (0 or less). */
+  razedRenown: number;
   /** Investigation lead uncovered from this fight, if any. */
   leadDropped?: Lead | null;
   /** Arc milestone message (wing broken, mastermind unmasked, false positive cleared, etc.). */
@@ -49,7 +54,17 @@ export interface Aftermath {
 
 /** Renown per civilian brought out safe, and lost per civilian your side hurt, as a share of the job's reward. */
 const FREED_SHARE = 0.1;
-const HARMED_SHARE = 0.2;
+const HARMED_SHARE = 0.5;
+/**
+ * Renown lost per house your side brings down, as a share of the job's reward. A tower costs more by its size: a
+ * mid-sized one is worth more than the job, and flattening a city block to win comes out far worse than walking away.
+ */
+const RAZED_SHARE = 0.15;
+/** A suburban house's volume: 12 × 10 m, two storeys. */
+const HOUSE = 12 * 10 * 6;
+
+/** How much city a building is, counted in houses: 1 for a house, about 3 to 25 for a downtown tower. */
+export const buildingWeight = (bd: Building): number => Math.sqrt(((bd.x1 - bd.x0) * (bd.y1 - bd.y0) * bd.height) / HOUSE);
 
 /** How many hits, craters and fields the battle started with (the scars of earlier fights). */
 export interface ScarBase {
@@ -76,8 +91,13 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   recordDamage(c.damage, c.day, hits, b.craters.slice(base.craters), b.city.fields.slice(base.fields));
   const out: Aftermath = {
     won, retreated, reward: 0, captured: [], carriedOff: [], hurt: [], dented: [], wrecked: [], toppled: b.toppled, repair: hits.length ? repairEstimate(hits) : 0,
-    offer: null, ongoing: false, freed: 0, harmed: 0, harmedByOthers: 0, civilianRenown: 0,
+    offer: null, ongoing: false, freed: 0, harmed: 0, harmedByOthers: 0, civilianRenown: 0, razed: 0, razedRenown: 0,
   };
+  // Paid before the papers have their say, so the damage you did can cost you the whole win.
+  if (won) {
+    out.reward = s.threat.reward;
+    c.renown += out.reward;
+  }
 
   // Whoever got out is safe; win, and so is everyone the crew was still holding.
   const civilians = b.units.filter((u) => u.kind === 'civilian');
@@ -88,11 +108,17 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   const delta = Math.round(s.threat.reward * (FREED_SHARE * out.freed - HARMED_SHARE * out.harmed));
   out.civilianRenown = Math.max(-c.renown, delta);
   c.renown += out.civilianRenown;
+  // Every building your side brought down is homes and livelihoods gone, win or lose.
+  out.razed = b.razed[0].length;
+  const ruin = b.razed[0].reduce((sum, bd) => sum + buildingWeight(bd), 0);
+  out.razedRenown = Math.max(-c.renown, -Math.round(s.threat.reward * RAZED_SHARE * ruin));
+  c.renown += out.razedRenown;
   const people = (n: number) => `${n} ${n === 1 ? 'civilian' : 'civilians'}`;
   const civilianNews = [
     out.freed ? `${people(out.freed)} brought out safe.` : '',
     out.harmed ? `${people(out.harmed)} hurt by your team.` : '',
     out.harmedByOthers ? `${people(out.harmedByOthers)} hurt by ${s.threat.name}.` : '',
+    out.razed ? `${out.razed} ${out.razed === 1 ? 'building' : 'buildings'} brought down by your team.` : '',
   ].filter(Boolean).map((t) => ` ${t}`).join('');
 
   for (const u of b.units) {
@@ -144,8 +170,6 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   const where = placeName(s.x, s.y, c.worldSeed);
 
   if (won) {
-    out.reward = s.threat.reward;
-    c.renown += out.reward;
     c.victories++;
     c.sightings = c.sightings.filter((x) => x !== s);
     if (f) f.notoriety = Math.max(0, f.notoriety - 1);
