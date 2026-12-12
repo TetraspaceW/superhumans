@@ -256,7 +256,7 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
 const ADVANCE: PathOpts = { partial: true, nodeLimit: 25_000, exactNodes: 2_000 };
 
 function bestAttack(b: Battle, u: Unit): ActionDef | null {
-  const attacks = actionsFor(b, u).filter((a) => a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe');
+  const attacks = actionsFor(b, u).filter(isAttack);
   return attacks.length ? attacks.reduce((x, y) => (y.range > x.range ? y : x)) : null;
 }
 
@@ -484,12 +484,12 @@ function dropped(b: Battle, u: Unit): boolean {
   return !to || dist(v, to.goal) <= to.reach || (headway.get(v) ?? Infinity) < 5;
 }
 
-/** Get out of the vehicle and go the rest of the way on foot. */
-function alight(b: Battle, u: Unit): BattleEvent[] {
+/** Get out of the vehicle, if there's anywhere to. */
+function alight(b: Battle, u: Unit): BattleEvent[] | null {
   try {
-    return [...getOut(b, u), ...advance(b, u)];
+    return getOut(b, u);
   } catch {
-    return []; // nowhere to get out
+    return null;
   }
 }
 
@@ -524,10 +524,11 @@ export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   if (acted) return [...acted, ...regroup(b, u)];
   // Riders stay aboard until there's something to do within reach of wherever they've been taken, or until they've
   // been taken as far as they're going; then they go the rest of the way on foot.
-  if (u.aboard) return dropped(b, u) ? alight(b, u) : [];
+  const out = u.aboard ? (dropped(b, u) ? alight(b, u) : null) : [];
+  if (!out) return [];
   const moved = advance(b, u);
   const late = tryAct(b, u, true);
-  return [...moved, ...(late ? [...late, ...regroup(b, u)] : [])];
+  return [...out, ...moved, ...(late ? [...late, ...regroup(b, u)] : [])];
 }
 
 /** Yields each unit's events in turn so the UI can animate between steps. */

@@ -1,7 +1,8 @@
 // Pits the AI in the working tree against the AI at a git ref, on the same battles as sim.ts, to tell whether a
 // change to the AI makes it win more. Each seed is fought three ways: the old AI on both sides, the new AI for the
-// villains only, and the new AI for the heroes only. JOBS=n splits the seeds over n processes (default 6); SHOW=seed
-// prints that battle's log each way instead.
+// villains only, and the new AI for the heroes only. SCENE=1 catches the villains in the act at a crime scene, with
+// the heroes arriving by car, the way battles start in the game. JOBS=n splits the seeds over n processes (default
+// 6); SHOW=seed prints that battle's log each way instead.
 // bun scripts/ai-duel.ts [ref = HEAD] [battles = 200] [first seed = 1]
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,9 +11,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRng } from '../src/core/rng';
 import { generateHero, generateThreat } from '../src/core/generate';
+import { VEHICLES } from '../src/core/vehicles';
+import { landPoint } from '../src/campaign/places';
+import { battleScene, planCrime } from '../src/campaign/scenes';
+import type { ThreatSighting } from '../src/campaign/state';
 import { powerTitle } from '../src/core/powers';
 import * as now from '../src/battle/ai';
-import { beginTurn, createBattle, hpOf, unitStats } from '../src/battle/rules';
+import { beginTurn, createBattle, type BattleSetup } from '../src/battle/rules';
 import type { Battle, Team } from '../src/battle/types';
 
 const ref = process.argv[2] ?? 'HEAD';
@@ -20,6 +25,7 @@ const N = Number(process.argv[3] ?? 200);
 const first = Number(process.argv[4] ?? 1);
 const JOBS = Number(process.env.JOBS ?? 6);
 const child = !!process.env.DUEL_CHILD;
+const SCENE = !!process.env.SCENE;
 const here = fileURLToPath(import.meta.url);
 
 type Ai = typeof now;
@@ -53,13 +59,25 @@ async function oldAi(): Promise<Ai> {
   }
 }
 
-function fight(seed: number, heroes: Ai, villains: Ai, time: number[], show?: (b: Battle) => void): Outcome {
+/** The battle for a seed: sim.ts's, or with SCENE, the same sides at a crime scene somewhere in the city. */
+function setup(seed: number): BattleSetup {
   const rng = makeRng(seed * 77);
   const tier = 1 + (seed % 10);
   const player = Array.from({ length: rng.int(2, 4) }, () => ({ hero: generateHero(rng, tier) }));
-  const enemy = generateThreat(rng, tier).members.map((hero) => ({ hero }));
-  const b: Battle = createBattle({ worldSeed: 1234, seed, center: { x: 1000, y: 500 }, player, enemy });
-  const start = b.units.map((u) => hpOf(u));
+  const threat = generateThreat(rng, tier);
+  const enemy = threat.members.map((hero) => ({ hero }));
+  if (!SCENE) return { worldSeed: 1234, seed, center: { x: 1000, y: 500 }, player, enemy };
+  const plan = planCrime(1234, rng, landPoint(1234, rng, 20_000));
+  const s: ThreatSighting = {
+    id: `duel${seed}`, kind: 'threat', x: plan.at.x, y: plan.at.y, threat, expires: 0, found: true, act: plan.crime.id, civilians: plan.civilians,
+  };
+  const rides = Array.from({ length: Math.ceil(player.length / VEHICLES.car.seats) }, (_, i) => ({ id: `car${i}`, model: 'car' as const, name: 'Car' }));
+  return { worldSeed: 1234, seed, center: { x: s.x, y: s.y }, player, enemy, scene: battleScene(s), rides };
+}
+
+function fight(seed: number, heroes: Ai, villains: Ai, time: number[], show?: (b: Battle) => void): Outcome {
+  const b: Battle = createBattle(setup(seed));
+  const start = b.units.map((u) => u.health);
   while (b.winner === null && b.turn < 80) {
     const ai = b.active === 0 ? heroes : villains;
     if (show) b.log.push(`== turn ${b.turn}, ${b.active === 0 ? 'heroes' : 'villains'}`);
@@ -74,7 +92,7 @@ function fight(seed: number, heroes: Ai, villains: Ai, time: number[], show?: (b
   let has = 0;
   b.units.forEach((u, i) => {
     if (u.team !== b.winner || (u.kind !== 'hero' && u.kind !== 'mook')) return;
-    had += start[i] / unitStats(u).maxHp;
+    had += start[i];
     has += u.down ? 0 : u.health;
   });
   return { winner: b.winner, turns: b.turn, left: had ? has / had : 0 };
