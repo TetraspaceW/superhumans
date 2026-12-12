@@ -47,6 +47,8 @@ export function modal(content: HTMLElement, opts: { wide?: boolean; dismissable?
   const close = () => back.remove();
   if (opts.dismissable === false) back.dataset.locked = '1';
   else {
+    // There's no Esc on a phone: a close button, shown on small screens (see .modal-x).
+    box.prepend(h('button', { class: 'modal-x ghost', title: 'Close', onclick: close }, '×'));
     back.addEventListener('pointerdown', (e) => {
       if (e.target === back) close();
     });

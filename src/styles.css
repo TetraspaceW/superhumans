@@ -30,6 +30,7 @@ body {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   display: block;
   touch-action: none;
 }
@@ -43,6 +44,8 @@ select {
   border-radius: 7px;
   padding: 5px 11px;
   cursor: pointer;
+  /* No double-tap zoom: taps on buttons come through at once. */
+  touch-action: manipulation;
 }
 button:hover:not(:disabled) {
   background: #263147;
@@ -100,6 +103,9 @@ button.small {
 }
 .hud > * {
   pointer-events: auto;
+}
+.topbar-actions {
+  display: contents;
 }
 .hud > .hud-body {
   position: relative;
@@ -420,7 +426,7 @@ button.act.stance-on {
   position: fixed;
   display: none;
   pointer-events: none !important;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 8px));
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -794,8 +800,12 @@ select.equip {
   padding: 18px 22px;
   width: min(560px, 94vw);
   max-height: 88vh;
+  max-height: 88dvh;
   overflow: auto;
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+}
+.modal-x {
+  display: none;
 }
 .modal.wide {
   width: min(1180px, 96vw);
@@ -805,13 +815,13 @@ select.equip {
 }
 .roster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
   gap: 12px;
   margin-top: 12px;
 }
 .squad-pick {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
   gap: 8px;
   margin-top: 12px;
 }
@@ -1665,7 +1675,7 @@ select.cb-assign {
   position: fixed;
   left: 12px;
   top: 12px;
-  width: 340px;
+  width: min(340px, calc(100vw - 24px));
   max-height: calc(100vh - 90px);
   overflow: auto;
   z-index: 55;
@@ -1833,5 +1843,234 @@ body[data-tut~='next-day'] [data-tut='next-day'] {
   40%,
   80% {
     transform: translateX(6px);
+  }
+}
+
+/* ---------------------------------------------------------------- phones */
+
+@media (max-width: 700px) {
+  .hud {
+    padding: 6px;
+    gap: 6px;
+  }
+  .topbar {
+    gap: 6px;
+    padding: 6px;
+  }
+  .topbar .logo {
+    display: none;
+  }
+  .topbar .turn {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  .stats-line {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 13px;
+  }
+  /* Rows of buttons scroll sideways rather than piling up over the map. */
+  .zoombar,
+  .topbar-actions {
+    display: flex;
+    flex-basis: 100%;
+    min-width: 0;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .zoombar::-webkit-scrollbar,
+  .topbar-actions::-webkit-scrollbar {
+    display: none;
+  }
+  .zoombar button,
+  .topbar-actions button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .zoombar button {
+    padding: 4px 9px;
+  }
+  .battle-hud .zoombar {
+    margin-right: 0;
+  }
+  .battle-hud .toggle {
+    font-size: 12px;
+  }
+  .battle-hud .topbar > .ghost {
+    margin-left: auto;
+  }
+
+  /* Hub: sightings and news make a sheet along the bottom; a picked card covers it. */
+  .hud-body > .hub-side {
+    left: 0;
+    width: auto;
+    top: auto;
+    max-height: 46%;
+  }
+  .sightings {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 8px 10px;
+  }
+  .news {
+    flex: 0 1 auto;
+    max-height: 16vh;
+    margin-top: 0;
+    padding: 6px 10px;
+  }
+  .srow {
+    padding: 6px;
+  }
+  .card-panel {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    max-height: 72%;
+    z-index: 1;
+  }
+
+  /* Battle: squad and log side by side up top; the unit panel and End turn stacked at the bottom. */
+  .squad {
+    width: calc(50% - 3px);
+    max-height: 24vh;
+    padding: 8px;
+  }
+  .squad-row {
+    grid-template-columns: 18px 1fr 36px 20px;
+    gap: 4px;
+    padding: 5px 4px;
+  }
+  .log {
+    width: calc(50% - 3px);
+    max-height: 24vh;
+    font-size: 11px;
+    padding: 8px;
+  }
+  .log .panel-title {
+    top: -8px;
+    margin: -8px -8px 4px;
+    padding: 6px 8px 4px;
+  }
+  .unit-panel {
+    position: static;
+    transform: none;
+    width: auto;
+    min-width: 0;
+    max-height: 38vh;
+    overflow: auto;
+    padding: 8px 10px;
+  }
+  .unit-head {
+    grid-template-columns: 28px 1fr auto;
+    gap: 6px;
+  }
+  .hpbar.big {
+    width: 90px;
+  }
+  .end-turn {
+    position: static;
+    align-self: flex-end;
+    padding: 9px 18px;
+    font-size: 15px;
+  }
+  .banner {
+    font-size: 24px;
+    white-space: nowrap;
+  }
+
+  .toasts {
+    bottom: auto;
+    top: 32%;
+    width: calc(100vw - 24px);
+  }
+  .toast {
+    text-align: center;
+  }
+
+  /* Dialogs fill the screen, with a close button in place of Esc. */
+  .modal,
+  .modal.wide {
+    width: calc(100vw - 12px);
+    max-height: calc(100dvh - 12px);
+    padding: 14px;
+  }
+  .modal-x {
+    display: block;
+    position: sticky;
+    top: -14px;
+    float: right;
+    z-index: 2;
+    margin: -10px -10px 0 6px;
+    padding: 2px 10px;
+    font-size: 22px;
+    line-height: 1.2;
+    background: #121722;
+  }
+  .title h1 {
+    font-size: 30px;
+    letter-spacing: 0.14em;
+  }
+  .help .tbl {
+    display: block;
+    overflow-x: auto;
+  }
+  .vrow {
+    grid-template-columns: 26px 1fr;
+  }
+  .vrow > :nth-child(n + 3) {
+    grid-column: 2;
+  }
+  .vnotes {
+    justify-content: flex-start;
+  }
+  .unequipped-label {
+    min-width: 0;
+  }
+  select.cb-assign {
+    max-width: 100%;
+  }
+  .coach {
+    max-height: 42vh;
+  }
+}
+
+/* Screens too short for the side panels at full height (a phone on its side). */
+@media (max-height: 500px) {
+  .topbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+    padding: 5px 8px;
+  }
+  .topbar > *,
+  .topbar-actions > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .topbar .logo {
+    display: none;
+  }
+  .topbar .turn {
+    min-width: 0;
+  }
+  .stats-line {
+    margin-right: 0;
+  }
+  .squad,
+  .log {
+    max-height: 34vh;
+  }
+  .news {
+    max-height: 22vh;
+  }
+  .unit-panel {
+    max-height: 45vh;
+    overflow: auto;
+  }
+  .coach {
+    max-height: calc(100vh - 24px);
   }
 }
