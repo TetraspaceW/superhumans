@@ -110,7 +110,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   the grid: a car covers 5 × 3 cells, an armoured car 7 × 3, a helicopter's rotor about 13 across, turned whichever way
   it faces. Nobody can stand under one, it can be hit anywhere along its body, and it only parks where all of it fits.
   Cars keep out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over
-  everything, but everyone hears them coming. Nobody can be hit inside a vehicle, or fight
+  everything, but everyone hears them coming. Up in the air they're over the rooftops too (`skyClear` in
+  `src/battle/nav.ts`): anyone out of doors can see one and shoot at it whatever buildings, trees, hedges or crags are
+  in between, and its crew see them, unless they're standing under a tree, which hides them from it but doesn't stop
+  a shot. Indoors the roof is in the way, so the line has to get out through a doorway or a hole in the walls, as a
+  line along the ground would; mist still hides it and a gale still blows shots off course. Nobody can be hit inside a vehicle, or fight
   from one: attacking gets you out first, and once the vehicle has moved you can only step out. Nobody gets in after
   acting that turn, so a parked car is no bunker to shoot from and duck back into. A wrecked vehicle
   throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day.
