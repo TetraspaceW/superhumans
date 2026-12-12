@@ -457,11 +457,11 @@ function along(f: Field, a: P, b: P, step: number, enough: number, hit: (x: numb
   return total;
 }
 
-/** Does the terrain hide b from someone at a? Crags block outright; mist does after a few metres. */
-export function groundBlocksSight(fields: readonly Field[], a: P, b: P): boolean {
+/** Does the terrain hide b from someone at a? Crags block outright, unless `rock` is false; mist does after a few metres. */
+export function groundBlocksSight(fields: readonly Field[], a: P, b: P, rock = true): boolean {
   for (const f of fields) {
     if (f.kind === 'crags') {
-      if (along(f, a, b, Math.max(0.5, cragSize(f) / 2), 0, (x, y) => rockAt(f, x, y)) > 0) return true;
+      if (rock && along(f, a, b, Math.max(0.5, cragSize(f) / 2), 0, (x, y) => rockAt(f, x, y)) > 0) return true;
     } else {
       const sight = FIELD_INFO[f.kind].sight;
       if (sight !== undefined && along(f, a, b, Math.max(0.5, f.r / 24), sight, (x, y) => inField(f, x, y)) > sight) return true;

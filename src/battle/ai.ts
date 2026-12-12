@@ -1,9 +1,9 @@
 import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  SAFE_EXIT, actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, mimicSource, running,
-  reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, speedOf, standError,
-  suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo,
+  SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut,
+  mimicSource, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist,
+  riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
 
@@ -249,12 +249,15 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   return null;
 }
 
-/** Where the unit should head when it has nothing to do in range, and whether an enemy is actually there. */
-function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
+/**
+ * Where the unit should head when it has nothing to do in range, whether an enemy is actually there, and whether
+ * that's an aircraft up in the air, which can be shot over the rooftops.
+ */
+function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean }) | null {
   const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
   if (enemies.length) {
     const t = enemies.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
-    return { x: t.x, y: t.y, visible: true };
+    return { x: t.x, y: t.y, visible: true, aloft: airborne(t) };
   }
   // Last known positions; once we're standing there and they're gone, forget them.
   const memory = b.lastSeen[u.team as Team];
@@ -301,7 +304,7 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   const range = a && goal.visible ? a.range : 1;
-  const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g));
+  const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g, goal.aloft));
   if (inPosition(u)) return [];
   const prof = moveProfile(u);
   // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
