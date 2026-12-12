@@ -1,5 +1,5 @@
-// The tutorial: a first cape who can fight, three people hired to back them up, a Thinker put on a case, a pair of
-// goggles, and a first fight that the simulator has played out with that squad and seen them win.
+// The tutorial: a first superhuman who can fight, three people hired to back them up, a Thinker put on a case, a pair
+// of goggles, and a first fight that the simulator has played out with that squad and seen them win.
 
 import { aiTurn, runUnit } from '../battle/ai';
 import { beginTurn, createBattle, type BattleSetup } from '../battle/rules';
@@ -37,7 +37,7 @@ export const railroaded = (c: Campaign): boolean => !!c.tutorial && c.tutorial.s
 /** What makes a good first fighter: one of these classes at this rating or better. */
 const FIGHTERS: PowerClass[] = ['Blaster', 'Brute', 'Striker'];
 export const FIRST_RATING = 4;
-/** How many people the tutorial has you hire to fight beside your cape, as well as a Thinker. */
+/** How many people the tutorial has you hire to fight beside your superhuman, as well as a Thinker. */
 export const HANDS = 2;
 /** What the tutorial has you buy. */
 export const GOGGLES = 'Thermal goggles';
@@ -45,15 +45,15 @@ export const GOGGLES = 'Thermal goggles';
 export interface Frontline {
   /** The Blaster, Brute or Striker power. */
   power: Power;
-  /** The Tinker, Breaker or Changer power it comes with, if it isn't the cape's own. */
+  /** The Tinker, Breaker or Changer power it comes with, if it isn't the superhuman's own. */
   via?: Power;
 }
 
 const fights = (p: Power): boolean => FIGHTERS.includes(p.cls) && p.rating >= FIRST_RATING;
 
 /**
- * What makes a cape a good first fighter: a Blaster, Brute or Striker 4 or better, their own, or from a gadget they
- * built, their breaker state or their changed form.
+ * What makes a superhuman a good first fighter: a Blaster, Brute or Striker 4 or better, their own, or from a gadget
+ * they built, their breaker state or their changed form.
  */
 export function frontline(h: Hero): Frontline | null {
   const own = h.powers.find(fights);
@@ -68,7 +68,7 @@ export function frontline(h: Hero): Frontline | null {
 
 const gadgets = (h: Hero): number => h.powers.reduce((n, p) => n + (p.cls === 'Tinker' ? (p.sub?.length ?? 0) : 0), 0);
 
-/** A cape the tutorial recommends: a good first fighter, with a hand free for the goggles. */
+/** A superhuman the tutorial recommends: a good first fighter, with a hand free for the goggles. */
 export const recommended = (h: Hero): boolean => !!frontline(h) && gadgets(h) < MAX_KIT;
 
 /** A Tinker who fights with a gadget keeps just that one, so they have a hand free for the goggles. */
@@ -78,7 +78,7 @@ function oneGadget(h: Hero): Hero {
   return h;
 }
 
-/** A cape who can fight: classes that can, tried until one comes out at rating 4 or better. */
+/** A superhuman who can fight: classes that can, tried until one comes out at rating 4 or better. */
 function firstFighter(rng: Rng): Hero {
   const classes: PowerClass[] = [...FIGHTERS, ...FIGHTERS, 'Tinker', 'Breaker', 'Changer'];
   let h = oneGadget(generateHero(rng, FIRST_RATING, { cls: rng.pick(classes) }));
@@ -86,7 +86,7 @@ function firstFighter(rng: Rng): Hero {
   return h;
 }
 
-/** The first capes to choose from, at least one of them a cape the tutorial can recommend. */
+/** The first superhumans to choose from, at least one of them a superhuman the tutorial can recommend. */
 export function tutorialStarters(c: Campaign): Hero[] {
   const choices = starterChoices(c).map(oneGadget);
   if (!choices.some(recommended)) {
@@ -125,8 +125,8 @@ export function tutorialHires(c: Campaign): string[] {
   return picks;
 }
 
-/** The cape you started with. */
-export const firstCape = (c: Campaign): Hero | undefined => c.roster.find((h) => !h.mook);
+/** The superhuman you started with. */
+export const firstSuperhuman = (c: Campaign): Hero | undefined => c.roster.find((h) => !h.mook);
 
 /** The one you hired to be your Thinker: whoever is on a case, or else the one the tutorial recommended, or else the first. */
 export function hiredThinker(c: Campaign): Hero | undefined {
@@ -197,12 +197,12 @@ const goggled = (c: Campaign, h: Hero): boolean => kitFor(c, h.id).some((g) => g
 /** Is anyone in the squad that would deploy today wearing goggles? */
 export const squadGoggled = (c: Campaign): boolean => defaultSquad(c).some((h) => goggled(c, h));
 
-/** Who the goggles are for: whoever has them on already, or else the cape, unless their hands are full of gadgets. */
+/** Who the goggles are for: whoever has them on already, or else the superhuman, unless their hands are full of gadgets. */
 export function gogglesFor(c: Campaign): Hero | undefined {
   const squad = defaultSquad(c);
-  const cape = firstCape(c);
+  const superhuman = firstSuperhuman(c);
   const free = (h: Hero) => kitFor(c, h.id).length < MAX_KIT;
-  return squad.find((h) => goggled(c, h)) ?? (cape && squad.includes(cape) && free(cape) ? cape : squad.find(free));
+  return squad.find((h) => goggled(c, h)) ?? (superhuman && squad.includes(superhuman) && free(superhuman) ? superhuman : squad.find(free));
 }
 
 /**
@@ -252,8 +252,8 @@ export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
     crime: crime.text, act: crime.id, civilians,
     threat: { name: '', tier: 0, members: [], reward: 0, desc: `Reported ${crime.text} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.` },
   };
-  let cape = generateHero(rng, 3);
-  for (let i = 0; i < 5 && nameTaken(c, cape.name); i++) cape = generateHero(rng, 3);
+  let superhuman = generateHero(rng, 3);
+  for (let i = 0; i < 5 && nameTaken(c, superhuman.name); i++) superhuman = generateHero(rng, 3);
   const goons = (n: number, rating: number) => Array.from({ length: n }, () => generateMook(rng, rating));
   const player = squadKit(c, wearer);
   return {
@@ -268,7 +268,7 @@ export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
         scene: battleScene(sighting),
         rides: defaultRides(c, player.length),
       },
-      crews: [[cape, ...goons(2, 3)], [cape, ...goons(1, 3)], goons(3, 3), goons(2, 3), goons(3, 2), goons(2, 2), goons(1, 2)],
+      crews: [[superhuman, ...goons(2, 3)], [superhuman, ...goons(1, 3)], goons(3, 3), goons(2, 3), goons(3, 2), goons(2, 2), goons(1, 2)],
       seeds: Array.from({ length: TRIALS }, (_, i) => hashStr(`${sighting.id}:first fight:${i}`)),
     },
   };
@@ -292,7 +292,7 @@ function squadWins(b: Battle, oneByOne: boolean, turns = 20): boolean {
 }
 
 /**
- * How many times each crew is played out: every seed both ways round, since a cape who's fragile until they've
+ * How many times each crew is played out: every seed both ways round, since a superhuman who's fragile until they've
  * transformed can win one way and lose the other, and whoever's playing it might do things in either order.
  */
 export const playouts = (t: Trial): number => t.seeds.length * 2;
@@ -329,14 +329,14 @@ export function judgeCrews(t: Trial): number {
 export function layOnFirstFight(c: Campaign, ff: FirstFight, crew: number): ThreatSighting {
   const { sighting: s, faction: f } = ff;
   const members = ff.trial.crews[crew];
-  const capes = members.filter((m) => !m.mook);
-  for (const hero of capes) {
+  const superhumans = members.filter((m) => !m.mook);
+  for (const hero of superhumans) {
     c.villains.push({ hero, factionId: f?.id, notoriety: 0, beaten: 0, known: [], x: s.x, y: s.y });
-    if (f) news(c, `A new cape, ${hero.name}, has been seen running with the ${f.name}.`, 'info', f);
+    if (f) news(c, `A new superhuman, ${hero.name}, has been seen running with the ${f.name}.`, 'info', f);
   }
   const tier = Math.max(...members.map(heroTier));
   Object.assign(s.threat, {
-    name: crewName(capes[0] ?? null, f, members.length, ', gone rogue'), tier, members, reward: threatReward(campaignRng(c), tier, f?.notoriety ?? 0),
+    name: crewName(superhumans[0] ?? null, f, members.length, ', gone rogue'), tier, members, reward: threatReward(campaignRng(c), tier, f?.notoriety ?? 0),
   });
   c.sightings.push(s);
   if (c.tutorial) Object.assign(c.tutorial, { jobId: s.id, seed: ff.trial.seeds[0] });

@@ -53,7 +53,7 @@ export const ORG_TRAITS: Record<OrgTraitId, OrgTraitInfo> = {
     id: 'pipeline',
     name: 'Prison Pipeline',
     short: 'Coordinated breakouts',
-    desc: 'Springs captured wing bosses and key capes out of custody.',
+    desc: 'Springs captured wing bosses and key superhumans out of custody.',
   },
   contractors: {
     id: 'contractors',
@@ -83,7 +83,7 @@ export const ORG_TRAITS: Record<OrgTraitId, OrgTraitInfo> = {
     id: 'zealous',
     name: 'Hardliners',
     short: 'Fierce internal discipline',
-    desc: 'Wing capes rarely flip sides and defend their strongholds fanatically.',
+    desc: 'Wing superhumans rarely flip sides and defend their strongholds fanatically.',
   },
 };
 
@@ -306,7 +306,7 @@ export function assignLead(c: Campaign, leadId: string, heroId: string | undefin
   }
   const hero = c.roster.find((h) => h.id === heroId);
   if (!hero) return false;
-  // Laid-up capes can't work a lead; also free them from any other lead first.
+  // Laid-up superhumans can't work a lead; also free them from any other lead first.
   if ((hero.outUntil ?? 0) > c.day) return false;
   for (const other of arc.leads) if (other.assignedHeroId === heroId) other.assignedHeroId = undefined;
   lead.assignedHeroId = heroId;
@@ -383,7 +383,7 @@ export function brokenWingCount(org: Organization): number {
   return org.wings.filter((w) => w.status === 'broken').length;
 }
 
-/** Check if an active wing still exists as a live Faction; if all its capes vanished, mark broken. */
+/** Check if an active wing still exists as a live Faction; if all its superhumans vanished, mark broken. */
 function syncWings(c: Campaign): void {
   const arc = c.arc;
   if (!arc || arc.phase !== 'active') return;
@@ -549,7 +549,7 @@ export function arcThreatTier(c: Campaign, rng: Rng): number {
   ]);
 }
 
-/** Recruit tier for a newly spotted cape: guided by the arc's band, plus affordable low-tier street rookies. */
+/** Recruit tier for a newly spotted superhuman: guided by the arc's band, plus affordable low-tier street rookies. */
 export function arcRecruitTier(c: Campaign, rng: Rng): number {
   const band = c.arc?.band ?? eraBand(1);
   if (band.minTier > 3 && rng.chance(0.28)) {
@@ -751,10 +751,10 @@ export function maybeDropLeadFromBattle(
 
   // 3. Normal street crime pulled by an independent gang or solo rogue:
   //    can drop a Contractors twist, a Mastermind trace if ready, or a False Positive!
-  const soloCapes = captured.filter((v) => !v.factionId);
-  if (hasTrait(org, 'contractors') && soloCapes.length && rng.chance(0.45)) {
+  const soloSuperhumans = captured.filter((v) => !v.factionId);
+  if (hasTrait(org, 'contractors') && soloSuperhumans.length && rng.chance(0.45)) {
     const targetWing = org.wings.find((w) => w.status !== 'broken');
-    const contractor = soloCapes[0];
+    const contractor = soloSuperhumans[0];
     if (!org.contractorIds.includes(contractor.hero.id)) org.contractorIds.push(contractor.hero.id);
     return makeLead(c, rng, {
       kind: 'twist-link',
@@ -1393,7 +1393,7 @@ function mastermindPushback(c: Campaign, rng: Rng): void {
   const band = arc.band;
   const busy = onJob(c);
 
-  // Prison Pipeline: coordinate a breakout for a jailed wing cape!
+  // Prison Pipeline: coordinate a breakout for a jailed wing superhuman!
   if (hasTrait(org, 'pipeline')) {
     const jailed = org.wings
       .flatMap((w) => {

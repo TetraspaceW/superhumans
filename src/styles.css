@@ -938,7 +938,7 @@ select.equip {
   }
 }
 
-/* A cape's condition: laid up, wounded, in custody, busy. */
+/* A superhuman's condition: laid up, wounded, in custody, busy. */
 .cond {
   font-size: 11px;
   font-weight: 600;
@@ -1068,6 +1068,57 @@ select.equip {
   font-family: var(--cjk);
   font-size: 16px;
   white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- saved games */
+
+input[type='text'] {
+  font: inherit;
+  color: var(--text);
+  background: #0c1018;
+  border: 1px solid #2f3b50;
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+input[type='text']:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.slot-new {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.slot-new input {
+  flex: 1;
+  min-width: 0;
+}
+.slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.slot-main {
+  flex: 1;
+  min-width: 0;
+}
+.slot-main > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot-acts {
+  display: flex;
+  gap: 6px;
 }
 
 /* ---------------------------------------------------------------- toasts */
@@ -1713,7 +1764,7 @@ select.cb-assign {
   }
 }
 
-/* What the tutorial counsels: hires, a cape, the goggles. */
+/* What the tutorial counsels: hires, a superhuman, the goggles. */
 .recommended {
   position: relative;
   outline: 2px solid var(--gold);

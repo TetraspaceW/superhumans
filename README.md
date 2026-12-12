@@ -1,7 +1,7 @@
 # Superhumans
 
-Find capes around a procedurally generated city, recruit them, and fight turn-based battles on a grid that zooms
-from **1 m** (two capes side by side) up through 10 m, 100 m, 1 km, 10 km to the whole **100 km** region.
+Find superhumans around a procedurally generated city, recruit them, and fight turn-based battles on a grid that zooms
+from **1 m** (two superhumans side by side) up through 10 m, 100 m, 1 km, 10 km to the whole **100 km** region.
 
 ## Run
 
@@ -53,9 +53,13 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Toppling an organisation triggers a power
   vacuum and shifts the balance of power, escalating across the city's scale while keeping lower-tier street jobs and
   recruits alive.
-- **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone (capes and
-  hired humans alike) drains renown every day scaled by rating. If reputation runs dry, members walk out and return to
-  the city — you can always run a smaller outfit against lesser foes and rebuild.
+- **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone
+  (superhumans and hired humans alike) drains renown every day scaled by rating. If reputation runs dry, members walk
+  out and return to the city — you can always run a smaller outfit against lesser foes and rebuild.
+- **Saves** (`src/campaign/slots.ts`, `src/ui/saves.ts`): the game in progress autosaves to localStorage. Save / load
+  copies it into named slots, as many as you like, kept in IndexedDB: a save runs to tens of kilobytes, and
+  localStorage's 5 MB would only hold a hundred or so. Loading a slot runs it through `parseSave`, so old slots are
+  upgraded like the autosave.
 - **Crime scenes** (`src/campaign/scenes.ts`, `CRIMES` in `src/core/generate.ts`): every job happens somewhere that
   suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
   waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the
@@ -70,18 +74,18 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Brute 3–4. That gives them a Brute's HP and melee, but they run instead of leaping and use the doors.
 - **Equipment** (`GEAR` in `src/core/generate.ts`, the kit section of `src/campaign/state.ts`): guns, grenades, body
   armour and goggles are bought, not built, so unlike a Tinker's gadgets they aren't tied to anyone; people you hire
-  bring their own. Anyone can carry equipment, capes included. It is rated like a power (a shock-rifle is a Thunder
-  Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries up to
-  two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
+  bring their own. Anyone can carry equipment, superhumans included. It is rated like a power (a shock-rifle is a
+  Thunder Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries
+  up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
 - **Vehicles** (`VEHICLES` in `src/core/vehicles.ts`, the garage in `src/campaign/state.ts`): a round lasts about 4 s,
   the time it takes an ordinary human to run 25 m flat out, so vehicles go at their real speeds: a car does 100 m a round
-  (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so capes with real
-  movement powers soon leave them behind. You start with a car and buy the rest in the Garage (motorbike, interceptor,
-  helicopter, VTOL jet), and the squad arrives in whichever you take. Vehicles take up their real size on the grid: a
-  car covers 5 × 3 cells, an armoured car 7 × 3, a helicopter's rotor about 13 across, turned whichever way it faces.
-  Nobody can stand under one, it can be hit anywhere along its body, and it only parks where all of it fits. Cars keep
-  out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over everything, but
-  everyone hears them coming. Nobody can be hit inside a vehicle, or fight
+  (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so superhumans
+  with real movement powers soon leave them behind. You start with a car and buy the rest in the Garage (motorbike,
+  interceptor, helicopter, VTOL jet), and the squad arrives in whichever you take. Vehicles take up their real size on
+  the grid: a car covers 5 × 3 cells, an armoured car 7 × 3, a helicopter's rotor about 13 across, turned whichever way
+  it faces. Nobody can stand under one, it can be hit anywhere along its body, and it only parks where all of it fits.
+  Cars keep out of buildings, need a road as wide as they are, and go at half speed off it; aircraft fly over
+  everything, but everyone hears them coming. Nobody can be hit inside a vehicle, or fight
   from one: attacking gets you out first, and once the vehicle has moved you can only step out. Nobody gets in after
   acting that turn, so a parked car is no bunker to shoot from and duck back into. A wrecked vehicle
   throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day.
@@ -107,7 +111,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   guard and driver are locked inside a dented armoured car that the crew keep attacking until they notice you; once
   nobody is standing over it, the driver gets it out of there.
 - **Aftermath** (`src/campaign/aftermath.ts`, `src/campaign/damage.ts`): nothing resets after a fight, win or lose.
-  Capes keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
+  Superhumans keep their wounds and heal 25% a day; anyone who went down is laid up for a few days. Win and the villains
   you beat go into custody; lose or retreat and the ones who went down are carried off to recover while the rest stay
   on the job, still hurt. Every structural hit and crater is kept with the day it happened and shows on the city map
   and in later battles nearby. The city repairs it over time: each hit's force fades linearly over 2 + 4·log₁₀(1 + r)
@@ -115,21 +119,21 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 
 - **Tutorial** (`src/campaign/tutorial.ts`, `src/ui/tutorial.ts`): Tutorial on the title screen starts a new city with a
   coach beside whatever's on screen, ticking off each step and making the button to press next glow, so you learn where
-  they are: choosing a first cape (at least one of the three is a Blaster, Brute or Striker 4 or better, their own or from
-  a Tinker's one gadget, breaker state or changed form, and the coach says what that rating does), hiring a private
-  investigator and two people trained to tier 3, putting the investigator on a gang from the Caseboard, buying thermal
-  goggles for the cape, and a first fight. That's a turf war on the investigated gang's patch against the toughest of
-  seven crews (a tier-3 cape and two goons, down to a single thug) the squad beats in all eight playouts, whoever goes
-  down along the way: four battle seeds, with the squad's AI taking its turns all at once and one at a time, since a cape
-  who has to transform first can win one way and lose the other. They're played out on a pool of web workers as soon as
-  the goggles are on, and the real fight starts from the first seed. During it the coach explains driving there, then
-  attacking. Until that fight it only lets you click what it counsels: the coach, whatever is glowing, the recommended
-  capes and hires, and whatever closes a dialog. Everything else is dimmed and shakes the coach if clicked, only the
-  first fight's marker can be picked on the map, the Investigate… menu offers only the Thinker, and the goggles' menu
-  only whoever the coach names. The fight itself is yours. The tutorial can't get stuck: whoever you hire besides the
-  Thinker counts as a fighter, anyone it still needs is put back on the hire board, recommended, if they've gone, and if
-  you can't afford to finish (in a city from before it locked everything else) your backers make up the difference,
-  plus a day's upkeep.
+  they are: choosing a first superhuman (at least one of the three is a Blaster, Brute or Striker 4 or better, their own
+  or from a Tinker's one gadget, breaker state or changed form, and the coach says what that rating does), hiring a
+  private investigator and two people trained to tier 3, putting the investigator on a gang from the Caseboard, buying
+  thermal goggles for the superhuman, and a first fight. That's a turf war on the investigated gang's patch against the
+  toughest of seven crews (a tier-3 superhuman and two goons, down to a single thug) the squad beats in all eight
+  playouts, whoever goes down along the way: four battle seeds, with the squad's AI taking its turns all at once and one
+  at a time, since a superhuman who has to transform first can win one way and lose the other. They're played out on a
+  pool of web workers as soon as the goggles are on, and the real fight starts from the first seed. During it the coach
+  explains driving there, then attacking. Until that fight it only lets you click what it counsels: the coach, whatever
+  is glowing, the recommended superhumans and hires, and whatever closes a dialog. Everything else is dimmed and shakes
+  the coach if clicked, only the first fight's marker can be picked on the map, the Investigate… menu offers only the
+  Thinker, and the goggles' menu only whoever the coach names. The fight itself is yours. The tutorial can't get stuck:
+  whoever you hire besides the Thinker counts as a fighter, anyone it still needs is put back on the hire board,
+  recommended, if they've gone, and if you can't afford to finish (in a city from before it locked everything else)
+  your backers make up the difference, plus a day's upkeep.
 
 ## Dev scripts
 
@@ -142,5 +146,5 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   missed and how much dearer they are than the cheapest (slow).
 - `bun scripts/tutorial-fights.ts 8` — play the tutorial through for 8 cities as it counsels and print the first fight it
   lays on for each, and how long choosing it took (one thread; the game uses several).
-- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy|tutorial` — drive the dev server in headless Chrome (needs
+- `npm run playtest -- tour|punch|battle|play|ui|buildings|underworld|ruins|hire|heist|convoy|tutorial|saves` — drive the dev server in headless Chrome (needs
   `/usr/bin/google-chrome` or `CHROME=...`) and save screenshots to `/tmp/sh-shots/`.

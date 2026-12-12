@@ -1,6 +1,6 @@
 // Vehicles get a squad to the fight. A combat round is only a few seconds long (an ordinary human running flat out
 // covers 25 m in one), so vehicles go at their real speeds: a car on city streets does four times what a runner
-// does, a helicopter ten times, a VTOL jet forty. That's somewhere between a Mover 2 and a Mover 5: capes with
+// does, a helicopter ten times, a VTOL jet forty. That's somewhere between a Mover 2 and a Mover 5: superhumans with
 // real movement powers soon leave all of them behind.
 //
 // They also handle like the real thing (see battle/drive.ts). Nothing gets up to top speed in one round, or stops

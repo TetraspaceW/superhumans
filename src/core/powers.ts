@@ -38,14 +38,14 @@ export interface Power {
 export interface ClassInfo {
   symbol: string;
   summary: string;
-  words: string[]; // used for cape names
+  words: string[]; // used for superhuman names
 }
 
 export const CLASS_INFO: Record<PowerClass, ClassInfo> = {
   Mover: { symbol: '➤', summary: 'Movement: range per turn grows enormously with rating. Also helps dodge.', words: ['Dash', 'Stride', 'Skip', 'Drift', 'Rush', 'Blink', 'Runner', 'Jet', 'Flicker'] },
   Shaker: { symbol: '◎', summary: 'Area attack: hits everything in a square zone, friend or foe.', words: ['Storm', 'Field', 'Quake', 'Front', 'Tide', 'Zone', 'Fall', 'Burst'] },
   Brute: { symbol: '■', summary: 'Durability (HP) and a heavy melee smash. Grants some leaping movement.', words: ['Anvil', 'Ram', 'Titan', 'Hulk', 'Juggernaut', 'Brick', 'Bruiser', 'Maul'] },
-  Breaker: { symbol: '◈', summary: 'Enter a breaker state (costs the action) that appends extra powers.', words: ['Shift', 'Phase', 'Flux', 'Ghost', 'State', 'Veil', 'Wraith'] },
+  Breaker: { symbol: '◈', summary: 'Enter a breaker state (costs the action) that appends extra powers. Nothing can knock them back while in it.', words: ['Shift', 'Phase', 'Flux', 'Ghost', 'State', 'Veil', 'Wraith'] },
   Master: { symbol: '♛', summary: 'Summons minions that fight under your command.', words: ['Lord', 'Herder', 'Puppeteer', 'Caller', 'Shepherd', 'Monarch', 'Warden'] },
   Tinker: { symbol: '⚙', summary: 'Builds gadgets (powers that can be equipped on any teammate) and deploys turrets.', words: ['Smith', 'Wright', 'Gear', 'Forge', 'Works', 'Engine', 'Rig'] },
   Blaster: { symbol: '✦', summary: 'Ranged attack. Range grows enormously with rating.', words: ['Lance', 'Shot', 'Bolt', 'Ray', 'Volley', 'Arrow', 'Flare', 'Gunner'] },

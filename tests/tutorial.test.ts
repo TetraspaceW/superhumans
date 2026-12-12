@@ -5,14 +5,14 @@ import {
   populateCity, type Campaign,
 } from '../src/campaign/state';
 import {
-  GOGGLES, HANDS, backTutorial, crewFrom, firstCape, frontline, gogglesFor, hiredHands, hiredThinker, judgeCrews, layOnFirstFight,
+  GOGGLES, HANDS, backTutorial, crewFrom, firstSuperhuman, frontline, gogglesFor, hiredHands, hiredThinker, judgeCrews, layOnFirstFight,
   planFirstFight, playouts, recommended, squadGoggled, squadKit, stillToPay, stockTutorialBoard, thinks, trialWon, tutorialHires,
   tutorialStarters,
 } from '../src/campaign/tutorial';
 import { GEAR, gearCost, gearKind, generateHuman, heroTier } from '../src/core/generate';
 import { makeRng } from '../src/core/rng';
 
-/** A city at the start of the tutorial's second step: the recommended cape chosen, the hire board up. */
+/** A city at the start of the tutorial's second step: the recommended superhuman chosen, the hire board up. */
 function begun(seed: number): Campaign {
   const c = newCampaign(seed);
   c.tutorial = { step: 'hero', hires: [] };
@@ -23,7 +23,7 @@ function begun(seed: number): Campaign {
 }
 
 describe('tutorial', () => {
-  it('always offers a first cape who fights at 4 or better and has a hand free for the goggles', () => {
+  it('always offers a first superhuman who fights at 4 or better and has a hand free for the goggles', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const c = newCampaign(seed);
       const choices = tutorialStarters(c);
@@ -92,7 +92,7 @@ describe('tutorial', () => {
       expect(hiredThinker(c)).toBeDefined();
       expect(hiredHands(c).length).toBeGreaterThanOrEqual(HANDS);
       if (!c.gear.some((g) => g.gear === GOGGLES)) expect(buyGear(c, GOGGLES), `city ${seed}: can afford the goggles`).not.toBeNull();
-      expect(firstCape(c), `city ${seed}: the cape is still on the team`).toBeDefined();
+      expect(firstSuperhuman(c), `city ${seed}: the superhuman is still on the team`).toBeDefined();
     }
   });
 
@@ -101,7 +101,7 @@ describe('tutorial', () => {
     for (const id of c.tutorial!.hires) hireHuman(c, c.forHire.find((x) => x.hero.id === id)!);
     startFactionInvestigation(c, campaignRng(c), c.factions[0].id, hiredThinker(c)!.id);
     const wearer = gogglesFor(c)!;
-    expect(wearer).toBe(firstCape(c));
+    expect(wearer).toBe(firstSuperhuman(c));
     // What each of them carries, by what it is and what it does.
     const carried = (squad: ReturnType<typeof squadKit>) =>
       squad.map(({ hero, kit }) => [hero.id, kit.map((g) => [g.gear ?? g.id, g.cls, g.rating, g.element, g.mundane])]);
@@ -144,17 +144,17 @@ describe('tutorial', () => {
     expect(hiredThinker(c)).toBeDefined();
     expect(hiredHands(c)).toHaveLength(2);
     startFactionInvestigation(c, campaignRng(c), c.factions[0].id, hiredThinker(c)!.id);
-    const cape = c.roster[0];
+    const superhuman = c.roster[0];
     const goggles = buyGear(c, GOGGLES)!;
-    expect(canCarry(c, cape.id, goggles)).toBe(true);
-    c.equip[goggles.id] = cape.id;
+    expect(canCarry(c, superhuman.id, goggles)).toBe(true);
+    c.equip[goggles.id] = superhuman.id;
     expect(squadGoggled(c)).toBe(true);
-    // The Thinker stays at HQ on the case: the cape and the two fighters go.
-    expect(defaultSquad(c).map((h) => h.id).sort()).toEqual([cape, ...hiredHands(c)].map((h) => h.id).sort());
+    // The Thinker stays at HQ on the case: the superhuman and the two fighters go.
+    expect(defaultSquad(c).map((h) => h.id).sort()).toEqual([superhuman, ...hiredHands(c)].map((h) => h.id).sort());
 
     const ff = planFirstFight(c);
     expect(ff.trial.setup.player.map((p) => p.hero)).toEqual(defaultSquad(c));
-    expect(ff.trial.setup.player[0].kit).toEqual(kitFor(c, cape.id));
+    expect(ff.trial.setup.player[0].kit).toEqual(kitFor(c, superhuman.id));
     const crew = judgeCrews(ff.trial);
     expect(playouts(ff.trial)).toBe(2 * ff.trial.seeds.length);
     // The seed the real fight uses, both ways round.
