@@ -51,14 +51,11 @@ function fighting(p: Power): string {
 const viaNote = (via?: Power): string =>
   !via ? '' : via.cls === 'Tinker' ? ' (a gadget they built)' : via.cls === 'Breaker' ? ' (in breaker state, which takes an action to go into)' : ' (once changed, which takes an action)';
 
-/** What a rating means, as the rating scale puts it. */
-const scale = (r: number): string => `"${RATING_LABELS[r]}" on the rating scale`;
-
 /** Why the tutorial recommends a cape: what their fighting rating does. Null if it doesn't. */
 export function firstCapeNote(hero: Hero): string | null {
   const f = frontline(hero);
   if (!f || !recommended(hero)) return null;
-  return `${f.power.cls} ${f.power.rating}${viaNote(f.via)}: ${fighting(f.power)}. A ${f.power.rating} is ${scale(f.power.rating)}.`;
+  return `${f.power.cls} ${f.power.rating}${viaNote(f.via)}: ${fighting(f.power)}.`;
 }
 
 /**
