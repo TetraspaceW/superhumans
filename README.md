@@ -34,6 +34,16 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Movers dodge 6% of attacks a rating and Thinkers 3% (up to 60%). A shot fired from half its range or more gives
   the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
   what is, for it, close quarters (within a seventieth of its range) never misses.
+- **AI** (`src/battle/ai.ts`): the villains, and anyone on your side you put on Auto, fight to win. A wound doesn't make
+  anyone hit softer, only putting them down does, so they go for whoever does the most harm for the share of their
+  health a hit takes, counting the minions and turrets that go down with them. Analyze, Suppress and Empower are
+  worth what the others get out of them (an exposed target turned from hurt to down, a Brute softened up), and
+  whoever has them goes first. They hit and run: whatever's left of the move after acting goes on getting out of
+  reach of anyone who could hit back, further off than they can come or behind a building from a Blaster, while
+  keeping someone in reach for next turn. Closing in, they stop short of where a foe could strike first if they
+  can still strike from there next turn, for two turns at most. Anyone who can outrun the car gets out and runs as soon
+  as it stops; everyone else gets out once it's taken them as far as it's going, or stops getting them there faster
+  than their own feet would.
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m wall ring, doors and a walkable interior, generated from the same functions the renderer
   draws. Walkers path around walls (A* on the 1 m grid) or in through doors; Movers fly over; Brutes and Breakers in
@@ -138,6 +148,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 ## Dev scripts
 
 - `npm run sim -- 300 9` — simulate AI-vs-AI battles, print balance stats and one battle log.
+- `bun scripts/ai-duel.ts mistress 400` — fight the sim's battles with the AI in the working tree against the AI at a
+  git ref, each seed three ways (old v old, old v new, new v old), and count the fights the change turns round.
+  `SCENE=1` fights them at crime scenes with the squad arriving by car; `SHOW=seed` prints one battle each way.
 - `bun scripts/chronicle.ts 120 1` — run the underworld for 120 days with nobody fighting back and print the news,
   the gangs and the cast.
 - `npm run terrain-preview -- /tmp/out` — render terrain PNGs at several zoom levels.
