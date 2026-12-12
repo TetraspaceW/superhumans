@@ -1,6 +1,7 @@
 // Pits the AI in the working tree against the AI at a git ref, on the same battles as sim.ts, to tell whether a
 // change to the AI makes it win more. Each seed is fought three ways: the old AI on both sides, the new AI for the
-// villains only, and the new AI for the heroes only. JOBS=n splits the seeds over n processes (default 6).
+// villains only, and the new AI for the heroes only. JOBS=n splits the seeds over n processes (default 6); SHOW=seed
+// prints that battle's log each way instead.
 // bun scripts/ai-duel.ts [ref = HEAD] [battles = 200] [first seed = 1]
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRng } from '../src/core/rng';
 import { generateHero, generateThreat } from '../src/core/generate';
+import { powerTitle } from '../src/core/powers';
 import * as now from '../src/battle/ai';
 import { beginTurn, createBattle, hpOf, unitStats } from '../src/battle/rules';
 import type { Battle, Team } from '../src/battle/types';
@@ -51,7 +53,7 @@ async function oldAi(): Promise<Ai> {
   }
 }
 
-function fight(seed: number, heroes: Ai, villains: Ai, time: number[]): Outcome {
+function fight(seed: number, heroes: Ai, villains: Ai, time: number[], show?: (b: Battle) => void): Outcome {
   const rng = makeRng(seed * 77);
   const tier = 1 + (seed % 10);
   const player = Array.from({ length: rng.int(2, 4) }, () => ({ hero: generateHero(rng, tier) }));
@@ -60,12 +62,14 @@ function fight(seed: number, heroes: Ai, villains: Ai, time: number[]): Outcome 
   const start = b.units.map((u) => hpOf(u));
   while (b.winner === null && b.turn < 80) {
     const ai = b.active === 0 ? heroes : villains;
+    if (show) b.log.push(`== turn ${b.turn}, ${b.active === 0 ? 'heroes' : 'villains'}`);
     const t0 = performance.now();
     for (const _ of ai.aiTurn(b, b.active)) { /* drain */ }
     time[b.active] += performance.now() - t0;
     if (b.winner !== null) break;
     beginTurn(b, b.active === 0 ? 1 : 0);
   }
+  show?.(b);
   let had = 0;
   let has = 0;
   b.units.forEach((u, i) => {
@@ -138,17 +142,29 @@ function report({ outcomes, times }: Results): void {
   for (const [i, side] of [[1, 1], [2, 0]] as const) {
     const flips = (s: number) => (outcomes[i][s].winner === side ? 1 : 0) - (base[s].winner === side ? 1 : 0);
     const seeds = base.map((_, s) => s);
-    const gained = seeds.filter((s) => flips(s) > 0).length;
-    const lost = seeds.filter((s) => flips(s) < 0).length;
+    const gained = seeds.filter((s) => flips(s) > 0).map((s) => first + s);
+    const lost = seeds.filter((s) => flips(s) < 0).map((s) => first + s);
+    const net = gained.length - lost.length;
     const tiers = Array.from({ length: 10 }, (_, t) => seeds.filter((s) => (first + s) % 10 === t).reduce((n, s) => n + flips(s), 0));
     console.log(
-      `${CONFIGS[i]}: the new AI wins ${gained} fights the old one lost, and loses ${lost} it won (net ${gained - lost >= 0 ? '+' : ''}${gained - lost});` +
+      `${CONFIGS[i]}: the new AI wins ${gained.length} fights the old one lost, and loses ${lost.length} it won (net ${net >= 0 ? '+' : ''}${net});` +
         ` by tier 1–10: ${tiers.map((n) => (n > 0 ? `+${n}` : `${n}`)).join(' ')}`,
     );
+    console.log(`  won: ${gained.join(' ') || '-'}\n  lost: ${lost.join(' ') || '-'}`);
   }
 }
 
-if (child) {
+if (process.env.SHOW) {
+  const seed = Number(process.env.SHOW);
+  const was = await oldAi();
+  ([[was, was], [was, now], [now, was]] as [Ai, Ai][]).forEach(([h, v], i) =>
+    fight(seed, h, v, [0, 0], (b) => {
+      console.log(`--- seed ${seed}, ${CONFIGS[i]}: ${b.winner === null ? 'nobody' : b.winner === 0 ? 'the heroes' : 'the villains'} win on turn ${b.turn}`);
+      if (i === 0) for (const u of b.units) console.log(`  [${u.team}] ${u.name} (${u.kind}): ${u.powers.map(powerTitle).join(', ')}`);
+      console.log(b.log.map((l) => `  ${l}`).join('\n'));
+    }),
+  );
+} else if (child) {
   const r = await fightAll(first, N, () => process.stderr.write('+'));
   process.stdout.write(JSON.stringify(r));
 } else if (JOBS > 1 && N > 1) {

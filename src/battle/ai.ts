@@ -1,10 +1,11 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, evasion, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
-  moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
+  actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, reachDist as gap, structureHit,
+  hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, standError, suppressAmount, trumpAffected, unitById,
+  unitStats, visibleTo,
 } from './rules';
-import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
+import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
 
 export interface Plan {
   action?: ActionDef;
@@ -66,6 +67,16 @@ function weigh(b: Battle, foes: Unit[]): Map<Unit, number> {
   return new Map(foes.map((t) => [t, top > 0 ? 0.25 + (0.75 * threat.get(t)!) / top : 1]));
 }
 
+/** Work something out as if `u` had status `s`. */
+function under<T>(u: Unit, s: Status, f: () => T): T {
+  u.statuses.push(s);
+  try {
+    return f();
+  } finally {
+    u.statuses.pop();
+  }
+}
+
 /** How much the AI wants to deal `exp` damage to `t`, which matters `w` much (see weigh), with `hp` left. */
 function hitValue(t: Unit, exp: number, w: number, hp = hpOf(t)): number {
   hp = Math.max(1, hp);
@@ -82,6 +93,44 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   // Anyone else hit (a bystander, a teammate, someone out of sight) counts in full, less if they're fodder.
   const weight = (t: Unit) => weights.get(t) ?? (fodder(t) ? 0.6 : 1);
   const value = (t: Unit, exp: number) => hitValue(t, exp, weight(t));
+  /** Attacks `o` could make this turn (if it has yet to act) or next. */
+  const strikes = (o: Unit, now: boolean, f: (a: ActionDef, move: number) => void) => {
+    if (now && (o === u || o.acted)) return;
+    const move = now ? moveBudget(b, o) : unitStats(o).move;
+    for (const a of actionsFor(b, o)) if (isAttack(a)) f(a, move);
+  };
+  /** What the rest of the side could do to `t`: each one's hardest hit that reaches it. */
+  const followUp = (t: Unit, now: boolean): number => {
+    let sum = 0;
+    for (const o of allies) {
+      let best = 0;
+      strikes(o, now, (a, move) => {
+        if (reachDist(o, t) - a.range <= move) best = Math.max(best, expectedDamage(o, t, a));
+      });
+      sum += best;
+    }
+    return sum;
+  };
+  /**
+   * How much more the others' hits on `t` are worth, this turn and (for half as much) next, if they did `k` times
+   * the damage and `t` had `hp` left: it's while the others' hits land that a status helps.
+   */
+  const sharper = (t: Unit, k: number, hp = hpOf(t)): number => {
+    let gain = 0;
+    for (const now of [true, false]) {
+      const d = followUp(t, now);
+      gain += (now ? 1 : 0.5) * (hitValue(t, d * k, weight(t), hp) - value(t, d));
+    }
+    return gain;
+  };
+  /** The best hit `o` could make. */
+  const bestHit = (o: Unit, now: boolean): number => {
+    let best = 0;
+    strikes(o, now, (a, move) => {
+      for (const t of enemies) if (reachDist(o, t) - a.range <= move) best = Math.max(best, value(t, expectedDamage(o, t, a)));
+    });
+    return best;
+  };
   const plans: Plan[] = [];
   const consider = (p: Plan) => {
     plans.push(p);
@@ -124,17 +173,31 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       case 'analyze':
         for (const t of enemies) {
-          if (!t.analyzed && t.kind !== 'vehicle' && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2.5 + unitStats(t).maxRating * 0.25 });
+          if (t.kind === 'vehicle' || !reach(a, t)) continue;
+          // Worth what it adds to everyone else's hits on them while it lasts, and a little for what it tells us.
+          const was = hasStatus(t, 'exposed')?.value ?? 0;
+          const score = sharper(t, (1 + Math.max(was, analyzeBonus(a.rating))) / (1 + was)) + (t.analyzed ? 0 : 1);
+          if (score > 0) consider({ action: a, target: { unit: t }, score });
         }
         break;
       case 'suppress':
         for (const t of enemies) {
-          if (trumpAffected(t) && !hasStatus(t, 'suppress') && reach(a, t)) consider({ action: a, target: { unit: t }, score: unitStats(t).maxRating * 0.9 });
+          if (!trumpAffected(t) || hasStatus(t, 'suppress') || !reach(a, t)) continue;
+          // It blunts their attacks on their next turn, and takes the toughness out of them for the others to hit.
+          const s: Status = { kind: 'suppress', turns: 2, value: suppressAmount(a.rating) };
+          const [fp, hp] = under(t, s, () => [firepower(b, t), hpOf(t)]);
+          const blunt = 1 - fp / Math.max(1e-9, firepower(b, t));
+          consider({ action: a, target: { unit: t }, score: 7 * weight(t) * blunt + sharper(t, 1, hp) });
         }
         break;
       case 'empower':
         for (const t of allies) {
-          if (trumpAffected(t) && !hasStatus(t, 'empower') && reach(a, t)) consider({ action: a, target: { unit: t }, score: 2 + unitStats(t).maxRating * 0.3 });
+          if (!trumpAffected(t) || hasStatus(t, 'empower') || !reach(a, t)) continue;
+          // Worth what the extra strength adds to their best hit: this turn if they've yet to act, and next.
+          const s: Status = { kind: 'empower', turns: 2, value: empowerAmount(a.rating) };
+          let gain = 0;
+          for (const now of [true, false]) gain += (now ? 1 : 0.5) * (under(t, s, () => bestHit(t, now)) - bestHit(t, now));
+          consider({ action: a, target: { unit: t }, score: 1 + gain });
         }
         break;
       case 'mimic':
@@ -287,7 +350,9 @@ export function runUnit(b: Battle, u: Unit): BattleEvent[] {
 
 /** Yields each unit's events in turn so the UI can animate between steps. */
 export function* aiTurn(b: Battle, team: Team): Generator<BattleEvent[]> {
-  const order = (u: Unit) => (u.kind === 'hero' ? 0 : u.kind === 'mook' ? 1 : u.kind === 'vehicle' ? 3 : 2);
+  // Whoever can Analyze, Suppress or Empower goes first, so the others' hits land on the exposed and the weakened.
+  const support = (u: Unit) => actionsFor(b, u).some((a) => a.kind === 'analyze' || a.kind === 'suppress' || a.kind === 'empower');
+  const order = (u: Unit) => (u.kind === 'hero' ? 0 : u.kind === 'mook' ? 1 : u.kind === 'vehicle' ? 3 : 2) - (support(u) ? 4 : 0);
   const units = b.units.filter((u) => u.team === team && !u.down).sort((a, c) => order(a) - order(c));
   for (const u of units) {
     if (b.winner !== null) return;
