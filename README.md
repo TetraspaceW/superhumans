@@ -21,7 +21,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Striker, Changer, Trump, Stranger), a rating 1–10, and one of the eight trigram elements 天 澤 火 雷 風 水 山 地.
   Any element combines with any class: the element supplies flavour text and the on-hit effect (Exalt, Mire, Burn,
   Shock, Gust, Drain, Bulwark, Quake). Breakers/Changers carry powers appended in their alternate state, Tinkers
-  carry gadgets you can hand to teammates, Masters carry the template for their minions.
+  carry gadgets you can hand to teammates, Masters carry the template for their minions. Suppress a Master and their
+  minions are suppressed with them, along with any they call up before it wears off.
 - **Scale** (`src/core/scale.ts`): ratings are logarithmic. Damage and HP grow ×√10 per rating; movement grows
   from 25 m to 100 km, Blaster range from 10 m to 50 km. That spread is why the grid has to zoom.
 - **Grid**: positions are integer metres and distances are Chebyshev (diagonals cost the same). Clicking snaps to the
@@ -76,7 +77,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   armour and goggles are bought, not built, so unlike a Tinker's gadgets they aren't tied to anyone; people you hire
   bring their own. Anyone can carry equipment, superhumans included. It is rated like a power (a shock-rifle is a
   Thunder Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries
-  up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more.
+  up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more. Drones are a
+  Master power that launches minions: a recon drone (Master 2) puts up one quadcopter with Mover 2 to fly ahead and
+  look, a strike drone (Master 4) two that add a Striker 3 and dive on whoever you point them at. Each kit keeps its own
+  drones going. They fly, have no fists, fall out of the sky when whoever flies them goes down, and are machines like
+  turrets, so Trump powers can't touch them.
 - **Vehicles** (`VEHICLES` in `src/core/vehicles.ts`, the garage in `src/campaign/state.ts`): a round lasts about 4 s,
   the time it takes an ordinary human to run 25 m flat out, so vehicles go at their real speeds: a car does 100 m a round
   (four times a runner), a helicopter 267 m, a VTOL jet 1 km. That's between a Mover 2 and a Mover 5, so superhumans

@@ -35,6 +35,8 @@ export interface Unit {
   heroId?: string;
   /** Minions and turrets belong to the unit that created them. */
   ownerId?: string;
+  /** Minions: the id of the Master power that called them up. Each power keeps only so many going. */
+  fromPower?: string;
   powers: Power[];
   mimic?: Power;
   /** Position of the unit's 1 m cell (integers, metres). */

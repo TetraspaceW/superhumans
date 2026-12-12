@@ -33,6 +33,8 @@ export interface Power {
   mundane?: boolean;
   /** Set on equipment: the item's name. Bought rather than built, so anyone on the team can carry it. */
   gear?: string;
+  /** Set on a drone's own powers, which are machinery: mundane, but nobody's training. */
+  machine?: boolean;
 }
 
 export interface ClassInfo {
@@ -158,7 +160,7 @@ export function describePower(
 }
 
 export const TRUMP_VARIANT_DESC: Record<TrumpVariant, string> = {
-  suppress: 'Suppress: an enemy loses rating on all powers for 2 turns (powers at 0 stop working; equipment, gadgets and mundanes are unaffected).',
+  suppress: 'Suppress: an enemy loses rating on all powers for 2 turns, and so do their minions (powers at 0 stop working; equipment, gadgets, drones and mundanes are unaffected).',
   empower: "Empower: an ally's powers gain rating for 2 turns (equipment, gadgets and mundanes are unaffected).",
   mimic: "Mimic: copy a target's strongest power for the rest of the fight (capped at this rating; equipment, gadgets and mundanes cannot be copied).",
 };
