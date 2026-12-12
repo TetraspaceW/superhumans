@@ -1,9 +1,9 @@
 import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, reachDist as gap, structureHit,
-  hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, standError, suppressAmount, trumpAffected, unitById,
-  unitStats, visibleTo,
+  SAFE_EXIT, actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut,
+  reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, speedOf, standError,
+  suppressAmount, trumpAffected, unitById, unitStats, vehicleOf, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
 
@@ -449,15 +449,48 @@ function tryAct(b: Battle, u: Unit, settled = false): BattleEvent[] | null {
 }
 
 /**
- * Drive whoever is aboard toward the fight, to stop where the longest reach among them will tell once they're out;
- * or with nobody to go after, pull up.
+ * Where the driver of `v` is taking whoever is aboard: toward the fight, to stop where the longest reach among them
+ * will tell once they're out; or with nobody to go after, nowhere.
  */
-function drive(b: Battle, v: Unit): BattleEvent[] {
+function destination(b: Battle, v: Unit): { goal: P; reach: number } | null {
   const attacks = riders(b, v).map((r) => bestAttack(b, r)).filter((a): a is ActionDef => !!a);
-  if (!attacks.length) return [];
+  if (!attacks.length) return null;
   const goal = goalFor(b, v);
   const reach = goal?.visible ? attacks.reduce((x, y) => (y.range > x.range ? y : x)).range : 1;
-  return driveToward(b, v, goal ? { x: Math.round(goal.x), y: Math.round(goal.y) } : { x: v.x, y: v.y }, reach);
+  return { goal: goal ? { x: Math.round(goal.x), y: Math.round(goal.y) } : { x: v.x, y: v.y }, reach };
+}
+
+/** How much closer each vehicle got to where it was going the last time it was driven. */
+const headway = new WeakMap<Unit, number>();
+
+/** Drive whoever is aboard toward the fight (see destination); or with nobody to go after, pull up. */
+function drive(b: Battle, v: Unit): BattleEvent[] {
+  const to = destination(b, v);
+  if (!to) return [];
+  const before = dist(v, to.goal);
+  const ev = driveToward(b, v, to.goal, to.reach);
+  headway.set(v, before - dist(v, to.goal));
+  return ev;
+}
+
+/**
+ * Has `u`'s vehicle taken it as far as it's going to? It has once it's stopped, either where the driver meant to stop
+ * or getting no closer: in reach of a Blaster with a building in the way, say, or round the back of a bank.
+ */
+function dropped(b: Battle, u: Unit): boolean {
+  const v = vehicleOf(b, u);
+  if (!v || Math.abs(speedOf(v)) > SAFE_EXIT) return false;
+  const to = destination(b, v);
+  return !to || dist(v, to.goal) <= to.reach || (headway.get(v) ?? Infinity) < 5;
+}
+
+/** Get out of the vehicle and go the rest of the way on foot. */
+function alight(b: Battle, u: Unit): BattleEvent[] {
+  try {
+    return [...getOut(b, u), ...advance(b, u)];
+  } catch {
+    return []; // nowhere to get out
+  }
 }
 
 /** Until they notice the heroes, villains get on with the job: if it's a vehicle they're after, they keep at it. */
@@ -489,8 +522,9 @@ export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   if (u.acted) return u.aboard ? [] : regroup(b, u);
   const acted = tryAct(b, u);
   if (acted) return [...acted, ...regroup(b, u)];
-  // Riders stay aboard until there's something to do within reach of wherever they've been taken.
-  if (u.aboard) return [];
+  // Riders stay aboard until there's something to do within reach of wherever they've been taken, or until they've
+  // been taken as far as they're going; then they go the rest of the way on foot.
+  if (u.aboard) return dropped(b, u) ? alight(b, u) : [];
   const moved = advance(b, u);
   const late = tryAct(b, u, true);
   return [...moved, ...(late ? [...late, ...regroup(b, u)] : [])];
