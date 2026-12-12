@@ -41,8 +41,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   whoever has them goes first. They hit and run: whatever's left of the move after acting goes on getting out of
   reach of anyone who could hit back, further off than they can come or behind a building from a Blaster, while
   keeping someone in reach for next turn. Closing in, they stop short of where a foe could strike first if they
-  can still strike from there next turn, for two turns at most. Riders get out once the car has taken them as far as
-  it's going.
+  can still strike from there next turn, for two turns at most. Anyone who can outrun the car gets out and runs as soon
+  as it stops; everyone else gets out once it's taken them as far as it's going, or stops getting them there faster
+  than their own feet would.
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m wall ring, doors and a walkable interior, generated from the same functions the renderer
   draws. Walkers path around walls (A* on the 1 m grid) or in through doors; Movers fly over; Brutes and Breakers in
