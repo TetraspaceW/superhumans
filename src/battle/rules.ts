@@ -856,6 +856,25 @@ export const turretCap = (rating: number): number => 1 + Math.floor(rating / 5);
 const ownedBy = (b: Battle, u: Unit, kind: Unit['kind']): Unit[] =>
   b.units.filter((m) => !m.down && m.ownerId === u.id && m.kind === kind);
 
+/** The turret `u` builds with Tinker power `p`, at `at` but not yet on the field. A probe uses up no ids. */
+function turretFor(b: Battle, u: Unit, p: Power, at: P, probe = false): Unit {
+  return newUnit(b, {
+    id: probe ? 'probe' : undefined,
+    name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
+    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
+  });
+}
+
+/** Why `u` can't set a turret from Tinker power `p` down at (x, y), wherever they stand, or null if it can. */
+export function turretSpotError(b: Battle, u: Unit, p: Power, x: number, y: number): string | null {
+  const err = standError(b, turretFor(b, u, p, { x, y }, true), x, y);
+  return err?.startsWith('Water') ? 'Water' : err;
+}
+
+/** The nearest spot to (x, y), within `maxR`, where `u` could set down a turret from Tinker power `p`. */
+export const turretSpotNear = (b: Battle, u: Unit, p: Power, x: number, y: number, maxR: number): P | null =>
+  findStandable(b, turretFor(b, u, p, { x, y }, true), x, y, maxR);
+
 const effectLine = (e: Element, chance: number): string =>
   `${ELEMENT_INFO[e].effectName} (${Math.round(chance * 100)}%): ${ELEMENT_INFO[e].effectDesc}`;
 
@@ -912,8 +931,8 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         if (have < turretCap(p.rating)) {
           out.push({
             id: `turret:${p.id}`, kind: 'turret', label: `Turret ${p.rating}`, power: p, rating: p.rating, element: p.element,
-            range: 1, target: 'self',
-            desc: `Deploy a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)}.`,
+            range: 1, target: 'point',
+            desc: `Walk over and set down a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)} on the chosen spot.`,
           });
         }
         break;
@@ -990,7 +1009,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
       if (kind !== 'wall' && kind !== 'door') return 'Pick an enemy or a wall';
       if (a.kind === 'ranged') return shotError(b, u, { x: t.x, y: t.y });
     }
-    return null;
+    return a.kind === 'turret' ? turretSpotError(b, u, a.power!, t.x, t.y) : null;
   }
   const v = t.unit;
   if (!v || v.down) return 'Pick a target';
@@ -1256,10 +1275,11 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
   }
 }
 
-function newUnit(b: Battle, partial: Omit<Unit, 'id' | 'statuses' | 'moveLeft' | 'acted' | 'hidden' | 'revealed' | 'down' | 'known' | 'analyzed' | 'breaker' | 'changed' | 'health'>): Unit {
+/** A fresh unit; it takes the next free id unless given one. */
+function newUnit(b: Battle, partial: Omit<Unit, 'id' | 'statuses' | 'moveLeft' | 'acted' | 'hidden' | 'revealed' | 'down' | 'known' | 'analyzed' | 'breaker' | 'changed' | 'health'> & { id?: string }): Unit {
   return {
-    id: `u${b.nextId++}`, statuses: [], moveLeft: 0, acted: true, hidden: false, revealed: 0, down: false,
-    known: new Set(), analyzed: false, breaker: false, changed: false, health: 1, ...partial,
+    statuses: [], moveLeft: 0, acted: true, hidden: false, revealed: 0, down: false,
+    known: new Set(), analyzed: false, breaker: false, changed: false, health: 1, ...partial, id: partial.id ?? `u${b.nextId++}`,
   };
 }
 
@@ -1713,16 +1733,10 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       break;
     }
     case 'turret': {
-      const p = a.power!;
-      const m = newUnit(b, {
-        name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: u.x, y: u.y,
-        powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
-      });
-      if (placeNear(b, m, u)) {
-        b.units.push(m);
-        ev.push({ t: 'spawn', id: m.id });
-        log(b, ev, `${u.name} deploys a turret.`, u.id);
-      }
+      const m = turretFor(b, u, a.power!, at);
+      b.units.push(m);
+      ev.push({ t: 'spawn', id: m.id });
+      log(b, ev, `${u.name} deploys a turret.`, u.id);
       break;
     }
     case 'analyze': {
@@ -1805,6 +1819,9 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
 export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target, orders = false): BattleEvent[] {
   const tp: P | null = t.unit ? t.unit : t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null;
   const ev: BattleEvent[] = [];
+  // No walking all the way over only to find there's no room for the turret.
+  const spot = a.kind === 'turret' && tp ? turretSpotError(b, u, a.power!, tp.x, tp.y) : null;
+  if (spot) throw new Error(spot);
   if (tp && a.target !== 'self') {
     const at = approachFor(b, u, a, tp, orders);
     if (!at) throw new Error(a.kind === 'ranged' ? 'No line of fire within reach this turn' : 'Out of reach this turn');
