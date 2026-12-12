@@ -213,11 +213,6 @@ let par = new Int32Array(0);
 let closed = new Uint8Array(0);
 /** What smashing walls on its way to each cell counts against it, once a search has settled (see SMASH_PENALTY). */
 let pen = new Float64Array(0);
-// Open-addressing hash from cell to node index, kept at most half full. Each slot is four ints (x, y, node,
-// search stamp) side by side; stamped per search so it never needs clearing.
-let slots = 1 << 17;
-let table = new Int32Array(4 * slots);
-let generation = 0;
 function ensure(limit: number): void {
   if (limit > cap) {
     cap = limit;
@@ -228,10 +223,40 @@ function ensure(limit: number): void {
     closed = new Uint8Array(cap);
     pen = new Float64Array(cap);
   }
-  if (2 * limit > slots) {
-    while (2 * limit > slots) slots *= 2;
-    table = new Int32Array(4 * slots);
+}
+
+/**
+ * What a search knows about the cells of a 64 m chunk: which node each is (−1 if none yet), and what stepping onto
+ * it costs (NaN until asked; a cell is asked about once for each of its neighbours the search looks at, so this
+ * saves working it out up to eight times over). Kept between searches and wiped by the first search to touch it.
+ */
+interface Cells {
+  search: number;
+  node: Int32Array;
+  cost: Float64Array;
+}
+const CHUNK = 64;
+const cellChunks = new Map<number, Cells>();
+let generation = 0;
+let lastKey = NaN;
+let lastCells: Cells | null = null;
+
+function cellsAt(kx: number, ky: number, gen: number): Cells {
+  const key = (kx + 4096) * 8192 + (ky + 4096);
+  if (key === lastKey && lastCells!.search === gen) return lastCells!;
+  let c = cellChunks.get(key);
+  if (!c) {
+    c = { search: 0, node: new Int32Array(CHUNK * CHUNK), cost: new Float64Array(CHUNK * CHUNK) };
+    cellChunks.set(key, c);
   }
+  if (c.search !== gen) {
+    c.search = gen;
+    c.node.fill(-1);
+    c.cost.fill(NaN);
+  }
+  lastKey = key;
+  lastCells = c;
+  return c;
 }
 
 export interface PathOpts {
@@ -313,8 +338,11 @@ function search(
 ): { end: number; closest: number; nodes: number } {
   ensure(limit);
   const gen = ++generation;
-  const MASK = slots - 1;
-  const T = table;
+  if (cellChunks.size > 96) {
+    cellChunks.clear();
+    lastCells = null;
+    lastKey = NaN;
+  }
   const gx = goal.x;
   const gy = goal.y;
   const h = heuristic(city, prof, goal);
@@ -330,15 +358,14 @@ function search(
   par[0] = -1;
   closed[0] = 0;
   pen[0] = 0;
-  const s0 = 4 * ((Math.imul(a.x, 73856093) ^ Math.imul(a.y, 19349663)) & MASK);
-  T[s0] = a.x;
-  T[s0 + 1] = a.y;
-  T[s0 + 2] = 0;
-  T[s0 + 3] = gen;
+  cellsAt(a.x >> 6, a.y >> 6, gen).node[((a.y & 63) << 6) | (a.x & 63)] = 0;
   heap.push(0, 0);
   let closest = 0;
   let bestD = cheb(a.x, a.y, gx, gy);
   const costs = new Float64Array(8);
+  // Where each neighbour's entry is: its chunk and its index there.
+  const near: Cells[] = [];
+  const at = new Int32Array(8);
   while (heap.size) {
     if (count >= settleAt && stage < SETTLE.length) {
       // Get greedier, and put the open cells back in order by the new weighting.
@@ -360,7 +387,22 @@ function search(
       bestD = di;
       closest = i;
     }
-    for (let k = 0; k < 8; k++) costs[k] = stepCost(city, prof, x + DX[k], y + DY[k]);
+    const kx = x >> 6;
+    const ky = y >> 6;
+    const here = cellsAt(kx, ky, gen);
+    // Away from the chunk's edges, every neighbour is in the same chunk.
+    const inner = ((x + 1) & 63) > 1 && ((y + 1) & 63) > 1;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX[k];
+      const ny = y + DY[k];
+      const cells = inner || (nx >> 6 === kx && ny >> 6 === ky) ? here : cellsAt(nx >> 6, ny >> 6, gen);
+      const ci = ((ny & 63) << 6) | (nx & 63);
+      let c = cells.cost[ci];
+      if (c !== c) c = cells.cost[ci] = stepCost(city, prof, nx, ny);
+      costs[k] = c;
+      near[k] = cells;
+      at[k] = ci;
+    }
     const gi = gs[i];
     for (let k = 0; k < 8; k++) {
       const c = costs[k];
@@ -371,32 +413,23 @@ function search(
       if (k >= 4 && !costs[dx > 0 ? 0 : 1] && !costs[dy > 0 ? 2 : 3]) continue;
       const ng = gi + c;
       if (ng > maxCost) continue;
+      const node = near[k].node;
+      let j = node[at[k]];
+      if (j >= 0 && (closed[j] || ng >= gs[j])) continue;
       const nx = x + dx;
       const ny = y + dy;
       const nh = h ? h(nx, ny) : cheb(nx, ny, gx, gy);
       if (!partial && ng + nh > maxCost) continue;
-      // Find the cell in the open-addressed table (entries from earlier searches count as empty).
-      let s = 4 * ((Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663)) & MASK);
-      while (T[s + 3] === gen && (T[s] !== nx || T[s + 1] !== ny)) s = (s + 4) & (4 * MASK + 3);
-      let j: number;
-      if (T[s + 3] !== gen) {
+      if (j < 0) {
         if (count >= limit) continue;
         j = count++;
-        T[s] = nx;
-        T[s + 1] = ny;
-        T[s + 2] = j;
-        T[s + 3] = gen;
+        node[at[k]] = j;
         xs[j] = nx;
         ys[j] = ny;
-        gs[j] = ng;
-        par[j] = i;
         closed[j] = 0;
-      } else {
-        j = T[s + 2];
-        if (closed[j] || ng >= gs[j]) continue;
-        gs[j] = ng;
-        par[j] = i;
       }
+      gs[j] = ng;
+      par[j] = i;
       pen[j] = stage && c >= WALL_BREAK_COST ? pen[i] + SMASH_PENALTY : pen[i];
       heap.push(j, ng + pen[j] + nh * weight);
     }

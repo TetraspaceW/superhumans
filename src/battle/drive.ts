@@ -127,59 +127,169 @@ export interface Reach {
   kind: VehicleKind;
   start: Pose;
   ground: Terrain | null;
-  /** Every pose the search went through; for each, the one before it and the controls that led there. */
-  poses: Pose[];
-  from: number[];
-  how: number[];
+  /**
+   * Every pose the search went through (see `poseAt`): where it was, which way it was pointing, how fast it was
+   * going, the pose before it and the controls that led there.
+   */
+  xs: Float64Array;
+  ys: Float64Array;
+  hs: Float64Array;
+  vs: Float64Array;
+  from: Int32Array;
+  how: Uint8Array;
   /** The poses the round can end at. */
   ends: number[];
+}
+
+/** Pose `i` of a search. */
+export const poseAt = (r: Reach, i: number): Pose => ({ x: r.xs[i], y: r.ys[i], h: r.hs[i], v: r.vs[i] });
+
+/** A copy of `a` with room for `n` entries. */
+function grown<T extends Float64Array | Int32Array | Uint8Array>(a: T, n: number): T {
+  const b = new (a.constructor as new (n: number) => T)(n);
+  b.set(a);
+  return b;
 }
 
 const PEDALS = [-1, 0, 1];
 const STEERS = [-1, 0, 1];
 
-/** Which poses count as the same, for merging: the same few metres (more at speed), heading and speed. */
-function bucket(q: Pose, o: Pose, vq: number): number {
-  const bs = slackAt(q.v) * 2;
-  const bx = Math.floor((q.x - o.x) / bs) + 4096;
-  const by = Math.floor((q.y - o.y) / bs) + 4096;
-  const hb = ((Math.round(q.h / ((2 * Math.PI) / HEADINGS)) % HEADINGS) + HEADINGS) % HEADINGS;
-  const vb = Math.round(q.v / vq) + 512;
-  return ((bx * 8192 + by) * HEADINGS + hb) * 1024 + vb;
+/**
+ * The poses merged so far in one step of the search, by which few metres (more at speed) they're in, which way
+ * they're pointing and how fast they're going. An open-addressed hash set of (place, heading and speed) pairs, kept
+ * between searches and stamped per step so it never needs clearing.
+ */
+class Merged {
+  private slots = 1 << 14;
+  private keys = new Int32Array(2 * this.slots);
+  private stamps = new Int32Array(this.slots);
+  private stamp = 0;
+  private size = 0;
+
+  clear(): void {
+    this.stamp++;
+    this.size = 0;
+  }
+
+  /** Add the bucket at place `at`, heading and speed `hv`; false if it was already there. */
+  add(at: number, hv: number): boolean {
+    if (2 * (this.size + 1) > this.slots) this.grow();
+    const mask = this.slots - 1;
+    let s = (Math.imul(at, 0x9e3779b1) ^ Math.imul(hv, 0x85ebca77)) & mask;
+    while (this.stamps[s] === this.stamp) {
+      if (this.keys[2 * s] === at && this.keys[2 * s + 1] === hv) return false;
+      s = (s + 1) & mask;
+    }
+    this.stamps[s] = this.stamp;
+    this.keys[2 * s] = at;
+    this.keys[2 * s + 1] = hv;
+    this.size++;
+    return true;
+  }
+
+  private grow(): void {
+    const { keys, stamps, stamp } = this;
+    this.slots *= 2;
+    this.keys = new Int32Array(2 * this.slots);
+    this.stamps = new Int32Array(this.slots);
+    this.size = 0;
+    for (let s = 0; s < stamps.length; s++) if (stamps[s] === stamp) this.add(keys[2 * s], keys[2 * s + 1]);
+  }
 }
+const merged = new Merged();
 
 /** How far from a pose going at `v` the search might have merged another one: how far off it might end up. */
 export const slackAt = (v: number): number => Math.max(0.5, (Math.abs(v) * DT) / 4);
 
-/** Everywhere `k`, starting at `start`, could be when the round is over. `ground` is null for aircraft. */
+/**
+ * Everywhere `k`, starting at `start`, could be when the round is over. `ground` is null for aircraft.
+ *
+ * This is `step` taken from every pose with every pedal and steering, written out so that what the steps from one
+ * pose share is only worked out once, and nothing is allocated for a step that ends up merged with another.
+ */
 export function reachOf(k: VehicleKind, start: Pose, ground: Terrain | null): Reach {
-  const poses: Pose[] = [start];
-  const from = [-1];
-  const how = [0];
+  let xs = new Float64Array(4096);
+  let ys = new Float64Array(4096);
+  let hs = new Float64Array(4096);
+  let vs = new Float64Array(4096);
+  let from = new Int32Array(4096);
+  let how = new Uint8Array(4096);
+  xs[0] = start.x;
+  ys[0] = start.y;
+  hs[0] = start.h;
+  vs[0] = start.v;
+  from[0] = -1;
+  let count = 1;
   const vq = Math.max(1, topSpeed(k) / 16);
+  const arc = (2 * Math.PI) / HEADINGS;
+  // Heading straight on, every point along a step is at the same heading: remember its sine and cosine.
+  let lh = NaN;
+  let cos = 1;
+  let sin = 0;
   let layer = [0];
   for (let s = 0; s < STEPS; s++) {
-    const seen = new Set<number>();
+    merged.clear();
     const next: number[] = [];
     for (const i of layer) {
-      const p = poses[i];
+      const px = xs[i];
+      const py = ys[i];
+      const ph = hs[i];
+      const pv = vs[i];
+      const rough = !!ground && ground.at(px, py) === 2;
       for (const pedal of PEDALS) {
+        const v1 = nextSpeed(k, pv, pedal, rough, 0);
+        const vm = (pv + v1) / 2;
+        const ds = vm * DT;
+        const lock = k.air ? Math.min(k.yaw, k.grip / Math.max(Math.abs(vm), 0.1)) : Math.min(1 / k.turnRadius, k.grip / Math.max(vm * vm, 0.01));
+        const n = Math.max(1, Math.ceil(Math.abs(ds) / SAMPLE));
+        // Which poses count as the same: the same few metres (more at speed), heading and speed.
+        const bs = slackAt(v1) * 2;
+        const vb = Math.round(v1 / vq) + 512;
         for (const steer of STEERS) {
-          const q = step(k, p, pedal, steer, 0, ground);
-          if (!q) continue;
-          const key = bucket(q, start, vq);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          next.push(poses.length);
-          poses.push(q);
-          from.push(i);
-          how.push((pedal + 1) * 3 + steer + 1);
+          const dh = k.air ? steer * lock * DT : steer * lock * ds;
+          let x = px;
+          let y = py;
+          let j = 1;
+          for (; j <= n; j++) {
+            const h = ph + dh * ((j - 0.5) / n);
+            if (h !== lh) {
+              lh = h;
+              cos = Math.cos(h);
+              sin = Math.sin(h);
+            }
+            const nx = x + (cos * ds) / n;
+            const ny = y + (sin * ds) / n;
+            if (ground && !ground.at(nx, ny)) break;
+            x = nx;
+            y = ny;
+          }
+          if (j <= n) continue;
+          const h = ph + dh;
+          const bx = Math.floor((x - start.x) / bs) + 4096;
+          const by = Math.floor((y - start.y) / bs) + 4096;
+          const hb = ((Math.round(h / arc) % HEADINGS) + HEADINGS) % HEADINGS;
+          if (!merged.add(bx * 8192 + by, hb * 1024 + vb)) continue;
+          if (count === xs.length) {
+            xs = grown(xs, 2 * count);
+            ys = grown(ys, 2 * count);
+            hs = grown(hs, 2 * count);
+            vs = grown(vs, 2 * count);
+            from = grown(from, 2 * count);
+            how = grown(how, 2 * count);
+          }
+          xs[count] = x;
+          ys[count] = y;
+          hs[count] = h;
+          vs[count] = v1;
+          from[count] = i;
+          how[count] = (pedal + 1) * 3 + steer + 1;
+          next.push(count++);
         }
       }
     }
     layer = next;
   }
-  return { kind: k, start, ground, poses, from, how, ends: layer };
+  return { kind: k, start, ground, xs, ys, hs, vs, from, how, ends: layer };
 }
 
 /** The way it went to end up at pose `i`, as points from where it started. */
@@ -191,7 +301,7 @@ export function pathTo(r: Reach, i: number): P[] {
   let p = r.start;
   for (const j of chain) {
     step(r.kind, p, Math.floor(r.how[j] / 3) - 1, (r.how[j] % 3) - 1, 0, r.ground, out);
-    p = r.poses[j];
+    p = poseAt(r, j);
   }
   return out;
 }

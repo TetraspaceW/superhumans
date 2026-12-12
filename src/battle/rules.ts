@@ -4,7 +4,7 @@ import { clamp, makeRng } from '../core/rng';
 import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
-import { COAST, STOPPED, Terrain, pathTo, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
+import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
 import { buildingsInRect, onStreet } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
@@ -196,11 +196,31 @@ export const EXIT_STEP = 2;
  * 3 across, a helicopter's rotor 13 either way. Its position is the cell in the middle.
  */
 const BODY_PAD = 0.3;
-const bodyCache = new Map<string, P[]>();
+/** Body cells by vehicle and facing to the thousandth of a radian (see `facingKey`), as first asked for. */
+const bodyCache = new Map<number, P[]>();
+const MODEL_INDEX = Object.fromEntries(Object.keys(VEHICLES).map((m, i) => [m, i])) as Record<VehicleModel, number>;
+
+/**
+ * Which body `bodyCells` gives a vehicle facing `facing`: the same for every facing that `toFixed(3)` writes the
+ * same way ("-0.000" included), but worked out without making the string unless it's nearly halfway between.
+ */
+function facingKey(model: VehicleModel, facing: number): number {
+  const t = facing * 1000;
+  let n: number;
+  let below = facing < 0;
+  if (Math.abs(t - Math.floor(t) - 0.5) > 1e-6 && Math.abs(t) < 1e9) {
+    n = Math.round(t);
+  } else {
+    const s = facing.toFixed(3);
+    n = Math.round(Number(s) * 1000);
+    below = s.startsWith('-');
+  }
+  return (n * 2 + (n === 0 && below ? 1 : 0)) * 8 + MODEL_INDEX[model];
+}
 
 /** Offsets from the middle cell to every cell a vehicle of this kind covers, facing `facing`. */
 function bodyCells(k: VehicleKind, facing: number): P[] {
-  const key = `${k.model}:${facing.toFixed(3)}`;
+  const key = facingKey(k.model, facing);
   let cells = bodyCache.get(key);
   if (!cells) {
     if (bodyCache.size > 500) bodyCache.clear();
@@ -386,10 +406,11 @@ export function driveOptions(b: Battle, v: Unit): DriveOptions {
   const reach = reachOf(k, poseOf(v), k.air ? null : new Terrain(b.city, moveProfile(v), v, far));
   // Where all of it fits: open ground, dry unless it can hover over the water.
   const ground = new Terrain(b.city, { fly: false, aquatic: k.air, breakPower: 0, wheels: true }, v, far);
-  const fit = new Map<string, boolean>();
+  const fit = new Map<number, boolean>();
   const fits = (x: number, y: number, h: number, speed: number): boolean => {
     if (k.air && Math.abs(speed) > STOPPED) return true;
-    const key = `${x},${y},${Math.round(h / (Math.PI / 12))}`;
+    // Its place relative to where it is now, and its heading to the nearest 15°.
+    const key = (Math.round(h / (Math.PI / 12)) * 8192 + x - v.x + 4096) * 8192 + y - v.y + 4096;
     let ok = fit.get(key);
     if (ok === undefined) {
       ok = bodyCells(k, h).every((c) => ground.at(x + c.x + 0.5, y + c.y + 0.5) !== 0);
@@ -400,12 +421,13 @@ export function driveOptions(b: Battle, v: Unit): DriveOptions {
   const ends: DriveEnd[] = [];
   let radius = 0;
   for (const i of reach.ends) {
-    const p = reach.poses[i];
-    const x = Math.floor(p.x);
-    const y = Math.floor(p.y);
-    if (!fits(x, y, p.h, p.v)) continue;
-    const slack = slackAt(p.v);
-    ends.push({ i, x, y, h: p.h, v: p.v, slack });
+    const h = reach.hs[i];
+    const speed = reach.vs[i];
+    const x = Math.floor(reach.xs[i]);
+    const y = Math.floor(reach.ys[i]);
+    if (!fits(x, y, h, speed)) continue;
+    const slack = slackAt(speed);
+    ends.push({ i, x, y, h, v: speed, slack });
     radius = Math.max(radius, S.cheb(x, y, v.x, v.y) + Math.ceil(slack));
   }
   const opts = { reach, ends, radius };
@@ -463,19 +485,29 @@ function distanceLeft(b: Battle, v: Unit, goal: P): (x: number, y: number) => nu
   const rest = new Array<number>(pts.length).fill(0);
   for (let i = pts.length - 2; i >= 0; i--) rest[i] = rest[i + 1] + Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
   const tail = crow(pts[pts.length - 1].x, pts[pts.length - 1].y);
+  // Many of the places it could end up are on the same cell.
+  const known = new Map<number, number>();
   return (x, y) => {
+    const key = (x - v.x + 4096) * 8192 + y - v.y + 4096;
+    const was = known.get(key);
+    if (was !== undefined) return was;
     let best = Infinity;
     for (let i = 0; i + 1 < pts.length; i++) {
+      // It can't be any nearer by this leg than from its far end on, so if that's further already, skip it.
+      const bx = pts[i + 1].x;
+      const by = pts[i + 1].y;
+      if (rest[i + 1] + Math.max(Math.abs(x - bx), Math.abs(y - by)) > best + 1e-6) continue;
       const ax = pts[i].x;
       const ay = pts[i].y;
-      const dx = pts[i + 1].x - ax;
-      const dy = pts[i + 1].y - ay;
+      const dx = bx - ax;
+      const dy = by - ay;
       const len2 = dx * dx + dy * dy || 1;
       const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
       const qx = ax + dx * t;
       const qy = ay + dy * t;
-      best = Math.min(best, Math.hypot(x - qx, y - qy) + rest[i + 1] + Math.hypot(pts[i + 1].x - qx, pts[i + 1].y - qy));
+      best = Math.min(best, Math.hypot(x - qx, y - qy) + rest[i + 1] + Math.hypot(bx - qx, by - qy));
     }
+    known.set(key, best + tail);
     return best + tail;
   };
 }
@@ -489,18 +521,19 @@ export function driveToward(b: Battle, v: Unit, goal: P, standoff: number): Batt
   const k = handling(v);
   const opts = driveOptions(b, v);
   const left = distanceLeft(b, v, goal);
-  const scored = opts.ends.map((e) => {
+  const score = new Float64Array(opts.ends.length);
+  opts.ends.forEach((e, i) => {
     const d = Math.max(0, left(e.x, e.y) - standoff);
     // Going too fast to stop in time means overshooting, and coming back.
     const over = Math.max(0, stoppingDistance(k, e.v) - d);
-    return { e, score: d + 2 * over + (e.v < 0 ? 3 : 0) };
+    score[i] = d + 2 * over + (e.v < 0 ? 3 : 0);
   });
-  scored.sort((p, q) => p.score - q.score);
   // The best that it could still stop from next round without running into anything; failing that, anywhere it
   // can be left, rather than not driving at all and carrying on regardless.
   let fallback: DriveEnd | null = null;
   let best: DriveEnd | null = null;
-  for (const { e } of scored) {
+  for (const i of lowestFirst(score)) {
+    const e = opts.ends[i];
     if (parkError(b, v, e.x, e.y, e.h, e.v)) continue;
     if (canStop(opts, k, e)) {
       best = e;
@@ -515,11 +548,36 @@ export function driveToward(b: Battle, v: Unit, goal: P, standoff: number): Batt
   return driveAlong(b, v, driveVia(opts, e, e));
 }
 
+/**
+ * The indices of `score`, lowest first and ties in order, as sorting them would give them; but one at a time, from a
+ * heap, since whoever asks usually only wants the first few.
+ */
+function* lowestFirst(score: Float64Array): Generator<number> {
+  const heap = Int32Array.from(score.keys());
+  const before = (a: number, b: number) => score[a] < score[b] || (score[a] === score[b] && a < b);
+  const sink = (i: number, n: number) => {
+    for (;;) {
+      let c = 2 * i + 1;
+      if (c >= n) return;
+      if (c + 1 < n && before(heap[c + 1], heap[c])) c++;
+      if (!before(heap[c], heap[i])) return;
+      [heap[i], heap[c]] = [heap[c], heap[i]];
+      i = c;
+    }
+  };
+  for (let i = (heap.length >> 1) - 1; i >= 0; i--) sink(i, heap.length);
+  for (let n = heap.length; n > 0; n--) {
+    yield heap[0];
+    heap[0] = heap[n - 1];
+    sink(0, n - 1);
+  }
+}
+
 /** Could it brake to a stop in a straight line from end `e`, next round, without running into anything? */
 function canStop(opts: DriveOptions, k: VehicleKind, e: DriveEnd): boolean {
   const ground = opts.reach.ground;
   if (!ground) return true;
-  const p = opts.reach.poses[e.i];
+  const p = poseAt(opts.reach, e.i);
   const far = stoppingDistance(k, p.v) + k.length / 2;
   const dir = Math.sign(p.v) || 1;
   for (let d = 1; d <= far; d += 0.7) if (!ground.at(p.x + Math.cos(p.h) * d * dir, p.y + Math.sin(p.h) * d * dir)) return false;
