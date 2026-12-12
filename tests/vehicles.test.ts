@@ -608,6 +608,33 @@ describe('momentum', () => {
     expect(v2.down).toBe(true);
   });
 
+  it('a wind hit that would throw a person 20 m barely shoves a car, and knocks it off its line without stopping it', () => {
+    const { b, v } = moving('car', 20);
+    const gale = b.units.find((u) => u.team === 1)!;
+    gale.powers = [generatePower(makeRng(5), 'Striker', 3, '風')];
+    const blow = actionsFor(b, gale).find((a) => a.kind === 'melee')!;
+    // Side on.
+    const h0 = v.facing!;
+    const side = findStandable(b, gale, Math.round(v.x - Math.sin(h0) * 2), Math.round(v.y + Math.cos(h0) * 2), 1)!;
+    Object.assign(gale, side, { acted: false });
+    expect(targetError(b, gale, blow, { unit: v })).toBeNull();
+    const from = { x: v.x, y: v.y };
+    // It's going fast enough to be hard to hit.
+    let flung = false;
+    for (let i = 0; i < 200 && !flung; i++) {
+      gale.acted = false;
+      flung = doAction(b, gale, blow, { unit: v }).some((e) => e.t === 'knockback' && e.id === v.id && e.facing === v.facing);
+    }
+    expect(flung).toBe(true);
+    expect(dist(from, v)).toBeLessThanOrEqual(2);
+    expect(Math.abs(speedOf(v))).toBeCloseTo(20);
+    // Turned away from the blow, by about as much as a 4 m/s shove turns something doing 20 m/s.
+    const turn = Math.atan2(Math.sin(v.facing! - h0), Math.cos(v.facing! - h0));
+    expect(Math.abs(turn)).toBeGreaterThan(0.1);
+    expect(Math.abs(turn)).toBeLessThan(0.3);
+    expect(Math.cos(v.facing!) * (from.x - gale.x) + Math.sin(v.facing!) * (from.y - gale.y)).toBeGreaterThan(0);
+  });
+
   it('an aircraft in the air is over everything and covers nothing on the ground; set down, it does', () => {
     const { b, v } = moving('helicopter', 30);
     expect(occupant(b, v.x, v.y)).toBeUndefined();

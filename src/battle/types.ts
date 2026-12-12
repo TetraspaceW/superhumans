@@ -167,7 +167,8 @@ export type BattleEvent =
   | { t: 'attack'; id: string; targetId?: string; from: P; at: P; kind: ActionKind; rating: number; element?: Element; radius?: number; label: string }
   | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number }
   | { t: 'heal'; id: string; amount: number; health: number }
-  | { t: 'knockback'; id: string; from: P; to: P }
+  /** Flung from `from` to `to`; a vehicle may have been turned to `facing` as well. */
+  | { t: 'knockback'; id: string; from: P; to: P; facing?: number }
   | { t: 'crater'; crater: Crater }
   /** A Shake has changed the ground: the map now shows the fields up to and including this one. */
   | { t: 'field'; field: Field }

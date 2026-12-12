@@ -75,7 +75,7 @@ export const ELEMENT_INFO: Record<Element, ElementInfo> = {
   },
   風: {
     key: '風', trigram: '☴', pinyin: 'fēng', en: 'Wind', adj: 'Wind', color: '#a6e88a',
-    effect: 'gust', effectName: 'Gust', effectDesc: 'Target is hurled away from the attacker.',
+    effect: 'gust', effectName: 'Gust', effectDesc: 'Target is hurled away from the attacker, less far the heavier it is, and hurt by every wall it hits.',
     aquatic: false,
     lex: {
       noun: ['wind', 'gales', 'air pressure', 'cyclones', 'updrafts'],

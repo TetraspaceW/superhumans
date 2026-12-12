@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
 import { GEAR, gearPower, type Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
-import { hpFor, moveRange } from '../src/core/scale';
+import { damageFor, hpFor, moveRange } from '../src/core/scale';
 import {
   actionsFor, approachAndAct, canBreakWalls, createBattle, detectRange, doAction, effectivePowers, findStandable, hpOf,
   minionCap, targetError, trumpAffected, unitStats,
@@ -209,5 +209,57 @@ describe('actions', () => {
     const from = { x: v.x, y: v.y };
     doAction(b, u, act(b, u, 'melee'), { unit: v });
     if (!v.down) expect(Math.max(Math.abs(v.x - from.x), Math.abs(v.y - from.y))).toBeGreaterThan(100);
+  });
+
+  it('a Breaker in breaker state stands firm against a wind hit', () => {
+    const breaker = P('Breaker', 6, '雷', { sub: [P('Brute', 7, '雷')] });
+    const { b, u, v } = duel(H('Gale', P('Striker', 5, '風')), H('Flux', breaker, P('Brute', 6)));
+    v.breaker = true;
+    const from = { x: v.x, y: v.y };
+    const ev = doAction(b, u, act(b, u, 'melee'), { unit: v });
+    expect(ev.some((e) => e.t === 'knockback')).toBe(false);
+    expect(ev.some((e) => e.t === 'status' && e.id === v.id && e.text === 'Stands firm')).toBe(true);
+    expect({ x: v.x, y: v.y }).toEqual(from);
+    // Out of it, they go flying like anyone else.
+    v.breaker = false;
+    u.acted = false;
+    doAction(b, u, act(b, u, 'melee'), { unit: v });
+    expect(Math.max(Math.abs(v.x - from.x), Math.abs(v.y - from.y))).toBeGreaterThan(20);
+  });
+
+  it('a wind hit that throws someone into a wall hurts them, and crashing on through it hurts too', () => {
+    /** Knock `foe` into the side of the nearest building whose walls have at most `hp` HP, from the street outside. */
+    const intoWall = (gale: Hero, foe: Hero, hp: number) => {
+      const { b, u, v } = duel(gale, foe);
+      let wall: { x: number; y: number; hp: number } | null = null;
+      for (let x = 900; x < 1_300 && !wall; x++) {
+        for (let y = 300; y < 700 && !wall; y++) {
+          const c = b.city.cell(x, y);
+          if (c.kind !== 'wall' || c.building!.wallHp > hp) continue;
+          if ([1, 2, 3].every((d) => b.city.cell(x - d, y).kind === 'open' && !b.city.isWater(x - d, y))) wall = { x, y, hp: c.building!.wallHp };
+        }
+      }
+      Object.assign(v, { x: wall!.x - 1, y: wall!.y });
+      Object.assign(u, { x: wall!.x - 2, y: wall!.y });
+      const ev = doAction(b, u, act(b, u, 'melee'), { unit: v });
+      const flung = ev.findIndex((e) => e.t === 'knockback');
+      expect(flung).toBeGreaterThan(0);
+      const hurt = ev.slice(flung).filter((e) => e.t === 'damage' && e.id === v.id);
+      const status = ev.find((e) => e.t === 'status' && e.id === v.id && e.text !== 'Stands firm');
+      return { v, wall: wall!, hurt: hurt.reduce((s, e) => s + (e.t === 'damage' ? e.amount : 0), 0), text: status?.t === 'status' ? status.text : '' };
+    };
+    // A shotgun blast can't break a wall: they slam into it and stop, hurt by half the blow behind them.
+    const slam = intoWall(H('Gale', P('Striker', 3, '風')), H('Wall', P('Brute', 6)), Infinity);
+    expect(slam.text).toBe('Slammed into a wall');
+    expect({ x: slam.v.x, y: slam.v.y }).toEqual({ x: slam.wall.x - 1, y: slam.wall.y });
+    expect(slam.hurt).toBeGreaterThan(0.45 * damageFor(3));
+    expect(slam.hurt).toBeLessThanOrEqual(0.5 * damageFor(3));
+    // A Striker 7 sends even a Brute 9 crashing through it, and every wall it goes through takes it out of them.
+    const smash = intoWall(H('Gale', P('Striker', 7, '風')), H('Wall', P('Brute', 9)), 1_000);
+    expect(smash.text).toMatch(/through \d+ walls?/);
+    expect(smash.v.x).toBeGreaterThan(smash.wall.x);
+    expect(smash.hurt).toBeGreaterThanOrEqual(0.5 * smash.wall.hp);
+    // Never more than half the blow, however many walls there are.
+    expect(smash.hurt).toBeLessThanOrEqual(0.5 * damageFor(7) + 1e-6);
   });
 });
