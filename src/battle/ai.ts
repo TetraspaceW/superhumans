@@ -1,8 +1,8 @@
 import * as S from '../core/scale';
 import { findPath, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  actionsFor, alive, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, evasion, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
-  moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
+  actionsFor, alive, approachFor, approachAndAct, dist, dodgeAt, driveToward, evasion, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget,
+  mimicSource, moveProfile, moveUnit, onTheJob, reachDist, riders, standError, trumpAffected, unitById, unitStats, visibleTo,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Target, type Team, type Unit } from './types';
 
@@ -105,7 +105,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       case 'mimic':
         for (const t of enemies) {
-          if (trumpAffected(t) && effectivePowers(t).some((p) => p.cls !== 'Trump' && !p.mundane && !p.gear) && reach(a, t)) {
+          if (trumpAffected(t) && mimicSource(t) && reach(a, t)) {
             consider({ action: a, target: { unit: t }, score: 3 + unitStats(t).maxRating * 0.4 });
           }
         }

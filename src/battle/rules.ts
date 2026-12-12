@@ -26,25 +26,34 @@ function ratingDelta(u: Unit): number {
   return d;
 }
 
-const isEquipmentOrMundane = (p: Power): boolean => !!(p.mundane || p.gear);
+/** Equipment, mundane training and Tinkers' gadgets: Trump powers can't touch any of it. */
+const trumpProof = (p: Power): boolean => !!(p.mundane || p.gear || p.builtBy);
 const isMundaneUnit = (u: Unit): boolean => u.kind === 'mook' || u.kind === 'civilian';
+/** Unpowered people, and turrets, which are machines like gadgets. */
+const trumpProofUnit = (u: Unit): boolean => isMundaneUnit(u) || u.kind === 'turret';
 
-/** Whether Trump powers (suppress, empower, mimic) can affect this unit. Equipment and mundanes are unaffected. */
+/** Whether Trump powers (suppress, empower, mimic) can affect this unit. Equipment, gadgets and mundanes are unaffected. */
 export function trumpAffected(u: Unit): boolean {
-  if (isMundaneUnit(u)) return false;
-  return u.powers.some((p) => !isEquipmentOrMundane(p)) || (!!u.mimic && !isEquipmentOrMundane(u.mimic));
+  if (trumpProofUnit(u)) return false;
+  return u.powers.some((p) => !trumpProof(p)) || (!!u.mimic && !trumpProof(u.mimic));
+}
+
+/** The power a mimic would copy from this unit: its strongest that isn't a Trump or out of Trumps' reach. */
+export function mimicSource(u: Unit): Power | undefined {
+  if (trumpProofUnit(u)) return undefined;
+  return effectivePowers(u).filter((p) => p.cls !== 'Trump' && !trumpProof(p)).sort((x, y) => y.rating - x.rating)[0];
 }
 
 /**
  * The powers a unit can use right now: base powers, plus anything appended by
  * breaker state / changed form / mimicry, with Trump modifiers applied.
- * Powers pushed below rating 1 stop working entirely. Equipment and mundanes are unaffected.
+ * Powers pushed below rating 1 stop working entirely. Equipment, gadgets and mundanes are unaffected.
  */
 export function effectivePowers(u: Unit): Power[] {
-  const delta = isMundaneUnit(u) ? 0 : ratingDelta(u);
+  const delta = trumpProofUnit(u) ? 0 : ratingDelta(u);
   const out: Power[] = [];
   const add = (p: Power): boolean => {
-    if (isEquipmentOrMundane(p)) {
+    if (trumpProof(p)) {
       out.push(p);
       return true;
     }
@@ -1721,9 +1730,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     }
     case 'mimic': {
       const v = t.unit!;
-      const src = isMundaneUnit(v)
-        ? undefined
-        : effectivePowers(v).filter((p) => p.cls !== 'Trump' && !isEquipmentOrMundane(p)).sort((x, y) => y.rating - x.rating)[0];
+      const src = mimicSource(v);
       if (src) {
         // Nested powers (breaker state, changed form, minions) are rated relative to their parent, so shift them along with it.
         const base = [...v.powers, v.mimic].find((p) => p?.id === src.id)?.rating ?? src.rating;
