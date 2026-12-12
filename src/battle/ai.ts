@@ -170,7 +170,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       case 'aoe':
         for (const c of enemies) {
-          if (!reach(a, c)) continue;
+          if (emptyVehicle(b, c) || !reach(a, c)) continue;
           let score = 0;
           for (const o of alive(b)) {
             if (o === u || reachDist(c, o) > (a.radius ?? 1)) continue;
@@ -188,8 +188,9 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         consider({ action: a, target: {}, score: 7 });
         break;
       case 'turret': {
-        const at = turretSpot(b, u, a, enemies);
-        if (at) consider({ action: a, target: at, score: enemies.length ? 5.5 : 2 });
+        const foes = enemies.filter((e) => !emptyVehicle(b, e));
+        const at = turretSpot(b, u, a, foes);
+        if (at) consider({ action: a, target: at, score: foes.length ? 5.5 : 2 });
         break;
       }
       case 'analyze':
@@ -250,7 +251,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
 
 /** Where the unit should head when it has nothing to do in range, and whether an enemy is actually there. */
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
-  const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
+  const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
   if (enemies.length) {
     const t = enemies.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
     return { x: t.x, y: t.y, visible: true };
@@ -258,10 +259,10 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean }) | null {
   // Last known positions; once we're standing there and they're gone, forget them.
   const memory = b.lastSeen[u.team as Team];
   for (const [id, s] of memory) if (dist(u, s) <= 12) memory.delete(id);
-  const seen = [...memory.values()];
+  const seen = [...memory.entries()].filter(([id]) => !emptyVehicle(b, unitById(b, id))).map(([, s]) => s);
   if (seen.length) return seen.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Nobody in sight: head toward where the enemy came from.
-  const others = alive(b).filter((o) => isFoe(u, o));
+  const others = alive(b).filter((o) => isFoe(u, o) && !emptyVehicle(b, o));
   if (!others.length) return null;
   return {
     x: others.reduce((s, o) => s + o.x, 0) / others.length,

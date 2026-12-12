@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planFor, runUnit, aiTurn } from '../src/battle/ai';
-import { beginTurn, createBattle, dist, findStandable, reachDist, riders, unitStats, type Ride } from '../src/battle/rules';
+import { beginTurn, createBattle, dist, endTurn, findStandable, reachDist, riders, unitStats, updateSightings, visibleTo, type Ride } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
 import type { Element } from '../src/core/elements';
 import { generateMook, generatePower, type Hero } from '../src/core/generate';
@@ -15,6 +15,7 @@ function person(name: string, powers: [PowerClass, number, Element][]): Hero {
 }
 
 const car = (): Ride => ({ id: `g${++ids}`, model: 'car', name: 'Car' });
+const jet = (): Ride => ({ id: `g${++ids}`, model: 'vtol', name: 'VTOL jet' });
 const vehicles = (b: Battle) => b.units.filter((u) => u.kind === 'vehicle');
 
 function battle(player: Hero[], enemy: Hero[], rides?: Ride[]): Battle {
@@ -85,5 +86,26 @@ describe('the AI', () => {
       beginTurn(b, 0);
     }
     expect(spark.aboard).toBeUndefined();
+  });
+
+  it("ignores an empty vehicle instead of walking up to it and hanging around", () => {
+    const b = battle([person('Spark', [['Striker', 3, '火']])], [generateMook(makeRng(3), 3)], [jet()]);
+    const [v] = vehicles(b);
+    const [spark] = riders(b, v);
+    const goon = b.units.find((u) => u.team === 1)!;
+    // Park the empty jet right near the enemy while the hero is out of sight in the opposite direction.
+    spark.aboard = undefined;
+    place(b, goon, v, 35, 0);
+    place(b, spark, goon, 1_200, 0);
+    updateSightings(b);
+    expect(visibleTo(b, 1, v)).toBe(true);
+    expect(visibleTo(b, 1, spark)).toBe(false);
+    endTurn(b);
+    const before = dist(goon, spark);
+    const beforeJet = dist(goon, v);
+    runUnit(b, goon);
+    // The enemy heads after the hero rather than toward the empty jet.
+    expect(dist(goon, spark)).toBeLessThan(before);
+    expect(dist(goon, v)).toBeGreaterThan(beforeJet);
   });
 });
