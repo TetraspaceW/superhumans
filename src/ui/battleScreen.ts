@@ -15,7 +15,7 @@ import type { ActionDef, Battle, BattleEvent, Crater, P, Status, Target, Team, U
 import { easeInOut, type View } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
-import { FieldLayer, fieldTip } from '../render/fields';
+import { FieldLayer, fieldTip, fieldsMove } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
 import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
 import { elementBadge, powerChip } from './cards';
@@ -219,8 +219,16 @@ export class BattleScreen implements Scene {
   }
 
   animating(): boolean {
-    // Fire flickers, water ripples, storms flash; settled rock and rifts sit still.
-    return this.selected !== null || this.fieldBorn.size > 0 || this.b.city.ground.some((f) => f.kind !== 'crags' && f.kind !== 'rift');
+    // New fields spread out.
+    return this.fieldBorn.size > 0;
+  }
+
+  pulsing(): boolean {
+    return this.selected !== null || fieldsMove(this.b.city.ground);
+  }
+
+  groundMoves(): boolean {
+    return this.fieldBorn.size > 0 || fieldsMove(this.b.city.ground);
   }
 
   onViewChange(): void {
@@ -635,7 +643,7 @@ export class BattleScreen implements Scene {
       const now = performance.now();
       if (this.previewWait?.key !== key) {
         this.previewWait = { key, since: now };
-        setTimeout(() => this.view.requestRender(), PREVIEW_WAIT_MS);
+        setTimeout(() => this.view.requestRender(false), PREVIEW_WAIT_MS);
       }
       if (now - this.previewWait.since < PREVIEW_WAIT_MS) return { dest, route: null, err: null };
     }
@@ -1389,8 +1397,8 @@ export class BattleScreen implements Scene {
             class: `act${active ? ' active' : ''}`,
             disabled: u.acted || !this.canPlay(),
             title: a.desc,
-            onmouseenter: () => { this.previewAction = a; this.view.requestRender(); },
-            onmouseleave: () => { this.previewAction = null; this.view.requestRender(); },
+            onmouseenter: () => { this.previewAction = a; this.view.requestRender(false); },
+            onmouseleave: () => { this.previewAction = null; this.view.requestRender(false); },
             onclick: () => this.chooseAction(u, a),
           },
           a.element ? elementBadge(a.element) : null,

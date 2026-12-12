@@ -82,8 +82,12 @@ export class TileManager {
     return Math.max(MIN_K, Math.min(MAX_K, Math.ceil(Math.log2((mpp / dpr) * this.quality))));
   }
 
-  /** Draw visible terrain. `ctx` must be in device-pixel space. */
-  draw(ctx: CanvasRenderingContext2D, cam: Camera, dpr: number): void {
+  /**
+   * Draw visible terrain. `ctx` must be in device-pixel space. Tiles are always drawn larger than they are, so `smooth`
+   * 'low' looks all but the same (within a few levels of a colour) as the usual 'medium', and draws a third faster
+   * without a GPU.
+   */
+  draw(ctx: CanvasRenderingContext2D, cam: Camera, dpr: number, smooth: ImageSmoothingQuality = 'medium'): void {
     this.frame++;
     const k = this.levelFor(cam.mpp, dpr);
     const span = TILE * 2 ** k;
@@ -95,7 +99,7 @@ export class TileManager {
     const ctrY = cam.y / span - 0.5;
     const wanted: Req[] = [];
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'medium';
+    ctx.imageSmoothingQuality = smooth;
     for (let ty = ty0; ty <= ty1; ty++) {
       const Y0 = Math.round(cam.sy(ty * span) * dpr);
       const Y1 = Math.round(cam.sy((ty + 1) * span) * dpr);

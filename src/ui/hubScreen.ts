@@ -20,7 +20,7 @@ import {
 } from '../campaign/underworld';
 import type { Camera } from '../render/camera';
 import { DamageLayer } from '../render/damage';
-import { FieldLayer } from '../render/fields';
+import { FieldLayer, fieldsMove } from '../render/fields';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken } from '../render/tokens';
@@ -123,8 +123,12 @@ export class HubScreen implements Scene {
 
   // ---------------------------------------------------------------- scene
 
-  animating(): boolean {
+  pulsing(): boolean {
     return true; // presence circles pulse
+  }
+
+  groundMoves(): boolean {
+    return fieldsMove(this.scars().city.ground);
   }
 
   craters(): Crater[] {
@@ -324,6 +328,8 @@ export class HubScreen implements Scene {
     this.renderCard();
     this.onViewChange();
     this.hooks.changed?.();
+    // The map only draws when asked: whatever changed may show on it, damage and all.
+    this.view.requestRender();
   }
 
   private renderList(): void {
