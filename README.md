@@ -79,7 +79,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   Thunder Blaster 3) but, like training, never makes anyone leap, smash walls or count as a parahuman. Everyone carries
   up to two pieces of kit, counting other Tinkers' gadgets, or all of their own gadgets if they have more. Drones are a
   Master power that launches minions: a recon drone (Master 2) puts up one quadcopter with Mover 2 to fly ahead and
-  look, a strike drone (Master 4) two that add a Striker 3 and dive on whoever you point them at. Each kit keeps its own
+  look, a strike drone (Master 3) two that add a Striker 2 and dive on whoever you point them at. Each kit keeps its own
   drones going. They fly, have no fists, fall out of the sky when whoever flies them goes down, and are machines like
   turrets, so Trump powers can't touch them.
 - **Vehicles** (`VEHICLES` in `src/core/vehicles.ts`, the garage in `src/campaign/state.ts`): a round lasts about 4 s,

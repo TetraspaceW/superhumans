@@ -211,8 +211,8 @@ export const GEAR: GearKind[] = [
     drone: [['Mover', 2, '風', 'Four rotors and a battery.']],
   },
   {
-    name: 'Strike drone', type: 'drones', cls: 'Master', rating: 4, element: '火', desc: 'Two armed quadcopters that dive on whoever you point them at.',
-    drone: [['Mover', 2, '風', 'Four rotors and a racing motor.'], ['Striker', 3, '火', 'Drops an incendiary charge from point-blank range.']],
+    name: 'Strike drone', type: 'drones', cls: 'Master', rating: 3, element: '火', desc: 'Two armed quadcopters that dive on whoever you point them at.',
+    drone: [['Mover', 2, '風', 'Four rotors and a racing motor.'], ['Striker', 2, '火', 'Drops an incendiary charge from point-blank range.']],
   },
 ];
 

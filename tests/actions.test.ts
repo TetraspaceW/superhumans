@@ -242,11 +242,11 @@ describe('actions', () => {
     };
     // Each kit keeps its own drones going: launching one doesn't use up the other.
     launch('Recon drone 2');
-    launch('Strike drone 4');
+    launch('Strike drone 3');
     const recon = b.units.filter((x) => x.name === 'Recon drone');
     const strike = b.units.filter((x) => x.name === 'Strike drone');
     expect(recon.length).toBe(minionCap(2));
-    expect(strike.length).toBe(minionCap(4));
+    expect(strike.length).toBe(minionCap(3));
     expect(actionsFor(b, pilot).some((a) => a.kind === 'summon')).toBe(false);
     for (const d of [...recon, ...strike]) {
       expect(d.kind).toBe('minion');
@@ -258,7 +258,7 @@ describe('actions', () => {
     expect(unitStats(recon[0]).move).toBe(moveRange(2));
     expect(actionsFor(b, recon[0])).toEqual([]);
     expect(unitStats(strike[0]).move).toBe(moveRange(2));
-    expect(actionsFor(b, strike[0]).map((a) => a.label)).toEqual(['Strike 3']);
+    expect(actionsFor(b, strike[0]).map((a) => a.label)).toEqual(['Strike 2']);
 
     // Suppressing whoever flies them takes their own powers down, but not the drones or the kit that flies them.
     const spot = findStandable(b, nul, pilot.x + 1, pilot.y, 4)!;
@@ -266,7 +266,7 @@ describe('actions', () => {
     nul.y = spot.y;
     nul.acted = false;
     doAction(b, nul, act(b, nul, 'suppress'), { unit: pilot });
-    expect(effectivePowers(pilot).map((p) => [p.cls, p.rating])).toEqual([['Blaster', 1], ['Master', 2], ['Master', 4]]);
+    expect(effectivePowers(pilot).map((p) => [p.cls, p.rating])).toEqual([['Blaster', 1], ['Master', 2], ['Master', 3]]);
     for (const d of [...recon, ...strike]) expect(d.statuses).toEqual([]);
   });
 
