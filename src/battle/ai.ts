@@ -1,7 +1,7 @@
 import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  SAFE_EXIT, actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut,
+  SAFE_EXIT, actionsFor, alive, analyzeBonus, approachFor, approachAndAct, dist, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut, running,
   reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob, reachDist, riders, speedOf, standError,
   suppressAmount, trumpAffected, unitById, unitStats, vehicleOf, visibleTo,
 } from './rules';
@@ -448,12 +448,18 @@ function tryAct(b: Battle, u: Unit, settled = false): BattleEvent[] | null {
   }
 }
 
+/** Superhumans who can outrun the vehicle would sooner go on foot. */
+const outruns = (r: Unit, v: Unit): boolean => unitStats(r).move > unitStats(v).move * running(v);
+
 /**
- * Where the driver of `v` is taking whoever is aboard: toward the fight, to stop where the longest reach among them
- * will tell once they're out; or with nobody to go after, nowhere.
+ * Where the driver of `v` is taking whoever is aboard and would rather ride: toward the fight, to stop where the
+ * longest reach among them will tell once they're out; or with nobody to go after, nowhere. Null if nobody wants a lift.
  */
 function destination(b: Battle, v: Unit): { goal: P; reach: number } | null {
-  const attacks = riders(b, v).map((r) => bestAttack(b, r)).filter((a): a is ActionDef => !!a);
+  const attacks = riders(b, v)
+    .filter((r) => !outruns(r, v))
+    .map((r) => bestAttack(b, r))
+    .filter((a): a is ActionDef => !!a);
   if (!attacks.length) return null;
   const goal = goalFor(b, v);
   const reach = goal?.visible ? attacks.reduce((x, y) => (y.range > x.range ? y : x)).range : 1;
@@ -463,10 +469,10 @@ function destination(b: Battle, v: Unit): { goal: P; reach: number } | null {
 /** How much closer each vehicle got to where it was going the last time it was driven. */
 const headway = new WeakMap<Unit, number>();
 
-/** Drive whoever is aboard toward the fight (see destination); or with nobody to go after, pull up. */
+/** Drive whoever is aboard toward the fight (see destination); with nobody to go after, or nobody to take, pull up. */
 function drive(b: Battle, v: Unit): BattleEvent[] {
-  const to = destination(b, v);
-  if (!to) return [];
+  if (!riders(b, v).length) return [];
+  const to = destination(b, v) ?? { goal: { x: v.x, y: v.y }, reach: 1 };
   const before = dist(v, to.goal);
   const ev = driveToward(b, v, to.goal, to.reach);
   headway.set(v, before - dist(v, to.goal));
@@ -475,13 +481,15 @@ function drive(b: Battle, v: Unit): BattleEvent[] {
 
 /**
  * Has `u`'s vehicle taken it as far as it's going to? It has once it's stopped, either where the driver meant to stop
- * or getting no closer: in reach of a Blaster with a building in the way, say, or round the back of a bank.
+ * or getting no closer than `u` would on foot: in reach of a Blaster with a building in the way, say, or round the
+ * back of a bank. Anyone it would only slow down is better off out of it as soon as it stops.
  */
 function dropped(b: Battle, u: Unit): boolean {
   const v = vehicleOf(b, u);
   if (!v || Math.abs(speedOf(v)) > SAFE_EXIT) return false;
+  if (outruns(u, v)) return true;
   const to = destination(b, v);
-  return !to || dist(v, to.goal) <= to.reach || (headway.get(v) ?? Infinity) < 5;
+  return !to || dist(v, to.goal) <= to.reach || (headway.get(v) ?? Infinity) < unitStats(u).move;
 }
 
 /** Get out of the vehicle, if there's anywhere to. */

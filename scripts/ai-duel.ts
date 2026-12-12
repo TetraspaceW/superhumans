@@ -75,12 +75,19 @@ function setup(seed: number): BattleSetup {
   return { worldSeed: 1234, seed, center: { x: s.x, y: s.y }, player, enemy, scene: battleScene(s), rides };
 }
 
+/** Where everyone still in it is, for VERBOSE: "Spark 120,-40 (car)". */
+const where = (b: Battle): string =>
+  b.units
+    .filter((u) => !u.down)
+    .map((u) => `${u.name} ${u.x},${u.y}${u.aboard ? ' (aboard)' : ''}${u.kind === 'vehicle' ? ` ${(u.speed ?? 0).toFixed(0)} m/s` : ''}`)
+    .join('; ');
+
 function fight(seed: number, heroes: Ai, villains: Ai, time: number[], show?: (b: Battle) => void): Outcome {
   const b: Battle = createBattle(setup(seed));
   const start = b.units.map((u) => u.health);
   while (b.winner === null && b.turn < 80) {
     const ai = b.active === 0 ? heroes : villains;
-    if (show) b.log.push(`== turn ${b.turn}, ${b.active === 0 ? 'heroes' : 'villains'}`);
+    if (show) b.log.push(`== turn ${b.turn}, ${b.active === 0 ? 'heroes' : 'villains'}${process.env.VERBOSE ? `: ${where(b)}` : ''}`);
     const t0 = performance.now();
     for (const _ of ai.aiTurn(b, b.active)) { /* drain */ }
     time[b.active] += performance.now() - t0;
