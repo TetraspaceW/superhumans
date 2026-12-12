@@ -152,8 +152,8 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     for (const hero of rng.shuffle([...beaten])) {
       if (c.roster.length >= MAX_ROSTER) break;
       const v = villainById(c, hero.id);
-      // Loners are the easiest to turn; a gang boss almost never switches sides.
-      const baseChance = !v ? 0.4 : isLeader(c, v) ? 0.15 : v.factionId ? 0.3 : 0.45;
+      // Turning is rare. Loners are the easiest to turn; a gang boss almost never switches sides.
+      const baseChance = !v ? 0.12 : isLeader(c, v) ? 0.05 : v.factionId ? 0.1 : 0.15;
       const chance = baseChance * (v ? orgDefectionMultiplier(c, v) : 1);
       if (rng.chance(chance)) {
         out.offer = hero;
