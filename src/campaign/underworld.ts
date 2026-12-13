@@ -293,34 +293,41 @@ function strength(c: Campaign, f: Faction): number {
   return s;
 }
 
+/** Could these two gangs come to blows over turf: close enough, and not kept apart by an organisation over them? */
+const contested = (c: Campaign, f: Faction, g: Faction): boolean =>
+  !orgBlocksTurfWar(c, f, g) && far(f, g) <= turfRadius(c, f) + turfRadius(c, g) + 2_000;
+
 function turfWars(c: Campaign, rng: Rng, busy: Set<string>): void {
   const warChance = c.arc?.phase === 'vacuum' ? 0.16 : 0.03;
   for (let i = 0; i < c.factions.length; i++) {
     for (let j = i + 1; j < c.factions.length; j++) {
       const f = c.factions[i];
       const g = c.factions[j];
-      if (orgBlocksTurfWar(c, f, g)) continue;
-      if (far(f, g) > turfRadius(c, f) + turfRadius(c, g) + 2_000 || !rng.chance(warChance)) continue;
-      clash(c, rng, f, g, busy);
+      if (!contested(c, f, g) || !rng.chance(warChance)) continue;
+      clash(c, rng, f, g, (v) => ready(c, v, busy));
       return; // one gang war a day is plenty
     }
   }
 }
 
-function clash(c: Campaign, rng: Rng, f: Faction, g: Faction, busy: Set<string>): void {
+/**
+ * Two gangs fight it out, somewhere between their turfs unless it's `at`. The stronger usually comes out on top; the
+ * other loses goons, and maybe one of its superhumans who were `exposed` gets hurt.
+ */
+function clash(c: Campaign, rng: Rng, f: Faction, g: Faction, exposed: (v: Villain) => boolean, at?: Spot): void {
   const sf = strength(c, f);
   const sg = strength(c, g);
   if (sf + sg <= 0) return;
   const [win, lose] = rng.chance(sf / (sf + sg)) ? [f, g] : [g, f];
   win.notoriety++;
   lose.goons = Math.max(0, lose.goons - rng.int(1, 3));
-  const exposed = factionMembers(c, lose).filter((v) => ready(c, v, busy));
-  const victim = exposed.length ? rng.pick(exposed) : null;
+  const hurtable = factionMembers(c, lose).filter(exposed);
+  const victim = hurtable.length ? rng.pick(hurtable) : null;
   if (victim) {
     victim.hero.health = 0.2;
     victim.hero.outUntil = c.day + 2;
   }
-  const at = landPoint(c.worldSeed, rng, 1_500, (f.x + g.x) / 2, (f.y + g.y) / 2);
+  at ??= landPoint(c.worldSeed, rng, 1_500, (f.x + g.x) / 2, (f.y + g.y) / 2);
   const fighters = [...factionMembers(c, f), ...factionMembers(c, g)].filter((v) => !inCustody(v));
   scuffle(c.damage, c.day, rng, at.x, at.y, Math.max(3, ...fighters.map(tierOf)) - 1, win.element);
   const place = placeName(at.x, at.y, c.worldSeed);
@@ -370,43 +377,90 @@ export function crewName(lead: Hero | null, f: Faction | undefined, size: number
   return size > 1 ? `${lead.name} and the ${f.name}` : `${lead.name} of the ${f.name}`;
 }
 
-interface JobSpec {
+/** Who goes on a job: the superhuman leading it (if anyone), the superhumans with them, and how many goons. */
+interface Crew {
   lead: Villain | null;
   superhumans: Villain[];
   goons: number;
+}
+
+interface JobSpec extends Crew {
   at: Spot;
   faction?: Faction;
   tag?: string;
+  /** A turf war: the rival gang's crew. */
+  rival?: Crew & { faction: Faction };
+}
+
+/** How likely a gang's job is to be a turf war, when there's a neighbouring gang to fight. More so in a power vacuum. */
+const turfWarChance = (c: Campaign): number => (c.arc?.phase === 'vacuum' ? 0.4 : 0.15);
+
+/** The crew's superhumans, and their goons, who are no tougher than tier 3 or the lead. */
+function muster(rng: Rng, crew: Crew): Hero[] {
+  const tier = crew.lead ? tierOf(crew.lead) : 3;
+  const members: Hero[] = crew.superhumans.map((v) => v.hero);
+  for (let i = 0; i < crew.goons; i++) members.push(generateMook(rng, Math.min(3, tier)));
+  return members;
 }
 
 function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
   const tier = j.lead ? tierOf(j.lead) : 3;
-  const members: Hero[] = j.superhumans.map((v) => v.hero);
-  for (let i = 0; i < j.goons; i++) members.push(generateMook(rng, Math.min(3, tier)));
-  // The job itself: a bank, a house, the docks, somewhere near where they work.
-  const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at);
+  const members = muster(rng, j);
+  const r = j.rival;
+  const rivals = r ? muster(rng, r) : [];
+  // The job itself: a bank, a house, the docks, somewhere near where they work; or a rival gang, out on the street.
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at, r && 'turf-war');
   const threat: Threat = {
     name: crewName(j.lead?.hero ?? null, j.faction, members.length, j.tag ?? ''),
     tier,
     members,
     reward: threatReward(rng, tier, j.faction?.notoriety ?? j.lead?.notoriety ?? 0),
-    desc: `Reported ${crime.text} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.`,
+    desc: `Reported ${crime.text}${r ? ` with the ${r.faction.name}` : ''} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.`,
   };
+  if (r) {
+    // Two crews to stop, and a bounty on each.
+    const theirs = r.lead ? tierOf(r.lead) : 3;
+    threat.name += ` vs ${crewName(r.lead?.hero ?? null, r.faction, rivals.length, '')}`;
+    threat.tier = Math.max(tier, theirs);
+    threat.members = [...members, ...rivals];
+    threat.reward += threatReward(rng, theirs, r.faction.notoriety);
+  }
   const sighting: ThreatSighting = {
     id: `s${c.nonce++}`, kind: 'threat', x: at.x, y: at.y, threat, expires: c.day + rng.int(3, 5), found: false, factionId: j.faction?.id,
-    crime: crime.text, act: crime.id, civilians,
+    crime: crime.text, act: crime.id, civilians, ...(r && { rival: { factionId: r.faction.id, ids: rivals.map((h) => h.id) } }),
   };
   applyOrgJobEffects(c, rng, sighting);
   return sighting;
 }
 
-function gangJob(c: Campaign, rng: Rng, f: Faction, lead: Villain | null, crew: Villain[]): ThreatSighting {
+/** Of `crew`, whoever's closest in strength to `tier`. */
+const nearestTier = (crew: Villain[], tier: number): Villain =>
+  crew.reduce((a, b) => (Math.abs(tierOf(b) - tier) < Math.abs(tierOf(a) - tier) ? b : a));
+
+/** Who a gang sends with `lead`: maybe a couple of the others, none stronger, and goons unless the lead is too strong. */
+function lineUp(rng: Rng, f: Faction, lead: Villain | null, crew: Villain[]): Crew {
   const tier = lead ? tierOf(lead) : 3;
   const superhumans = lead ? [lead, ...rng.shuffle(crew.filter((v) => v !== lead && tierOf(v) <= tier)).slice(0, rng.int(0, 2))] : [];
   let goons = 0;
   if (!lead) goons = Math.min(f.goons, rng.int(3, 5));
   else if (tier <= 6) goons = Math.min(f.goons, rng.int(tier <= 3 ? tier : 0, 3));
-  return job(c, rng, { lead, superhumans, goons, at: landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y), faction: f });
+  return { lead, superhumans, goons };
+}
+
+function gangJob(c: Campaign, rng: Rng, f: Faction, lead: Villain | null, crew: Villain[]): ThreatSighting {
+  const ours = lineUp(rng, f, lead, crew);
+  // Sometimes it's a turf war, against a neighbouring gang with someone free to fight it.
+  const busy = new Set([...onJob(c), ...ours.superhumans.map((v) => v.hero.id)]);
+  const free = (g: Faction) => factionMembers(c, g).filter((v) => ready(c, v, busy));
+  const rivals = c.factions.filter((g) => g !== f && contested(c, f, g) && (free(g).length || g.goons >= 3));
+  if (rivals.length && rng.chance(turfWarChance(c))) {
+    const g = rng.pick(rivals);
+    const them = free(g);
+    const theirs = lineUp(rng, g, them.length ? nearestTier(them, lead ? tierOf(lead) : 3) : null, them);
+    const at = landPoint(c.worldSeed, rng, 1_500, (f.x + g.x) / 2, (f.y + g.y) / 2);
+    return job(c, rng, { ...ours, at, faction: f, rival: { ...theirs, faction: g } });
+  }
+  return job(c, rng, { ...ours, at: landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y), faction: f });
 }
 
 function soloJob(c: Campaign, rng: Rng, v: Villain): ThreatSighting {
@@ -439,7 +493,7 @@ export function planJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
   for (const f of c.factions) {
     const crew = factionMembers(c, f).filter((v) => ready(c, v, busy));
     if (crew.length) {
-      const lead = crew.reduce((a, b) => (Math.abs(tierOf(b) - tier) < Math.abs(tierOf(a) - tier) ? b : a));
+      const lead = nearestTier(crew, tier);
       options.push([() => gangJob(c, rng, f, lead, crew), 1.5 * fit(tierOf(lead)) * (1 + 0.15 * f.notoriety)]);
     } else if (f.goons >= 3 && tier <= 5) {
       options.push([() => gangJob(c, rng, f, null, []), 0.5 * fit(3)]);
@@ -462,8 +516,15 @@ function crewLabel(c: Campaign, s: ThreatSighting): string {
   return f ? `${lead.name} and the ${f.name}` : superhumans.length > 1 ? `${lead.name}'s crew` : lead.name;
 }
 
-/** A job nobody stopped: the crew gets away with it and their reputation grows. */
+/** A job nobody stopped: the crew gets away with it and their reputation grows. A turf war is settled between them. */
 export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
+  const ours = factionById(c, s.factionId);
+  const theirs = factionById(c, s.rival?.factionId);
+  if (ours && theirs) {
+    const fought = new Set(s.threat.members);
+    clash(c, rng, ours, theirs, (v) => fought.has(v.hero), s);
+    return;
+  }
   const superhumans = s.threat.members.map((m) => villainById(c, m.id)).filter((v): v is Villain => !!v);
   for (const v of superhumans) v.notoriety++;
   const f = factionById(c, s.factionId);
@@ -479,14 +540,36 @@ export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
   news(c, `${crewLabel(c, s)} got away with ${s.crime ?? 'it'}.`, 'bad', s);
 }
 
+/** At a turf war, the crew that pulled the job and the rival crew. */
+export function turfSides(s: ThreatSighting): [Hero[], Hero[]] {
+  const theirs = new Set(s.rival?.ids);
+  return [s.threat.members.filter((m) => !theirs.has(m.id)), s.threat.members.filter((m) => theirs.has(m.id))];
+}
+
+/** At a turf war, what the two crews are called in the fight: their gangs' names. */
+export const turfCrews = (c: Campaign, s: ThreatSighting): string[] | undefined =>
+  s.rival && [factionById(c, s.factionId)?.name ?? '', factionById(c, s.rival.factionId)?.name ?? ''];
+
 /** After a fight thins out a crew that's still at large: re-rate it and rename it after whoever leads it now. */
 export function refreshThreat(c: Campaign, s: ThreatSighting, formerLead?: string): void {
   const t = s.threat;
+  t.tier = Math.max(...t.members.map(heroTier));
+  if (s.rival) {
+    const [ours, theirs] = turfSides(s);
+    t.name = `${crewNow(c, ours, s.factionId)} vs ${crewNow(c, theirs, s.rival.factionId)}`;
+    return;
+  }
   const superhumans = t.members.filter((m) => !m.mook);
   const lead = superhumans.length ? superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a)) : null;
-  t.tier = Math.max(...t.members.map(heroTier));
   if (lead && t.name.startsWith(lead.name)) return;
   t.name = crewName(lead, factionById(c, s.factionId), t.members.length, ', still at large', formerLead);
+}
+
+/** What a crew that's still at large is called now, after whoever leads it. */
+function crewNow(c: Campaign, members: Hero[], factionId: string | undefined): string {
+  const superhumans = members.filter((m) => !m.mook);
+  const lead = superhumans.length ? superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a)) : null;
+  return crewName(lead, factionById(c, factionId), members.length, ', still at large');
 }
 
 /** What you've seen of a villain's powers: everything if analyzed, otherwise what they used. */

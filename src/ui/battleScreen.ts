@@ -18,7 +18,7 @@ import { DamageLayer } from '../render/damage';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
 import { FieldLayer, fieldTip, fieldsMove } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
-import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
+import { CIVILIAN_FILL, RIVAL_COLOR, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
 import { COVER_HP, COVER_NAME, PARTITION_HP, buildingsInRect, onRing, type Building } from '../world/city';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
@@ -74,6 +74,10 @@ const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
 const unitColor = (u: Unit): string => (u.powers.length ? ELEMENT_INFO[primaryPower(u).element].color : CIVILIAN_FILL);
 const TEAM_TINTS = ['rgba(77,163,255,0.16)', 'rgba(255,77,94,0.16)', 'rgba(242,211,107,0.12)'];
 const SIDE_NAMES = ['yours', 'enemy', 'civilian'];
+/** The colour of `u`'s side, or at a turf war of their crew. */
+const sideColor = (u: Unit): string => (u.crew === 1 ? RIVAL_COLOR : TEAM_COLORS[u.team]);
+/** Whose side `u` is on: at a turf war, the crew's name. */
+const sideName = (b: Battle, u: Unit): string => (u.crew !== undefined && b.scene?.crews?.[u.crew]) || SIDE_NAMES[u.team];
 const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
 /**
  * Walkers who can move further than this get no reach image (flooding it would
@@ -340,7 +344,7 @@ export class BattleScreen implements Scene {
       drawToken(ctx, sx, sy, {
         r,
         fill: unitColor(u),
-        ring: TEAM_COLORS[u.team],
+        ring: sideColor(u),
         symbol: classSymbol(u),
         square: u.kind === 'turret',
         dashed: d.hidden,
@@ -365,7 +369,7 @@ export class BattleScreen implements Scene {
   private vehicleStyle(u: Unit, d: Display): VehicleStyle {
     const k = vehicleKind(u);
     const mpp = this.view.cam.mpp;
-    return { shape: k.shape, len: k.length / mpp, wid: k.width / mpp, angle: d.facing ?? 0, ring: TEAM_COLORS[u.team] };
+    return { shape: k.shape, len: k.length / mpp, wid: k.width / mpp, angle: d.facing ?? 0, ring: sideColor(u) };
   }
 
   /** Vehicles go under everyone's tokens: wrecks where they were wrecked, the rest with a badge for who's inside. */
@@ -1213,7 +1217,7 @@ export class BattleScreen implements Scene {
           await this.frame(wpts, e.t === 'knockback' ? 1 / 8 : 1 / 25);
           const lens = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y));
           const total = lens.reduce((x, y) => x + y, 0) || 1;
-          this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : TEAM_COLORS[u.team]));
+          this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : sideColor(u)));
           await this.tween(Math.min(1100, 260 + (total / cam.mpp) * 0.9) * (e.t === 'knockback' ? 0.6 : 1), (t) => {
             if (turnBy) d.facing = turnFrom + turnBy * t;
             let along = t * total;
@@ -1377,12 +1381,12 @@ export class BattleScreen implements Scene {
           const show = this.seen(u, d);
           d.down = true;
           if (show && e.safe) {
-            this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
+            this.view.addEffect(ring(p, 1.5, sideColor(u), 900));
             this.view.addEffect(floatText(p, 'SAFE', '#8affb0', 15, 1400, 44));
             await this.wait(250);
           } else if (show) {
             const what = u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : u.kind === 'vehicle' ? 'WRECKED' : u.kind === 'civilian' ? 'HURT' : 'DOWN';
-            this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
+            this.view.addEffect(ring(p, 1.5, sideColor(u), 900));
             this.view.addEffect(floatText(p, what, '#ff9a9a', 15, 1400, 44));
             await this.wait(250);
           }
@@ -1538,7 +1542,7 @@ export class BattleScreen implements Scene {
         'div',
         { class: 'unit-head' },
         h('span', { class: 'sym big', style: { color: unitColor(u) } }, classSymbol(u)),
-        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, unitSummary(u))),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, unitSummary(u))),
         h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
       ),
       h(
@@ -1645,8 +1649,8 @@ export class BattleScreen implements Scene {
       h(
         'div',
         { class: 'unit-head' },
-        h('span', { class: 'sym big', style: { color: TEAM_COLORS[u.team] } }, k.icon),
-        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
+        h('span', { class: 'sym big', style: { color: sideColor(u) } }, k.icon),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
         h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
       ),
       h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${u.wear ? `${Math.round(handling(u).kmh)} km/h, worn from ${k.kmh}` : `${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round)`} · ${k.seats} seats · armour ${k.armour}`),
@@ -1717,7 +1721,7 @@ export class BattleScreen implements Scene {
     if (stack && stack.members.length > 1) {
       clear(tip).append(
         h('div', { class: 'tip-name' }, `${stack.members.length} units here`),
-        ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: TEAM_COLORS[m.u.team] } }, '● '), m.u.name)),
+        ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: sideColor(m.u) } }, '● '), m.u.name)),
         h('div', { class: 'hint' }, 'Click to zoom in'),
       );
       place();
@@ -1802,7 +1806,7 @@ export class BattleScreen implements Scene {
     const st = unitStats(u);
     const mine = u.team === 0;
     const lines: (HTMLElement | string)[] = [
-      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])),
+      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))),
       h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
     ];
     if (u.kind === 'vehicle') {

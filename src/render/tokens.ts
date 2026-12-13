@@ -5,6 +5,8 @@ import { pulseArea } from './pulse';
 
 /** Your side, the villains, and civilians caught in the middle. */
 export const TEAM_COLORS = ['#4da3ff', '#ff4d5e', '#f2d36b'] as const;
+/** At a turf war, the second of the rival crews; the first keeps the villains' colour. */
+export const RIVAL_COLOR = '#c46bff';
 /** What a civilian's token is filled with, since they have no powers to colour it. */
 export const CIVILIAN_FILL = '#8d96a6';
 

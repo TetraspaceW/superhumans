@@ -117,7 +117,9 @@ describe('sightings', () => {
     const share = (thinker: boolean) => {
       let found = 0;
       let all = 0;
-      for (const seed of [31, 32, 33]) {
+      // Most jobs get spotted sooner or later either way, so the difference is a couple of points: it takes a few
+      // dozen campaigns for it to show through the luck of the draw.
+      for (let seed = 31; seed <= 60; seed++) {
         const c = campaign(seed);
         if (thinker) c.roster.push(generateHero(makeRng(seed), 4, { cls: 'Thinker' }));
         const ever = new Map<string, boolean>();

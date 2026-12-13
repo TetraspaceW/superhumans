@@ -185,8 +185,10 @@ export const primaryPower = (u: Unit): Power =>
 export const dist = (a: P, b: P): number => S.cheb(a.x, a.y, b.x, b.y);
 /** Everyone still on the board. Whoever is riding in a vehicle is inside it, not out on the board. */
 export const alive = (b: Battle): Unit[] => b.units.filter((u) => !u.down && !u.aboard);
-/** Are these two on opposite sides? Civilians are nobody's enemy. */
-export const isFoe = (a: Unit, o: Unit): boolean => a.team !== o.team && a.team !== NEUTRAL && o.team !== NEUTRAL;
+/** Are these two on opposite sides, or in rival crews at a turf war? Civilians are nobody's enemy. */
+export const isFoe = (a: Unit, o: Unit): boolean => a.team !== NEUTRAL && o.team !== NEUTRAL && (a.team !== o.team || a.crew !== o.crew);
+/** Are these two on the same side, and in the same crew? */
+export const isAlly = (a: Unit, o: Unit): boolean => a.team === o.team && a.crew === o.crew;
 const sideOf = (u: Unit): Team | undefined => (u.team === NEUTRAL ? undefined : u.team);
 export const unitById = (b: Battle, id: string): Unit | undefined => b.units.find((u) => u.id === id);
 
@@ -1130,6 +1132,9 @@ function raiseAlarm(b: Battle, ev?: BattleEvent[]): void {
 /** Is this villain still busy with the job, not yet aware of the heroes? */
 export const onTheJob = (b: Battle, u: Unit): boolean => u.team === 1 && !!b.scene && !b.scene.alerted;
 
+/** Is `a` out to get `o`? Any foe, except that villains still on the job only go after the rival crew, if there is one. */
+export const goesAfter = (b: Battle, a: Unit, o: Unit): boolean => isFoe(a, o) && (o.team === a.team || !onTheJob(b, a));
+
 // ------------------------------------------------------------------ actions
 
 const ATTACK_VERBS: Partial<Record<PowerClass, string>> = {
@@ -1148,7 +1153,7 @@ const minionsOf = (b: Battle, u: Unit, p: Power): Unit[] => ownedBy(b, u, 'minio
 function turretFor(b: Battle, u: Unit, p: Power, at: P, probe = false): Unit {
   return newUnit(b, {
     id: probe ? 'probe' : undefined,
-    name: `${u.name}'s turret`, team: u.team, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
+    name: `${u.name}'s turret`, team: u.team, crew: u.crew, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
     powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
   });
 }
@@ -1311,8 +1316,8 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   if (!v || v.down) return 'Pick a target';
   if (v.aboard) return `${v.name} is inside ${theVehicle(vehicleOf(b, v) ?? v)}`;
   if (v.kind === 'vehicle' && !attack) return 'Pick a person, not a vehicle';
-  if (a.target === 'enemy' && v.team === u.team) return 'Pick an enemy';
-  if (a.target === 'ally' && v.team !== u.team) return 'Pick an ally';
+  if (a.target === 'enemy' && isAlly(u, v)) return 'Pick an enemy';
+  if (a.target === 'ally' && !isAlly(u, v)) return 'Pick an ally';
   if (a.target === 'other' && v === u) return 'Pick someone else';
   if ((a.kind === 'suppress' || a.kind === 'empower' || a.kind === 'mimic') && !trumpAffected(v)) {
     return 'Unaffected by Trump powers';
@@ -2079,7 +2084,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       const smothered = hasStatus(u, 'suppress');
       for (let i = 0; i < n; i++) {
         const m = newUnit(b, {
-          name: p.gear ?? b.rng.pick(names), team: u.team, kind: 'minion', ownerId: u.id, fromPower: p.id, x: u.x, y: u.y,
+          name: p.gear ?? b.rng.pick(names), team: u.team, crew: u.crew, kind: 'minion', ownerId: u.id, fromPower: p.id, x: u.x, y: u.y,
           powers: (p.sub ?? []).map((s) => ({ ...s, id: `${s.id}-${b.nextId}` })),
         });
         if (smothered && trumpAffected(m)) m.statuses.push({ ...smothered });
@@ -2220,7 +2225,7 @@ export function boardError(b: Battle, u: Unit, v: Unit): string | null {
   if (u.aboard === v.id) return `Already in ${theVehicle(v)}`;
   if (Math.abs(speedOf(v)) > SAFE_EXIT) return `${capital(theVehicle(v))} is going too fast to get into`;
   const crew = riders(b, v);
-  if (crew.some((r) => r.team !== u.team)) return `Somebody else is in ${theVehicle(v)}`;
+  if (crew.some((r) => !isAlly(r, u))) return `Somebody else is in ${theVehicle(v)}`;
   if (crew.length >= vehicleKind(v).seats) return `${capital(theVehicle(v))} is full`;
   // No stepping out to shoot and ducking back in: a parked car is no bunker.
   if (u.acted) return `Can't get into ${theVehicle(v)} after acting this turn`;
@@ -2245,6 +2250,7 @@ export function board(b: Battle, u: Unit, v: Unit): BattleEvent[] {
   u.y = v.y;
   u.moveLeft = 0;
   v.team = u.team;
+  v.crew = u.crew;
   ev.push({ t: 'board', id: u.id, vehicleId: v.id });
   log(b, ev, `${u.name} gets into ${theVehicle(v)}.`, u.id);
   b.version++;
@@ -2407,6 +2413,8 @@ export interface Combatant {
   kit?: Power[];
   /** Ids of this hero's powers the other side has seen in earlier fights. */
   known?: string[];
+  /** At a turf war, which of the two rival crews they fight for. */
+  crew?: number;
 }
 
 export function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
@@ -2414,6 +2422,7 @@ export function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
     name: c.hero.name, team, kind: c.hero.mook ? 'mook' : 'hero', heroId: c.hero.id, x: 0, y: 0,
     powers: [...c.hero.powers, ...(c.kit ?? [])],
   });
+  if (c.crew !== undefined) u.crew = c.crew;
   // Wounds from earlier fights carry over.
   u.health = c.hero.health ?? 1;
   for (const id of c.known ?? []) u.known.add(id);
@@ -2440,6 +2449,8 @@ export interface SceneSetup {
   brief: string;
   /** The vehicle they're breaking into, with the civilians locked inside it. */
   vehicle?: VehicleModel;
+  /** At a turf war, what each crew is called, by their `crew`. */
+  crews?: string[];
 }
 
 /** A vehicle the squad brings along. */
@@ -2593,16 +2604,20 @@ function park(b: Battle, v: Unit, p: P, facings: number[]): P {
   return at;
 }
 
+/** How far either side of the spot rival crews square up at a turf war: in easy reach of each other's guns. */
+const TURF_FRONT = 15;
+
 /**
  * Put the villains where they're pulling the job: inside the building if it's standing, the hostages huddled
  * together with someone standing over them, the goons on the doors and the superhumans wherever the job has taken them.
- * Out in the open they're gathered round the spot, with any bystanders scattered about.
+ * Out in the open they're gathered round the spot, or at a turf war round either end of it, with any bystanders
+ * scattered about.
  */
 function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe: P): void {
   const rng = b.rng;
   const cell = b.city.cell(at.x, at.y);
   const bd = setup.indoors && cell.kind === 'floor' ? cell.building : null;
-  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: false };
+  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: false, ...(setup.crews && { crews: setup.crews }) };
   b.log.push(setup.brief);
   const civilians = setup.civilians.map((name) => newUnit(b, { name, team: NEUTRAL, kind: 'civilian', x: 0, y: 0, powers: [] }));
   // The vehicle they're after, stopped in the street and already dented, with whoever was in it locked inside.
@@ -2630,7 +2645,7 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
     ? (x: number, y: number) => x > bd.x0 && x < bd.x1 - 1 && y > bd.y0 && y < bd.y1 - 1 && b.city.cell(x, y).kind === 'floor'
     : (x: number, y: number) => ['open', 'rubble'].includes(b.city.cell(x, y).kind);
   const R = bd ? Math.max(bd.x1 - bd.x0, bd.y1 - bd.y0) : 40;
-  const somewhere = (): P => (bd ? { x: rng.int(bd.x0 + 1, bd.x1 - 2), y: rng.int(bd.y0 + 1, bd.y1 - 2) } : { x: at.x + rng.int(-12, 12), y: at.y + rng.int(-12, 12) });
+  const somewhere = (around = at): P => (bd ? { x: rng.int(bd.x0 + 1, bd.x1 - 2), y: rng.int(bd.y0 + 1, bd.y1 - 2) } : { x: around.x + rng.int(-12, 12), y: around.y + rng.int(-12, 12) });
   const put = (u: Unit, p: P, within = where) => {
     const q = findStandable(b, u, p.x, p.y, R, within) ?? findStandable(b, u, p.x, p.y, R, where) ?? findStandable(b, u, p.x, p.y, R) ?? findLandNear(b, u, p);
     u.x = q.x;
@@ -2653,6 +2668,16 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
   const herded = room >= 0 ? (x: number, y: number) => where(x, y) && roomAt(bd!, x, y) === room : where;
   if (!prize) for (const u of civilians) put(u, setup.held ? pen : somewhere(), setup.held ? herded : where);
   const doors = bd ? bd.doors.filter((_, i) => i % 2 === 0) : [];
+  // At a turf war each crew holds its own end of the street, facing the other across it.
+  const ends = new Map<number | undefined, P>();
+  const crews = [...new Set(villains.map((u) => u.crew))];
+  if (crews.length > 1) {
+    const a = rng.next() * Math.PI * 2;
+    crews.forEach((k, i) => {
+      const r = i % 2 ? TURF_FRONT : -TURF_FRONT;
+      ends.set(k, { x: Math.round(at.x + Math.cos(a) * r), y: Math.round(at.y + Math.sin(a) * r) });
+    });
+  }
   let d = 0;
   for (const u of villains) {
     if (u === guard) continue;
@@ -2660,7 +2685,7 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
       const door = doors[d++ % doors.length];
       put(u, { x: clamp(door.x, bd!.x0 + 1, bd!.x1 - 2), y: clamp(door.y, bd!.y0 + 1, bd!.y1 - 2) });
     } else {
-      put(u, somewhere());
+      put(u, somewhere(ends.get(u.crew)));
     }
   }
 }
