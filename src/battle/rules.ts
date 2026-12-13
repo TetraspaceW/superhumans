@@ -143,7 +143,7 @@ export const hpOf = (u: Unit): number => Math.max(0, u.health * unitStats(u).max
 const STRUCT_MULT = { breaker: 3, melee: 1, ranged: 0.5, aoe: 6 };
 
 /** Damage a unit does to a wall it barrels into (Brutes, or Breakers in breaker state); 0 if it can't. */
-export function wallBreakPower(u: Unit): number {
+function wallBreakPower(u: Unit): number {
   let r = 0;
   for (const p of effectivePowers(u)) {
     if (p.mundane) continue; // however tough the training or the armour, people use the door
@@ -466,7 +466,7 @@ function driveVia(opts: DriveOptions, e: DriveEnd, at: P): DriveRoute {
 }
 
 /** A drive this round that ends on `to`, getting there as slowly (or as fast) as `v` can; null if it can't. */
-export function driveRoute(b: Battle, v: Unit, to: P, prefer: Arrival = 'slow'): DriveRoute | null {
+function driveRoute(b: Battle, v: Unit, to: P, prefer: Arrival = 'slow'): DriveRoute | null {
   const opts = driveOptions(b, v);
   const off = (e: DriveEnd) => S.cheb(e.x, e.y, to.x, to.y);
   const near = opts.ends.filter((e) => off(e) <= Math.ceil(e.slack));
@@ -690,7 +690,7 @@ export const running = (v: Unit): number => runningAt(v.wear);
 export const theVehicle = (v: Unit): string => `the ${vehicleKind(v).noun}`;
 /** Who's riding in `v`. */
 export const riders = (b: Battle, v: Unit): Unit[] => b.units.filter((u) => u.aboard === v.id && !u.down);
-export const seatsLeft = (b: Battle, v: Unit): number => vehicleKind(v).seats - riders(b, v).length;
+const seatsLeft = (b: Battle, v: Unit): number => vehicleKind(v).seats - riders(b, v).length;
 /** The vehicle `u` is riding in, if any. */
 export const vehicleOf = (b: Battle, u: Unit): Unit | undefined => (u.aboard ? unitById(b, u.aboard) : undefined);
 
@@ -734,7 +734,7 @@ export const groundAt = (b: Battle, x: number, y: number): Field[] =>
   b.city.ground.length ? fieldsAt(b.city.ground, x, y, !!b.city.inside(x, y)) : [];
 
 /** Is (x, y) out in a glare, where nobody can hide or dodge? */
-export const inGlare = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].exposes);
+const inGlare = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].exposes);
 
 /** Does standing at (x, y) hurt at the start of a turn (fire, lightning)? */
 export const hazardAt = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].hazard);
@@ -1142,7 +1142,7 @@ const ATTACK_VERBS: Partial<Record<PowerClass, string>> = {
 };
 
 export const minionCap = (rating: number): number => 1 + Math.floor(rating / 3);
-export const turretCap = (rating: number): number => 1 + Math.floor(rating / 5);
+const turretCap = (rating: number): number => 1 + Math.floor(rating / 5);
 
 const ownedBy = (b: Battle, u: Unit, kind: Unit['kind']): Unit[] =>
   b.units.filter((m) => !m.down && m.ownerId === u.id && m.kind === kind);
@@ -1860,10 +1860,10 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
 /** In tonnes, like a vehicle's: what anyone on foot weighs, however strong or tough they are. */
 const PERSON_MASS = 0.08;
 const TURRET_MASS = 0.2;
-export const massOf = (u: Unit): number => (u.kind === 'vehicle' ? vehicleKind(u).mass : u.kind === 'turret' ? TURRET_MASS : PERSON_MASS);
+const massOf = (u: Unit): number => (u.kind === 'vehicle' ? vehicleKind(u).mass : u.kind === 'turret' ? TURRET_MASS : PERSON_MASS);
 
 /** Breakers in breaker state can't be knocked about. */
-export const standsFirm = (u: Unit): boolean => u.breaker && effectivePowers(u).some((p) => p.cls === 'Breaker');
+const standsFirm = (u: Unit): boolean => u.breaker && effectivePowers(u).some((p) => p.cls === 'Breaker');
 
 /**
  * Knock `u` away along (dx, dy), `force` behind it, with a blow that would send a person `kb` metres. It's the
@@ -2259,7 +2259,7 @@ export function board(b: Battle, u: Unit, v: Unit): BattleEvent[] {
 }
 
 /** The nearest spot a rider can step out onto, or null if there's nowhere (a helicopter hovering over the river). */
-export function exitSpot(b: Battle, u: Unit): P | null {
+function exitSpot(b: Battle, u: Unit): P | null {
   const v = vehicleOf(b, u);
   for (const c of reachable(b.city, moveProfile(u), u, (v ? bodyReach(v) : 0) + EXIT_STEP)) if (!standError(b, u, c.x, c.y)) return c;
   return null;
@@ -2417,7 +2417,7 @@ export interface Combatant {
   crew?: number;
 }
 
-export function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
+function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
   const u = newUnit(b, {
     name: c.hero.name, team, kind: c.hero.mook ? 'mook' : 'hero', heroId: c.hero.id, x: 0, y: 0,
     powers: [...c.hero.powers, ...(c.kit ?? [])],
@@ -2429,7 +2429,7 @@ export function unitFromHero(b: Battle, c: Combatant, team: Team): Unit {
   return u;
 }
 
-export const teamTier = (units: Unit[]): number => Math.max(1, ...units.map((u) => unitStats(u).maxRating));
+const teamTier = (units: Unit[]): number => Math.max(1, ...units.map((u) => unitStats(u).maxRating));
 
 /** Distance between the two squads at the start: grows with how strong they are. */
 export const startSeparation = (tierA: number, tierB: number): number =>

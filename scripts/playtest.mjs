@@ -115,7 +115,7 @@ if (scenario === 'tour') {
       scr.select(me);
       const foe = b.units.find((u) => u.team === 1 && u.name === 'Monolith');
       const view = window.__sh.view;
-      return { dist: Math.max(Math.abs(me.x - foe.x), Math.abs(me.y - foe.y)), visible: scr.shown(foe), move: me.moveLeft };
+      return { dist: Math.max(Math.abs(me.x - foe.x), Math.abs(me.y - foe.y)), visible: scr.playback.shown(foe), move: me.moveLeft };
     });
     console.log('punch setup', info);
     await page.evaluate(() => window.__sh.view.flyTo(window.__sh.view.regionView()));
@@ -350,7 +350,7 @@ if (scenario === 'buildings') {
   await sleep(500);
   await shot('route-preview');
   // Hide the Thinker from the view of the hider check: who can the player see?
-  console.log('player sees lurker?', await page.evaluate(() => { const s = window.__sh.screen(); return s.shown(s.b.units[4]); }));
+  console.log('player sees lurker?', await page.evaluate(() => { const s = window.__sh.screen(); return s.playback.shown(s.b.units[4]); }));
   // Wrecker smashes the wall in front of it.
   await page.evaluate(({ bd, my }) => {
     const scr = window.__sh.screen();
@@ -677,7 +677,7 @@ if (scenario === 'turf') {
       if (panelled.has(crew)) continue;
       const pos = await page.evaluate((k) => {
         const scr = window.__sh.screen();
-        const u = scr?.b.units.find((x) => x.team === 1 && x.crew === k && !x.down && scr.shown(x));
+        const u = scr?.b.units.find((x) => x.team === 1 && x.crew === k && !x.down && scr.playback.shown(x));
         if (!u) return null;
         scr.select(u);
         const cam = window.__sh.view.cam;
@@ -760,7 +760,7 @@ if (scenario === 'heist') {
     // Hover a hostage if we can see one.
     const pos = await page.evaluate(() => {
       const scr = window.__sh.screen();
-      const u = scr.b.units.find((x) => x.kind === 'civilian' && scr.shown(x));
+      const u = scr.b.units.find((x) => x.kind === 'civilian' && scr.playback.shown(x));
       const cam = window.__sh.view.cam;
       return u && { x: cam.sx(u.x + 0.5), y: cam.sy(u.y + 0.5), name: u.name };
     });
@@ -1322,8 +1322,8 @@ if (scenario === 'sense') {
     const bd = b.scene.building;
     return {
       bank: bd && { id: bd.id, x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1, mapped: b.mapped[0].has(bd.id) },
-      blips: scr.sensed().map((s) => ({ x: s.x, y: s.y, size: s.size, people: s.people })),
-      seen: b.units.filter((u) => u.team !== 0 && scr.shown(u)).map((u) => u.name),
+      blips: scr.playback.sensed().map((s) => ({ x: s.x, y: s.y, size: s.size, people: s.people })),
+      seen: b.units.filter((u) => u.team !== 0 && scr.playback.shown(u)).map((u) => u.name),
       squad: b.units.filter((u) => u.team === 0).map((u) => `${u.name} ${u.x},${u.y}${u.aboard ? ' aboard' : ''}`),
     };
   });
