@@ -8,7 +8,7 @@ import { flood, type PathResult } from '../battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, airborne, approachAndAct, approachFor, beginTurn, blips, blurOf, board, boardError, boardingSpot, canBreakWalls, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveProfile, moveUnit, primaryPower,
-  driveOptions, handling, jumpOut, jumpRisk, kmh, riders, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, turretSpotError, turretSpotNear, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
+  driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, unknownRuns, routeTo, running, setAvoidWalls, speedOf, standError, theVehicle, turretSpotError, turretSpotNear, unitById, unitStats, vehicleKind, vehicleOf, visibleTo,
   layoutRange, wouldTopple,
 } from '../battle/rules';
 import type { Arrival, Blip, DriveRoute } from '../battle/rules';
@@ -19,7 +19,7 @@ import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects
 import { FieldLayer, fieldTip, fieldsMove } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo, type Scene } from '../render/mapview';
 import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
-import { COVER_HP, COVER_NAME, PARTITION_HP, buildingsInRect, onRing } from '../world/city';
+import { COVER_HP, COVER_NAME, PARTITION_HP, buildingsInRect, onRing, type Building } from '../world/city';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
 
@@ -116,6 +116,7 @@ export class BattleScreen implements Scene {
   private visCache = { v: -1, map: new Map<string, boolean>() };
   private blipCache: { v: number; list: Blip[] } = { v: -1, list: [] };
   private unmappedFill: CanvasPattern | null = null;
+  private unseenCache = new Map<string, { n: number; runs: number[] }>();
   private moveCache: { key: string; dest: P; route: PathResult | null; err: string | null; facing?: number; speed?: number } | null = null;
   /** The spot a long move's preview is waiting to settle on, and since when. */
   private previewWait: { key: string; since: number } | null = null;
@@ -429,17 +430,34 @@ export class BattleScreen implements Scene {
   }
 
   /**
-   * Close in, the map shows what's inside buildings, but only the ones your Thinkers have mapped: the rest are bare
-   * floor inside their outer walls, with no telling where the rooms are.
+   * Close in, the map shows what's inside buildings, but only the rooms your side has seen into and the buildings
+   * your Thinkers have mapped: the rest is bare floor inside the outer walls, with no telling where the rooms are.
    */
   private drawUnmapped(ctx: CanvasRenderingContext2D): void {
     const cam = this.view.cam;
     const upto = this.display ? this.structShown : this.b.city.hits.length;
-    ctx.fillStyle = (this.unmappedFill ??= unmappedPattern(ctx));
+    const unseen = new Path2D();
     for (const bd of buildingsInRect(cam.wx(0), cam.wy(0), cam.wx(cam.w), cam.wy(cam.h), this.b.city.seed)) {
       if (this.b.mapped[0].has(bd.id) || this.b.city.collapsed(bd, upto)) continue;
-      ctx.fillRect(cam.sx(bd.x0 + 1), cam.sy(bd.y0 + 1), (bd.x1 - bd.x0 - 2) / cam.mpp, (bd.y1 - bd.y0 - 2) / cam.mpp);
+      const known = this.b.rooms[0].get(bd.id);
+      if (!known) {
+        unseen.rect(cam.sx(bd.x0 + 1), cam.sy(bd.y0 + 1), (bd.x1 - bd.x0 - 2) / cam.mpp, (bd.y1 - bd.y0 - 2) / cam.mpp);
+        continue;
+      }
+      const runs = this.unseenRuns(bd, known);
+      for (let i = 0; i < runs.length; i += 3) unseen.rect(cam.sx(runs[i]), cam.sy(runs[i + 1]), (runs[i + 2] - runs[i]) / cam.mpp, 1 / cam.mpp);
     }
+    ctx.fillStyle = (this.unmappedFill ??= unmappedPattern(ctx));
+    ctx.fill(unseen);
+  }
+
+  /** The stretches of `bd`'s inside your side hasn't seen (see unknownRuns), worked out again as it sees more. */
+  private unseenRuns(bd: Building, known: Set<number>): number[] {
+    const c = this.unseenCache.get(bd.id);
+    if (c && c.n === known.size) return c.runs;
+    const runs = unknownRuns(this.b, 0, bd);
+    this.unseenCache.set(bd.id, { n: known.size, runs });
+    return runs;
   }
 
   private square(ctx: CanvasRenderingContext2D, p: P, R: number, fill: string, stroke: string, dashed = false, label?: string): void {
@@ -525,8 +543,14 @@ export class BattleScreen implements Scene {
       c.width = c.height = f.size;
       const g = c.getContext('2d')!;
       const img = g.createImageData(f.size, f.size);
-      // Reachable cells get a light tint; cells in range but cut off by walls or water are shaded.
+      // Reachable cells get a light tint; cells in range but cut off by walls or water are shaded. Inside buildings,
+      // neither where nobody has seen: that would draw the walls.
+      const city = this.b.city;
       for (let i = 0; i < f.cost.length; i++) {
+        const x = f.x0 + (i % f.size);
+        const y = f.y0 + Math.floor(i / f.size);
+        const code = city.layout(x, y);
+        if (code && !knowsCell(this.b, 0, city.layoutBuilding(code), x, y)) continue;
         const ok = f.cost[i] >= 0;
         img.data[i * 4] = ok ? 77 : 8;
         img.data[i * 4 + 1] = ok ? 163 : 10;
@@ -1728,8 +1752,8 @@ export class BattleScreen implements Scene {
         const dmg = this.b.city.damageOn(bd);
         const a = this.mode.kind === 'action' ? this.mode.a : null;
         const outside = onRing(bd, cx, cy);
-        const mapped = this.b.mapped[0].has(bd.id);
-        const shown = outside || (mapped && this.view.plans()) || cell.kind === 'rubble' ? cell.kind : 'floor';
+        const known = knowsCell(this.b, 0, bd, cx, cy);
+        const shown = outside || (known && this.view.plans()) || cell.kind === 'rubble' ? cell.kind : 'floor';
         const wall = cell.partition ? 'Partition wall' : outside ? 'Outside wall' : 'Load-bearing wall';
         const state = shown === 'rubble' ? 'Collapsed — rubble' : shown === 'hole' ? 'Breached wall' : shown === 'door' ? 'Doorway' : shown === 'wall' ? wall : 'Inside';
         const what = shown === 'door' ? 'door' : cell.partition ? 'partition' : 'wall';
@@ -1745,7 +1769,7 @@ export class BattleScreen implements Scene {
           h('div', { class: 'tip-name' }, scene ? `${scene}${tall}` : bd.house ? 'House' : `Building${tall}`),
           h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each, partitions and doors ${PARTITION_HP} · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
           note ? h('div', { class: 'muted small' }, note) : null,
-          !mapped && !outside && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, 'Floor plan unknown: a Thinker close by maps it, or an Analyze from further off.') : null,
+          !known && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, 'Not seen inside: go in, stand in a doorway, look through a breach, or have a Thinker map it.') : null,
           a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, `Click to hit this ${what} with ${a.label}`) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );

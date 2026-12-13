@@ -7,7 +7,8 @@
 // hostages, played out on Auto), convoy (the garage, picking vehicles to deploy, swapping from the helicopter to the
 // car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
 // its first fight played out on Auto), saves (saving to slots, loading them, deleting them, and a great many of them),
-// sense (a Thinker senses a crew in a bank, Analyzes the square they're in, and the floor plan comes up).
+// sense (a Thinker senses a crew in a bank, Analyzes the square they're in, and the floor plan comes up), rooms (a
+// squad with no Thinker sees into the bank's rooms one at a time: stepping in, and through a breach).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -1269,6 +1270,79 @@ if (scenario === 'sense') {
     console.log('after', await info());
     console.log('log', await page.evaluate(() => [...document.querySelectorAll('.log div')].slice(-4).map((d) => d.textContent)));
     await closeup('bank-mapped');
+  }
+}
+
+if (scenario === 'rooms') {
+  await newGame();
+  await page.evaluate(() => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const s = c.sightings.find((x) => x.kind === 'threat' && x.threat.members.length >= 2) ?? c.sightings.find((x) => x.kind === 'threat');
+    s.found = true;
+    sh.stage(s, 'bank');
+    const squad = [sh.hero(5, 'Brute'), sh.hero(5, 'Blaster')];
+    // Nobody who could map the place, so they'll have to look; and nobody who flies, whose reach isn't drawn.
+    for (const hero of squad) hero.powers = hero.powers.filter((p) => p.cls !== 'Thinker' && p.cls !== 'Mover');
+    sh.startBattle(s, squad);
+  });
+  await sleep(4500);
+  const bd = await page.evaluate(() => {
+    const bd = window.__sh.screen().b.scene.building;
+    return bd && { x0: bd.x0, y0: bd.y0, x1: bd.x1, y1: bd.y1 };
+  });
+  console.log('bank', bd);
+  if (bd) {
+    const closeup = async (name) => {
+      await page.evaluate((r) => window.__sh.view.flyTo(window.__sh.view.fitPoints([{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y1 }], 140, 1 / 40)), bd);
+      await sleep(2200);
+      await shot(name);
+    };
+    await closeup('bank-unseen');
+    // One of the squad steps in through the front door; the other knocks a hole in a wall and looks through it.
+    const seen = await page.evaluate(async () => {
+      const R = await import('/superhumans/src/battle/rules.ts');
+      const C = await import('/superhumans/src/world/city.ts');
+      const scr = window.__sh.screen();
+      const b = scr.b;
+      const bd = b.scene.building;
+      const [walker, looker] = b.units.filter((u) => u.team === 0 && u.kind !== 'vehicle');
+      for (const u of [walker, looker]) u.aboard = undefined;
+      const door = bd.doors[0];
+      const step = { x: door.x === bd.x0 ? 1 : door.x === bd.x1 - 1 ? -1 : 0, y: door.y === bd.y0 ? 1 : door.y === bd.y1 - 1 ? -1 : 0 };
+      walker.x = door.x + step.x * 2;
+      walker.y = door.y + step.y * 2;
+      // A stretch of wall well away from that door, with a room behind it.
+      let hole = null;
+      for (let y = bd.y0 + 2; y < bd.y1 - 2 && !hole; y++) {
+        for (const [x, out, inn] of [[bd.x0, -6, 1], [bd.x1 - 1, 6, -1]]) {
+          if (C.partAt(bd, x, y) === C.Part.Wall && C.roomAt(bd, x + inn, y) >= 0 && C.roomAt(bd, x + inn, y) !== C.roomAt(bd, walker.x, walker.y)) {
+            hole = { x, y, out };
+            break;
+          }
+        }
+      }
+      if (hole) {
+        b.city.addHit({ x: hole.x + 0.5, y: hole.y + 0.5, r: 0.4, square: true, dmg: bd.wallHp });
+        looker.x = hole.x + hole.out;
+        looker.y = hole.y;
+      }
+      b.version++;
+      R.updateSightings(b);
+      scr.renderHud();
+      window.__sh.view.requestRender();
+      return { rooms: C.planOf(bd).rooms.length, seen: [...(b.rooms[0].get(bd.id) ?? [])], hole };
+    });
+    console.log('seen', seen);
+    await closeup('bank-two-rooms-seen');
+    // Selected with a short move left, the walker's reach is drawn over the map: it mustn't give the rooms away.
+    await page.evaluate(() => {
+      const scr = window.__sh.screen();
+      const walker = scr.b.units.find((u) => u.team === 0 && u.kind !== 'vehicle');
+      walker.moveLeft = 40;
+      scr.select(walker);
+    });
+    await closeup('bank-reach');
   }
 }
 

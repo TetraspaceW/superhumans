@@ -5,7 +5,7 @@ import * as S from '../core/scale';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
 import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
-import { COVER_HP, COVER_NAME, Part, buildingsInRect, onStreet, partAt, roomAt, type Building } from '../world/city';
+import { COVER_HP, COVER_NAME, Part, buildingsInRect, onRing, onStreet, partAt, planOf, roomAt, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
   castFlight, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, skyClear, walkPath, type Flood, type MoveProfile, type PathOpts,
@@ -938,6 +938,142 @@ function pinDown(b: Battle, u: Unit, at: P): { found: Unit[]; plans: number } {
   return { found, plans };
 }
 
+/** Does `team` know what room `room` of `bd` is like: its Thinkers mapped the building, or someone has seen into it? */
+export const knowsRoom = (b: Battle, team: Team, bd: Building, room: number): boolean =>
+  b.mapped[team].has(bd.id) || !!b.rooms[team].get(bd.id)?.has(room);
+
+/** The rooms of `bd` beside its cell (x, y): either side of a doorway, a breach or a wall. */
+function roomsBeside(bd: Building, x: number, y: number): number[] {
+  const out: number[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < bd.x0 || ny < bd.y0 || nx >= bd.x1 || ny >= bd.y1) continue;
+      const r = roomAt(bd, nx, ny);
+      if (r >= 0 && !out.includes(r)) out.push(r);
+    }
+  }
+  return out;
+}
+
+/**
+ * Does `team` know what's at the cell (x, y) of `bd`? Everyone can see the outside walls, and what's left once it's
+ * come down; inside, it takes knowing the room, or for a wall or a doorway, a room beside it.
+ */
+export function knowsCell(b: Battle, team: Team, bd: Building, x: number, y: number): boolean {
+  if (b.mapped[team].has(bd.id) || onRing(bd, x, y) || b.city.collapsed(bd)) return true;
+  const known = b.rooms[team].get(bd.id);
+  if (!known) return false;
+  const r = roomAt(bd, x, y);
+  return r >= 0 ? known.has(r) : roomsBeside(bd, x, y).some((k) => known.has(k));
+}
+
+/** The stretches of `bd`'s inside `team` doesn't know, row by row: x0, y, x1 for each, x1 not included. */
+export function unknownRuns(b: Battle, team: Team, bd: Building): number[] {
+  const runs: number[] = [];
+  for (let y = bd.y0 + 1; y < bd.y1 - 1; y++) {
+    let start: number | null = null;
+    for (let x = bd.x0 + 1; x <= bd.x1 - 1; x++) {
+      const hidden = x < bd.x1 - 1 && !knowsCell(b, team, bd, x, y);
+      if (hidden && start === null) start = x;
+      else if (!hidden && start !== null) {
+        runs.push(start, y, x);
+        start = null;
+      }
+    }
+  }
+  return runs;
+}
+
+/** `team` has seen into room `room` of `bd`. */
+function seeRoom(b: Battle, team: Team, bd: Building, room: number): void {
+  if (b.mapped[team].has(bd.id)) return;
+  let known = b.rooms[team].get(bd.id);
+  if (!known) b.rooms[team].set(bd.id, (known = new Set()));
+  known.add(room);
+}
+
+/** Whoever is at (x, y) sees the room they're in, or the rooms either side of the doorway or breach they're standing in. */
+function seeFrom(b: Battle, team: Team, x: number, y: number): void {
+  const bd = b.city.inside(x, y);
+  if (!bd) return;
+  const r = roomAt(bd, x, y);
+  if (r >= 0) seeRoom(b, team, bd, r);
+  else for (const k of roomsBeside(bd, x, y)) seeRoom(b, team, bd, k);
+}
+
+/** How far off anyone can make out a room through a breach in its walls. */
+const LOOK_IN = 100;
+/** Sight lines `lookAround` tries at most, nearest breaches first. */
+const LOOKS = 48;
+
+/** By city, the holes knocked in each building's walls, doorways and partitions, and the damage on it when they were found. */
+const breachCache = new WeakMap<CityState, Map<string, { dmg: number; holes: P[] }>>();
+
+function holesIn(city: CityState, bd: Building): P[] {
+  const dmg = city.hits.length ? city.damageOn(bd) : 0;
+  if (!dmg) return [];
+  let cache = breachCache.get(city);
+  if (!cache) breachCache.set(city, (cache = new Map()));
+  const c = cache.get(bd.id);
+  if (c && c.dmg === dmg) return c.holes;
+  const holes: P[] = [];
+  if (!city.collapsed(bd)) {
+    const { parts } = planOf(bd);
+    for (let y = bd.y0, i = 0; y < bd.y1; y++) {
+      for (let x = bd.x0; x < bd.x1; x++, i++) if (parts[i] !== Part.Floor && city.wallBroken(bd, x, y)) holes.push({ x, y });
+    }
+  }
+  cache.set(bd.id, { dmg, holes });
+  return holes;
+}
+
+/**
+ * `u`'s side sees into the room `u` is in, or either side of the doorway or breach it's in, and into any room nearby
+ * it can see the floor of through a breach.
+ */
+function lookAround(b: Battle, u: Unit): void {
+  const team = u.team as Team;
+  seeFrom(b, team, u.x, u.y);
+  if (!b.city.hits.length) return;
+  const looks: { bd: Building; room: number; floor: P; d: number }[] = [];
+  for (const bd of buildingsInRect(u.x - LOOK_IN, u.y - LOOK_IN, u.x + LOOK_IN, u.y + LOOK_IN, b.city.seed)) {
+    if (b.mapped[team].has(bd.id)) continue;
+    for (const h of holesIn(b.city, bd)) {
+      // The floor right behind the breach, in any room on either side of it we haven't seen.
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const f = { x: h.x + dx, y: h.y + dy };
+          if (f.x < bd.x0 || f.y < bd.y0 || f.x >= bd.x1 || f.y >= bd.y1) continue;
+          const room = roomAt(bd, f.x, f.y);
+          if (room >= 0 && !knowsRoom(b, team, bd, room)) looks.push({ bd, room, floor: f, d: dist(u, f) });
+        }
+      }
+    }
+  }
+  looks.sort((p, q) => p.d - q.d);
+  let tries = 0;
+  for (const l of looks) {
+    if (knowsRoom(b, team, l.bd, l.room)) continue;
+    if (++tries > LOOKS) break;
+    if (lineOfSight(b.city, u, l.floor)) seeRoom(b, team, l.bd, l.room);
+  }
+}
+
+/** Where each unit last looked around, and how many hits the city had taken then. */
+const lastLooked = new WeakMap<Unit, string>();
+
+/** Every cell along a route's straight legs. */
+function* cellsAlong(path: P[]): Generator<P> {
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const c = path[i];
+    const n = Math.max(1, Math.abs(c.x - a.x), Math.abs(c.y - a.y));
+    for (let k = i === 1 ? 0 : 1; k <= n; k++) yield { x: Math.round(a.x + ((c.x - a.x) * k) / n), y: Math.round(a.y + ((c.y - a.y) * k) / n) };
+  }
+}
+
 export function updateSightings(b: Battle, ev?: BattleEvent[]): void {
   for (const team of [0, 1] as Team[]) {
     const seen = b.lastSeen[team];
@@ -955,6 +1091,14 @@ export function updateSightings(b: Battle, ev?: BattleEvent[]): void {
     if (lastMapped.get(u) === key) continue;
     lastMapped.set(u, key);
     mapAround(b, u.team, u, r);
+  }
+  // Everyone sees the room they're in, and through breaches into rooms nearby.
+  for (const u of b.units) {
+    if (u.down || u.aboard || u.team === NEUTRAL || u.kind === 'vehicle') continue;
+    const key = `${u.x},${u.y},${b.city.hits.length}`;
+    if (lastLooked.get(u) === key) continue;
+    lastLooked.set(u, key);
+    lookAround(b, u);
   }
   if (b.lastSeen[1].size) raiseAlarm(b, ev);
 }
@@ -1331,6 +1475,8 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
     u.aboard = undefined;
     log(b, ev, `${u.name} gets out of ${theVehicle(v)}.`, u.id);
   }
+  // Walking through a building, you see the rooms you go through. Flying over it, only the roof.
+  if (u.team !== NEUTRAL && !moveProfile(u).fly) for (const c of cellsAlong(r.path)) seeFrom(b, u.team, c.x, c.y);
   setPos(b, u, to);
   if (r.breaks.length) {
     const power = wallBreakPower(u);
@@ -2273,7 +2419,7 @@ export function createBattle(opts: BattleSetup): Battle {
   const rng = makeRng(opts.seed);
   const b: Battle = {
     worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [...(opts.scars?.craters ?? [])], log: [], winner: null,
-    center: opts.center, lastSeen: [new Map(), new Map()], located: [new Set(), new Set()], mapped: [new Set(), new Set()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
+    center: opts.center, lastSeen: [new Map(), new Map()], located: [new Set(), new Set()], mapped: [new Set(), new Set()], rooms: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
   };
   for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
   for (const f of opts.scars?.fields ?? []) b.city.addField({ ...f });
