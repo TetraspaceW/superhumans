@@ -77,6 +77,30 @@ describe('crime scenes', () => {
     expect(venues.has('open') || venues.has('shore')).toBe(true);
   });
 
+  it('truffle thefts turn up about 1% as often as any other job, inside a restaurant', () => {
+    const c = campaign(21);
+    const near = landPoint(c.worldSeed, makeRng(6), 5_000);
+    const rng = makeRng(1);
+    const counts = new Map<string, number>();
+    for (let i = 0; i < 20_000; i++) {
+      const id = planCrime(c.worldSeed, rng, near).crime.id;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const truffles = counts.get('truffle') ?? 0;
+    const others = [...counts].filter(([id]) => id !== 'truffle').map(([, n]) => n);
+    expect(truffles).toBeGreaterThan(0);
+    expect(truffles).toBeLessThan(0.03 * Math.min(...others));
+
+    const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat')!;
+    const p = planCrime(c.worldSeed, makeRng(5), near, 'truffle');
+    expect(buildingAt(p.at.x, p.at.y, c.worldSeed)).not.toBeNull();
+    Object.assign(s, { x: p.at.x, y: p.at.y, act: 'truffle', crime: p.crime.text, civilians: 3 });
+    const scene = battleScene(s)!;
+    expect(scene.label).toBe('the restaurant');
+    expect(scene.civilians[0]).toBe('Head chef');
+    expect(scene.brief).toContain('stealing the truffle from a restaurant (3 hostages)');
+  });
+
   it('a bank job puts the crew inside the bank with the hostages, and the heroes outside', () => {
     const c = campaign(7);
     const s = bankJob(c);
