@@ -161,6 +161,14 @@ function holderSelect(c: Campaign, k: KitRef, kit: KitRef[], moved: () => void):
 
 // ---------------------------------------------------------------- the dialogs
 
+/** Open a wide dialog filled by `draw`, which gets its body, a way to close it, and itself, to draw it afresh. */
+function wideDialog(draw: (body: HTMLElement, close: () => void, redraw: () => void) => void): void {
+  const body = h('div');
+  const dlg = modal(body, { wide: true });
+  const redraw = () => draw(body, dlg.close, redraw);
+  redraw();
+}
+
 /** Pick who goes after `s`, with what kit, in which vehicles; `deploy` sends them. */
 export function chooseSquad(c: Campaign, s: ThreatSighting, deploy: (squad: Hero[], rides: OwnedVehicle[]) => void, changed: () => void): void {
   const fit = c.roster.filter((x) => fitToFight(c, x));
@@ -168,13 +176,11 @@ export function chooseSquad(c: Campaign, s: ThreatSighting, deploy: (squad: Hero
   // Until you choose for yourself, the squad takes the fastest vehicles that seat everyone.
   let rides = new Set(defaultRides(c, picked.size).map((v) => v.id));
   let ridesChosen = false;
-  const body = h('div');
-  const dlg = modal(body, { wide: true });
-  const moved = () => {
-    draw();
-    changed();
-  };
-  const draw = () => {
+  wideDialog((body, close, draw) => {
+    const moved = () => {
+      draw();
+      changed();
+    };
     if (!ridesChosen) rides = new Set(defaultRides(c, picked.size).map((v) => v.id));
     // The fastest fill up first.
     const taking = c.vehicles.filter((v) => rides.has(v.id)).sort((a, b) => VEHICLES[b.model].kmh - VEHICLES[a.model].kmh);
@@ -240,23 +246,20 @@ export function chooseSquad(c: Campaign, s: ThreatSighting, deploy: (squad: Hero
       h(
         'div',
         { class: 'card-foot' },
-        h('button', { class: 'primary', 'data-tut': s.id === c.tutorial?.jobId ? 'deploy' : undefined, disabled: picked.size === 0, onclick: () => { dlg.close(); deploy(c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
-        h('button', { class: 'ghost', 'data-tut': 'close', onclick: () => dlg.close() }, 'Cancel'),
+        h('button', { class: 'primary', 'data-tut': s.id === c.tutorial?.jobId ? 'deploy' : undefined, disabled: picked.size === 0, onclick: () => { close(); deploy(c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
+        h('button', { class: 'ghost', 'data-tut': 'close', onclick: () => close() }, 'Cancel'),
       ),
     );
-  };
-  draw();
+  });
 }
 
 /** Everyone on the team: their powers, their kit (drag it from one to another), their upkeep, and dismissing them. */
 export function openRoster(c: Campaign, changed: () => void): void {
-  const body = h('div');
-  const dlg = modal(body, { wide: true });
-  const moved = () => {
-    draw();
-    changed();
-  };
-  const draw = () => {
+  wideDialog((body, close, draw) => {
+    const moved = () => {
+      draw();
+      changed();
+    };
     const kit = allKit(c);
     const upkeep = totalUpkeep(c);
     clear(body).append(
@@ -292,21 +295,18 @@ export function openRoster(c: Campaign, changed: () => void): void {
           return dropZone(c, card, hero.id, moved);
         }),
       ),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
     );
-  };
-  draw();
+  });
 }
 
 /** Equipment for sale grouped by type with owned counts, plus who is carrying your kit. */
 export function openArmoury(c: Campaign, changed: () => void): void {
-  const body = h('div');
-  const dlg = modal(body, { wide: true });
-  const moved = () => {
-    draw();
-    changed();
-  };
-  const draw = () => {
+  wideDialog((body, close, draw) => {
+    const moved = () => {
+      draw();
+      changed();
+    };
     const kit = allKit(c);
     const byType = gearCountsByType(c, kit);
     const byName = gearCountsByName(c, kit);
@@ -377,17 +377,14 @@ export function openArmoury(c: Campaign, changed: () => void): void {
             )
           : h('div', { class: 'hint' }, 'Nothing yet. Buy equipment above, hire people who bring their own, or recruit a Tinker.'),
       ),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
     );
-  };
-  draw();
+  });
 }
 
 /** The vehicles you have, and the ones you could buy. */
 export function openGarage(c: Campaign, changed: () => void): void {
-  const body = h('div');
-  const dlg = modal(body, { wide: true });
-  const draw = () => {
+  wideDialog((body, close, draw) => {
     clear(body).append(
       h('div', { class: 'armoury-top' }, h('h2', null, 'Garage'), h('span', { class: 'renown' }, `◆ ${c.renown} renown`)),
       h(
@@ -430,23 +427,20 @@ export function openGarage(c: Campaign, changed: () => void): void {
           );
         }),
       ),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
     );
-  };
-  draw();
+  });
 }
 
 /** Unpowered humans looking for work, from hired muscle to operatives who fight their way out of rooms full of guards. */
 export function openHire(c: Campaign, changed: () => void): void {
-  const body = h('div');
-  const dlg = modal(body, { wide: true });
   const hire = (x: Hire) => {
     if (!hireHuman(c, x)) return;
     save(c);
     toast(`${x.hero.name} joins your team!`, 'good');
     changed();
   };
-  const draw = () => {
+  wideDialog((body, close, draw) => {
     const full = c.roster.length >= MAX_ROSTER;
     clear(body).append(
       h('h2', null, 'For hire'),
@@ -474,8 +468,7 @@ export function openHire(c: Campaign, changed: () => void): void {
             }),
           )
         : h('div', { class: 'hint' }, 'Nobody is looking for work right now. New faces turn up every few days.'),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
     );
-  };
-  draw();
+  });
 }
