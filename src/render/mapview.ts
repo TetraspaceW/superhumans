@@ -1,11 +1,13 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { GRID_LEVELS, REGION_HALF, formatMeters, type GridLevel } from '../core/scale';
+import { formatMeters } from '../core/format';
+import { GRID_LEVELS, REGION_HALF, type GridLevel } from '../core/scale';
 import type { Crater } from '../battle/types';
 import { PLAN_S } from '../world/city';
-import { Camera, MAX_MPP, clampMpp, easeInOut, zoomPath, type View } from './camera';
+import { Camera, MAX_MPP, clampMpp, easeInOut, finiteView, zoomPath, type View } from './camera';
 import { withAlpha, type Effect } from './effects';
 import { pulsesOf } from './pulse';
 import { TileManager } from './tiles';
+import { strings } from '../i18n';
 
 export interface PointerInfo {
   sx: number;
@@ -41,6 +43,8 @@ export interface Scene {
 
 interface CamAnim {
   at: (t: number) => View;
+  /** Where it's going: where it ends up if it's cut short. */
+  to: View;
   start: number;
   dur: number;
   resolve: () => void;
@@ -201,16 +205,22 @@ export class MapView {
 
   flyTo(target: View, opts: { minMs?: number; maxMs?: number } = {}): Promise<void> {
     this.finishFlight();
+    this.checkCamera();
     target = { ...target, mpp: clampMpp(target.mpp) };
+    if (!finiteView(target)) {
+      console.warn('Asked to fly the camera nowhere:', target);
+      return Promise.resolve();
+    }
     const path = zoomPath(this.cam.view, target, this.cam.w);
     const dur = Math.min(opts.maxMs ?? 1900, Math.max(opts.minMs ?? 250, path.cost * 420)) / this.speed;
-    if (path.cost < 1e-3) {
+    // Too short a way to fly, or no way the path can be worked out: go straight there.
+    if (!(path.cost >= 1e-3 && path.cost < Infinity)) {
       this.cam.set(target);
       this.requestRender();
       return Promise.resolve();
     }
     return new Promise((resolve) => {
-      this.camAnim = { at: path.at, start: performance.now(), dur, resolve };
+      this.camAnim = { at: path.at, to: target, start: performance.now(), dur, resolve };
       this.requestRender();
     });
   }
@@ -224,8 +234,19 @@ export class MapView {
     const a = this.camAnim;
     if (!a) return;
     this.camAnim = null;
-    this.cam.set(a.at(1));
+    this.cam.set(a.to);
     a.resolve();
+  }
+
+  /**
+   * If the camera has ended up nowhere (a NaN or an infinity got into it), put it back where it last was, or where
+   * it was flying to, so the map draws again and whatever is waiting on the flight carries on.
+   */
+  private checkCamera(): void {
+    if (!this.cam.recover()) return;
+    console.warn('The camera ended up nowhere; it has gone back to where it last was.');
+    this.finishFlight();
+    this.requestRender();
   }
 
   zoomToLevel(level: number): Promise<void> {
@@ -260,13 +281,15 @@ export class MapView {
     if (this.camAnim) {
       const a = this.camAnim;
       const t = Math.max(0, Math.min(1, (now - a.start) / a.dur));
-      this.cam.set(a.at(easeInOut(t)));
-      if (t >= 1) {
+      // Once it's not before the end, it's there: and so is a flight that doesn't know how long it takes (t is NaN).
+      this.cam.set(t < 1 ? a.at(easeInOut(t)) : a.to);
+      if (!(t < 1)) {
         this.camAnim = null;
         a.resolve();
       }
       this.scene?.onViewChange?.();
     }
+    this.checkCamera();
     const moving = this.wanted || flying || this.effects.length > 0 || now < this.shakeEnd || !!this.scene?.animating?.();
     // A little slack: at 60 Hz, every other frame does for pulsing.
     if (moving || (this.pulsing() && now - this.drawnAt >= 1000 / PULSE_FPS - 4)) {
@@ -493,7 +516,7 @@ export class MapView {
     ctx.fillText(formatMeters(nice), x, y - 8);
     const g = this.gridLevel();
     ctx.fillStyle = '#9fb3c8';
-    ctx.fillText(`grid ${formatMeters(g.size)} · ${g.name}`, x, y - 22);
+    ctx.fillText(strings.map.grid(formatMeters(g.size), strings.gridLevels[g.level]), x, y - 22);
   }
 
   // ------------------------------------------------------------ input

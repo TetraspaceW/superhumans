@@ -6,6 +6,7 @@
 // They also handle like the real thing (see battle/drive.ts). Nothing gets up to top speed in one round, or stops
 // dead, or turns sharply at speed: a car takes three rounds to get up to 90 km/h and a jet five to reach 900.
 
+import { strings } from '../i18n';
 import { perTurn } from './scale';
 
 export type VehicleModel = 'car' | 'motorbike' | 'interceptor' | 'armoured-car' | 'helicopter' | 'vtol';
@@ -15,8 +16,8 @@ export type VehicleShape = 'car' | 'bike' | 'interceptor' | 'armoured' | 'heli' 
 
 export interface VehicleKind {
   model: VehicleModel;
+  /** What it's called, what the battle log calls it ("the car") and the garage's blurb are from strings.vehicles. */
   name: string;
-  /** What the battle log calls it: "the car". */
   noun: string;
   shape: VehicleShape;
   icon: string;
@@ -55,40 +56,34 @@ export interface VehicleKind {
 
 export const VEHICLES: Record<VehicleModel, VehicleKind> = {
   car: {
-    model: 'car', name: 'Car', noun: 'car', shape: 'car', icon: '🚗', kmh: 90, seats: 4, armour: 3, noise: 1, air: false, crash: 2,
+    model: 'car', ...strings.vehicles.car, shape: 'car', icon: '🚗', kmh: 90, seats: 4, armour: 3, noise: 1, air: false, crash: 2,
     accel: 4, brake: 8, grip: 7, turnRadius: 5.5, yaw: 0, reverse: 5, mass: 1.4,
     length: 4.6, width: 1.9, cost: 20,
-    desc: 'An four-seater for inconspicuous travel through a city.',
   },
   motorbike: {
-    model: 'motorbike', name: 'Motorbike', noun: 'motorbike', shape: 'bike', icon: '🏍', kmh: 120, seats: 2, armour: 2, noise: 2, air: false, crash: 3,
+    model: 'motorbike', ...strings.vehicles.motorbike, shape: 'bike', icon: '🏍', kmh: 120, seats: 2, armour: 2, noise: 2, air: false, crash: 3,
     accel: 6, brake: 8, grip: 8, turnRadius: 3, yaw: 0, reverse: 0, mass: 0.25,
     length: 2.2, width: 0.8, cost: 12,
-    desc: 'Faster than a car with an exposed rider and passenger.',
   },
   interceptor: {
-    model: 'interceptor', name: 'Interceptor', noun: 'interceptor', shape: 'interceptor', icon: '🏎', kmh: 160, seats: 4, armour: 5, noise: 2, air: false, crash: 1,
+    model: 'interceptor', ...strings.vehicles.interceptor, shape: 'interceptor', icon: '🏎', kmh: 160, seats: 4, armour: 5, noise: 2, air: false, crash: 1,
     accel: 7, brake: 10, grip: 9, turnRadius: 6, yaw: 0, reverse: 6, mass: 2,
     length: 5.2, width: 2.2, cost: 120,
-    desc: 'An armoured persuit vehicle, fast with bulletproof windows.',
   },
   'armoured-car': {
-    model: 'armoured-car', name: 'Armoured car', noun: 'armoured car', shape: 'armoured', icon: '🚚', kmh: 70, seats: 6, armour: 5, noise: 1, air: false, crash: 1,
+    model: 'armoured-car', ...strings.vehicles['armoured-car'], shape: 'armoured', icon: '🚚', kmh: 70, seats: 6, armour: 5, noise: 1, air: false, crash: 1,
     accel: 2, brake: 6, grip: 4, turnRadius: 8, yaw: 0, reverse: 3, mass: 10,
     length: 6.5, width: 2.5, cost: 0,
-    desc: 'A truck for carrying cash and valuables; slow, heavy, and adapted to the number of bank robberies in the city.',
   },
   helicopter: {
-    model: 'helicopter', name: 'Helicopter', noun: 'helicopter', shape: 'heli', icon: '🚁', kmh: 240, seats: 6, armour: 3, noise: 4, air: true, crash: 4,
+    model: 'helicopter', ...strings.vehicles.helicopter, shape: 'heli', icon: '🚁', kmh: 240, seats: 6, armour: 3, noise: 4, air: true, crash: 4,
     accel: 4, brake: 4, grip: 5, turnRadius: 0, yaw: 0.8, reverse: 0, mass: 3,
     length: 12, width: 11, cost: 150,
-    desc: "Fast and loud flight over the rooftops.",
   },
   vtol: {
-    model: 'vtol', name: 'VTOL jet', noun: 'jet', shape: 'jet', icon: '🛩', kmh: 900, seats: 6, armour: 5, noise: 5, air: true, crash: 3,
+    model: 'vtol', ...strings.vehicles.vtol, shape: 'jet', icon: '🛩', kmh: 900, seats: 6, armour: 5, noise: 5, air: true, crash: 3,
     accel: 15, brake: 15, grip: 40, turnRadius: 0, yaw: 0.5, reverse: 0, mass: 9,
     length: 15, width: 10, cost: 600,
-    desc: 'Tinker-designed jump jet with all the features relying on powers stripped out; just about the best thing that can be manufactured on an assembly line.',
   },
 };
 

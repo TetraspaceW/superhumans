@@ -1,6 +1,7 @@
 // Where things happen in the city, and what the news calls those places.
 
 import type { Rng } from '../core/rng';
+import { strings } from '../i18n';
 import { Zone, isWater, zoneOf } from '../world/city';
 
 export interface Spot {
@@ -22,12 +23,11 @@ export function landPoint(seed: number, rng: Rng, maxR: number, cx = 0, cy = 0):
   return { x: Math.round(cx), y: Math.round(cy) };
 }
 
-const DIRS = ['eastern', 'north-eastern', 'northern', 'north-western', 'western', 'south-western', 'southern', 'south-eastern'];
-
 /** "downtown", "the northern suburbs", "the south-western outskirts". North is up the map (−y). */
 export function placeName(x: number, y: number, seed: number): string {
-  if (Math.hypot(x, y) < 4_000) return 'downtown';
-  const dir = DIRS[Math.round(Math.atan2(-y, x) / (Math.PI / 4) + 8) % 8];
+  const { places } = strings;
+  if (Math.hypot(x, y) < 4_000) return places.downtown;
+  const dir = places.dirs[Math.round(Math.atan2(-y, x) / (Math.PI / 4) + 8) % 8];
   const zone = zoneOf(x, y, seed);
-  return `the ${dir} ${zone === Zone.Core ? 'inner city' : zone === Zone.Suburb ? 'suburbs' : 'outskirts'}`;
+  return places.area(dir, zone === Zone.Core ? places.innerCity : zone === Zone.Suburb ? places.suburbs : places.outskirts);
 }

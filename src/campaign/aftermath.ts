@@ -3,12 +3,13 @@
 
 import type { Battle } from '../battle/types';
 import { heroTier, type Hero } from '../core/generate';
+import { strings } from '../i18n';
 import type { Building } from '../world/city';
 import { onBattleResolved, orgDefectionMultiplier, type Lead } from './arcs';
 import { recordDamage, repairEstimate } from './damage';
 import { placeName } from './places';
 import { MAX_ROSTER, campaignRng, type Campaign, type OwnedVehicle, type ThreatSighting } from './state';
-import { DOWN_DAYS, factionById, isLeader, learnPowers, news, refreshThreat, villainById, type Villain } from './underworld';
+import { DOWN_DAYS, factionById, isLeader, learnPowers, news, refreshThreat, turfSides, villainById, type Villain } from './underworld';
 
 export interface Aftermath {
   won: boolean;
@@ -113,13 +114,13 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   const ruin = b.razed[0].reduce((sum, bd) => sum + buildingWeight(bd), 0);
   out.razedRenown = Math.max(-c.renown, -Math.round(s.threat.reward * RAZED_SHARE * ruin));
   c.renown += out.razedRenown;
-  const people = (n: number) => `${n} ${n === 1 ? 'civilian' : 'civilians'}`;
-  const civilianNews = [
-    out.freed ? `${people(out.freed)} brought out safe.` : '',
-    out.harmed ? `${people(out.harmed)} hurt by your team.` : '',
-    out.harmedByOthers ? `${people(out.harmedByOthers)} hurt by ${s.threat.name}.` : '',
-    out.razed ? `${out.razed} ${out.razed === 1 ? 'building' : 'buildings'} brought down by your team.` : '',
-  ].filter(Boolean).map((t) => ` ${t}`).join('');
+  const said = strings.news;
+  const civilianNews = said.more([
+    out.freed ? said.freed(out.freed) : '',
+    out.harmed ? said.harmed(out.harmed) : '',
+    out.harmedByOthers ? said.harmedBy(out.harmedByOthers, s.threat.name) : '',
+    out.razed ? said.razed(out.razed) : '',
+  ].filter(Boolean));
 
   for (const u of b.units) {
     if (u.team !== 0 || !u.heroId) continue;
@@ -145,10 +146,12 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     if (v.health !== undefined || v.wear !== undefined) out.dented.push(v);
   }
 
-  const f = factionById(c, s.factionId);
+  // At a turf war there are two gangs in it: the one that pulled the job, and their rivals.
+  const gangs = [factionById(c, s.factionId), factionById(c, s.rival?.factionId)];
+  const rivals = new Set(s.rival?.ids);
   const standing = new Set<string>();
   const beaten: Hero[] = [];
-  let goonsLost = 0;
+  const goonsLost = [0, 0];
   for (const u of b.units) {
     if (u.team !== 1 || !u.heroId) continue;
     const hero = s.threat.members.find((m) => m.id === u.heroId);
@@ -159,20 +162,22 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       standing.add(hero.id);
       injure(c, hero, u.health, false);
     } else if (hero.mook) {
-      goonsLost++;
+      goonsLost[rivals.has(hero.id) ? 1 : 0]++;
     } else {
       injure(c, hero, 0, true);
       beaten.push(hero);
     }
   }
-  if (f) f.goons = Math.max(0, f.goons - goonsLost);
+  gangs.forEach((g, i) => {
+    if (g) g.goons = Math.max(0, g.goons - goonsLost[i]);
+  });
   const who = s.threat.name;
   const where = placeName(s.x, s.y, c.worldSeed);
 
   if (won) {
     c.victories++;
     c.sightings = c.sightings.filter((x) => x !== s);
-    if (f) f.notoriety = Math.max(0, f.notoriety - 1);
+    for (const g of gangs) if (g) g.notoriety = Math.max(0, g.notoriety - 1);
     for (const hero of rng.shuffle([...beaten])) {
       if (c.roster.length >= MAX_ROSTER) break;
       const v = villainById(c, hero.id);
@@ -191,7 +196,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       v.jailedUntil = c.day + rng.int(10, 20);
       out.captured.push(v);
     }
-    news(c, `Your team stopped ${who} in ${where}.${out.captured.length ? ` ${out.captured.map((v) => v.hero.name).join(', ')} taken into custody.` : ''}${civilianNews}`, 'good', s);
+    news(c, said.stopped(who, where, out.captured.length ? strings.list(out.captured.map((v) => v.hero.name)) : null, civilianNews), 'good', s);
     const arcRes = onBattleResolved(c, rng, s, true, out.captured);
     out.leadDropped = arcRes.leadDropped;
     out.arcNote = arcRes.note;
@@ -209,8 +214,15 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     const v = villainById(c, m.id);
     if (v) v.notoriety++;
   }
-  if (f) f.notoriety++;
-  if (s.threat.members.length) {
+  if (s.rival) s.rival.ids = s.rival.ids.filter((id) => standing.has(id));
+  // At a turf war, only a gang with someone still standing gets the credit. And it takes two: once either side is
+  // down to nobody, the others have won it and go home.
+  const sides = turfSides(s);
+  gangs.forEach((g, i) => {
+    if (g && (!s.rival || sides[i].length)) g.notoriety++;
+  });
+  const settled = !!s.rival && sides.some((side) => !side.length);
+  if (s.threat.members.length && !settled) {
     refreshThreat(c, s, formerLead);
     out.ongoing = true;
     // They're still holding whoever didn't get out.
@@ -218,7 +230,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   } else {
     c.sightings = c.sightings.filter((x) => x !== s);
   }
-  news(c, `${who} ${retreated ? 'saw off' : 'beat'} your team in ${where}.${civilianNews}`, 'bad', s);
+  news(c, said.beat(who, retreated, where, civilianNews), 'bad', s);
   onBattleResolved(c, rng, s, false, []);
   return out;
 }

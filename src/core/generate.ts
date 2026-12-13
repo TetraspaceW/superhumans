@@ -1,6 +1,7 @@
+import { strings } from '../i18n';
 import { clamp, type Rng } from './rng';
-import { ELEMENTS, ELEMENT_INFO, type Element } from './elements';
-import { CLASSES, CLASS_INFO, describePower, type Power, type PowerClass, type TrumpVariant } from './powers';
+import { ELEMENTS, type Element } from './elements';
+import { CLASSES, describePower, type Power, type PowerClass, type TrumpVariant } from './powers';
 import type { VehicleModel } from './vehicles';
 
 export interface Hero {
@@ -81,30 +82,16 @@ export function generatePower(rng: Rng, cls: PowerClass, rating: number, element
   return p;
 }
 
-const TITLES = ['Lady', 'Captain', 'Doctor', 'Mister', 'Miss', 'Sister', 'Brother', 'Major', 'Saint', 'Baron', 'Madame', 'The'];
-const NAME_ADJS = ['Iron', 'Black', 'Silver', 'Red', 'Quiet', 'Last', 'Hollow', 'Bright', 'Crimson', 'Grey', 'Golden', 'Broken', 'Little', 'Grand', 'Glass', 'Paper'];
-
 export function superhumanName(rng: Rng, element: Element, cls: PowerClass): string {
-  const elName = rng.pick(ELEMENT_INFO[element].lex.name);
-  const word = rng.pick(CLASS_INFO[cls].words);
+  const { names } = strings;
+  const elName = rng.pick(strings.elements[element].lex.name);
+  const word = rng.pick(strings.classes[cls].words);
   const r = rng.next();
   if (r < 0.35) return elName;
-  if (r < 0.55) return elName + word.toLowerCase();
-  if (r < 0.75) return `${rng.pick(TITLES)} ${elName}`;
-  return `${rng.pick(NAME_ADJS)} ${word}`;
+  if (r < 0.55) return names.compound(elName, word);
+  if (r < 0.75) return names.titled(rng.pick(names.titles), elName);
+  return names.described(rng.pick(names.adjs), word);
 }
-
-const OCCUPATIONS = [
-  'paramedic', 'bike courier', 'retired boxer', 'grad student', 'dockworker', 'line cook',
-  'high-school teacher', 'ex-soldier', 'street artist', 'night-shift nurse', 'stockbroker',
-  'runaway', 'firefighter', 'librarian', 'session drummer', 'lifeguard', 'crane operator', 'tattoo artist',
-];
-const TRIGGERS = [
-  'during a building collapse', 'after being trapped in a flood', 'in the middle of a bank robbery',
-  'during a lightning storm', 'when their car went off a bridge', 'after three days lost in the hills',
-  'during a gang shootout', 'when a chemical plant caught fire', 'on the worst day of their life',
-  'while trying to save a stranger', 'during the blackout last winter',
-];
 
 export interface HeroOptions {
   cls?: PowerClass;
@@ -132,7 +119,7 @@ export function generateHero(rng: Rng, tier: number, opts: HeroOptions = {}): He
     id: newId(rng, 'h'),
     name,
     powers,
-    bio: `Former ${rng.pick(OCCUPATIONS)} who triggered ${rng.pick(TRIGGERS)}.`,
+    bio: strings.people.bio(rng.pick(strings.people.occupations), rng.pick(strings.people.triggers)),
   };
 }
 
@@ -143,85 +130,74 @@ export function renameHero(hero: Hero, name: string): void {
   hero.name = name;
 }
 
-const MOOK_KINDS: [string, Element, string][] = [
-  ['Gang enforcer', '火', 'Carries a rifle loaded with incendiary rounds.'],
-  ['Mercenary', '雷', 'Carries a shock-rifle and body armour.'],
-  ['Cult gunman', '風', 'Carries a shotgun and a lot of conviction.'],
-];
-const THUG_KINDS: [string, Element, string][] = [
-  ['Street thug', '山', 'Swings a length of pipe.'],
-  ['Brawler', '地', 'Fights dirty with a knife.'],
-];
+/** Kinds of goon. What they're called and carry is in strings.people.mooks. */
+export type MookKind = 'enforcer' | 'mercenary' | 'cultist' | 'thug' | 'brawler';
+const MOOK_KINDS: [MookKind, Element][] = [['enforcer', '火'], ['mercenary', '雷'], ['cultist', '風']];
+const THUG_KINDS: [MookKind, Element][] = [['thug', '山'], ['brawler', '地']];
 
 /** Unpowered goons: rating 3 "armed trained humans", or rating 2 thugs for the weakest threats. */
 export function generateMook(rng: Rng, rating = 3): Hero {
   const armed = rating >= 3;
-  const [name, element, desc] = rng.pick(armed ? MOOK_KINDS : THUG_KINDS);
+  const [kind, element] = rng.pick(armed ? MOOK_KINDS : THUG_KINDS);
+  const { name, desc } = strings.people.mooks[kind];
   return {
     id: newId(rng, 'm'),
     name,
     mook: true,
-    bio: armed ? 'An armed, trained, entirely unpowered human.' : 'An unpowered tough with a weapon and a grudge.',
+    bio: armed ? strings.people.armedBio : strings.people.thugBio,
     powers: [{ id: newId(rng, 'p'), cls: armed ? 'Blaster' : 'Striker', rating: armed ? 3 : 2, element, desc, mundane: true }],
   };
 }
 
-/** [class, rating, element, what it is]. Never 水/澤 for anything mundane: those would let people stand on water. */
-type Skill = [PowerClass, number, Element, string];
+/** [class, rating, element]. Never 水/澤 for anything mundane: those would let people stand on water. */
+type Skill = [PowerClass, number, Element];
 
 /** Category of buyable equipment, used to group the armoury and unequipped kit. */
 export type GearType = 'firearms' | 'melee' | 'grenades' | 'armour' | 'goggles' | 'drones';
 
-export const GEAR_TYPES: readonly { id: GearType; label: string }[] = [
-  { id: 'firearms', label: 'Firearms' },
-  { id: 'melee', label: 'Melee' },
-  { id: 'grenades', label: 'Grenades' },
-  { id: 'armour', label: 'Armour' },
-  { id: 'goggles', label: 'Thermal goggles' },
-  { id: 'drones', label: 'Drones' },
-];
+export const GEAR_TYPES: readonly { id: GearType; label: string }[] = (['firearms', 'melee', 'grenades', 'armour', 'goggles', 'drones'] as const)
+  .map((id) => ({ id, label: strings.gearTypes[id] }));
+
+/** Every piece of equipment there is, by its English name: what saves and kit lists call it. */
+export type GearId =
+  | 'Combat knife' | 'Riot baton' | 'Pistol' | 'Assault rifle' | 'Incendiary rifle' | 'Shock-rifle' | 'Combat shotgun' | 'Sniper rifle'
+  | 'Incendiary grenades' | 'Flash-bangs' | 'Body armour' | 'Thermal goggles' | 'Recon drone' | 'Strike drone';
 
 /** A piece of equipment you can buy. Ratings are the item's, whoever carries it. */
 export interface GearKind {
-  name: string;
+  /** What saves call it. What players see it called, and what it does, is in strings.gear. */
+  name: GearId;
   type: GearType;
   cls: PowerClass;
   rating: number;
   element: Element;
-  desc: string;
   /** Drones: a Master power, and what each drone it launches has. Every drone flies, so each has a Mover rating. */
   drone?: Skill[];
 }
 
 export const GEAR: GearKind[] = [
-  { name: 'Combat knife', type: 'melee', cls: 'Striker', rating: 2, element: '天', desc: 'Short, sharp and easy to hide.' },
-  { name: 'Riot baton', type: 'melee', cls: 'Striker', rating: 2, element: '山', desc: 'Blocks as well as it hits.' },
-  { name: 'Pistol', type: 'firearms', cls: 'Blaster', rating: 3, element: '天', desc: 'Quiet, accurate, and easy to hide.' },
-  { name: 'Assault rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '山', desc: 'Suppressing fire keeps heads down.' },
-  { name: 'Incendiary rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '火', desc: 'A rifle loaded with incendiary rounds.' },
-  { name: 'Shock-rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '雷', desc: 'Fires tethered shock darts.' },
-  { name: 'Combat shotgun', type: 'firearms', cls: 'Blaster', rating: 3, element: '風', desc: 'Knocks people off their feet.' },
-  { name: 'Sniper rifle', type: 'firearms', cls: 'Blaster', rating: 4, element: '天', desc: 'Scoped, long-barrelled, and rarely misses.' },
-  { name: 'Incendiary grenades', type: 'grenades', cls: 'Shaker', rating: 2, element: '火', desc: 'Sets a room alight.' },
-  { name: 'Flash-bangs', type: 'grenades', cls: 'Shaker', rating: 2, element: '天', desc: 'Nobody can hide or dodge in the glare.' },
-  { name: 'Body armour', type: 'armour', cls: 'Brute', rating: 3, element: '山', desc: 'Ceramic plates over Kevlar, and an armoured elbow to hit back with.' },
-  { name: 'Thermal goggles', type: 'goggles', cls: 'Thinker', rating: 2, element: '天', desc: 'Shows body heat, even through walls.' },
-  {
-    name: 'Recon drone', type: 'drones', cls: 'Master', rating: 2, element: '天', desc: 'A quadcopter with a camera, to fly ahead and see who is there.',
-    drone: [['Mover', 2, '風', 'Four rotors and a battery.']],
-  },
-  {
-    name: 'Strike drone', type: 'drones', cls: 'Master', rating: 3, element: '火', desc: 'Two armed quadcopters that dive on whoever you point them at.',
-    drone: [['Mover', 2, '風', 'Four rotors and a racing motor.'], ['Striker', 2, '火', 'Drops an incendiary charge from point-blank range.']],
-  },
+  { name: 'Combat knife', type: 'melee', cls: 'Striker', rating: 2, element: '天' },
+  { name: 'Riot baton', type: 'melee', cls: 'Striker', rating: 2, element: '山' },
+  { name: 'Pistol', type: 'firearms', cls: 'Blaster', rating: 3, element: '天' },
+  { name: 'Assault rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '山' },
+  { name: 'Incendiary rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '火' },
+  { name: 'Shock-rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '雷' },
+  { name: 'Combat shotgun', type: 'firearms', cls: 'Blaster', rating: 3, element: '風' },
+  { name: 'Sniper rifle', type: 'firearms', cls: 'Blaster', rating: 4, element: '天' },
+  { name: 'Incendiary grenades', type: 'grenades', cls: 'Shaker', rating: 2, element: '火' },
+  { name: 'Flash-bangs', type: 'grenades', cls: 'Shaker', rating: 2, element: '天' },
+  { name: 'Body armour', type: 'armour', cls: 'Brute', rating: 3, element: '山' },
+  { name: 'Thermal goggles', type: 'goggles', cls: 'Thinker', rating: 2, element: '天' },
+  { name: 'Recon drone', type: 'drones', cls: 'Master', rating: 2, element: '天', drone: [['Mover', 2, '風']] },
+  { name: 'Strike drone', type: 'drones', cls: 'Master', rating: 3, element: '火', drone: [['Mover', 2, '風'], ['Striker', 2, '火']] },
 ];
 
 export const gearKind = (name: string): GearKind | undefined => GEAR.find((x) => x.name === name);
 
 /** A piece of equipment as a power: whoever carries it can use it. What its drones have is machinery. */
 export const gearPower = (g: GearKind, id: string): Power => ({
-  id, cls: g.cls, rating: g.rating, element: g.element, desc: g.desc, mundane: true, gear: g.name,
-  ...(g.drone && { sub: g.drone.map(([cls, rating, element, desc], i) => ({ id: `${id}-${i}`, cls, rating, element, desc, mundane: true, machine: true })) }),
+  id, cls: g.cls, rating: g.rating, element: g.element, desc: strings.gear[g.name].desc, mundane: true, gear: g.name,
+  ...(g.drone && { sub: g.drone.map(([cls, rating, element], i) => ({ id: `${id}-${i}`, cls, rating, element, desc: strings.gear[g.name].drone![i], mundane: true, machine: true })) }),
 });
 
 export function makeGear(rng: Rng, name: string): Power {
@@ -233,110 +209,73 @@ export function makeGear(rng: Rng, name: string): Power {
 /** What a piece of equipment costs to buy. */
 export const gearCost = (g: Pick<Power, 'rating'>): number => Math.round(12 * Math.pow(2, g.rating - 3));
 
+/** Kinds of people you can hire. Who they are, and a line on each thing they've trained in, is in strings.people.hires. */
+export type HireKind =
+  | 'tough' | 'bouncer' | 'investigator' | 'gun' | 'contractor' | 'bodyguard' | 'soldier' | 'swat' | 'marksman' | 'burglar'
+  | 'prizefighter' | 'agent' | 'master' | 'assassin' | 'commando' | 'vigilante';
+
 interface HumanKind {
-  role: string;
-  bio: string;
+  id: HireKind;
   /** What they've learned. It's part of who they are. */
   training: Skill[];
   /** What they bring with them: equipment anyone on the team could carry. At most two pieces. */
-  kit: string[];
+  kit: GearId[];
 }
 
 // People you can hire, from muscle to the kind of operative who fights their way out of a room full of armed
 // guards. A gun or body armour makes anyone dangerous; what sets the best of them apart is training, which on the
 // rating scale counts as a low Brute rating: a 4 is worth a squad of armed men, with or without the gun.
 const HUMAN_KINDS: HumanKind[] = [
-  { role: 'Street tough', bio: 'Will hit whoever you point at, for cash.', training: [['Striker', 2, '地', 'Fights dirty: headbutts, elbows, whatever is to hand.']], kit: [] },
-  { role: 'Bouncer', bio: 'Has thrown out drunks, gangsters and, once, briefly, a superhuman.', training: [['Brute', 2, '風', 'Big, and very good at throwing people out of places.']], kit: [] },
-  { role: 'Private investigator', bio: 'Knows the city, its gangs, and who owes whom.', training: [['Thinker', 2, '天', 'Notices everything and forgets none of it.']], kit: ['Pistol'] },
-  { role: 'Hired gun', bio: 'Used to enforce for a gang; now works for whoever pays.', training: [['Striker', 2, '地', 'Fights dirty when the ammo runs out.']], kit: ['Incendiary rifle'] },
-  { role: 'Security contractor', bio: 'Spent ten years guarding oil fields and embassies.', training: [['Brute', 2, '山', 'Drilled to hold a position.']], kit: ['Shock-rifle', 'Body armour'] },
-  { role: 'Bodyguard', bio: 'Has kept three diplomats and a pop star alive.', training: [['Brute', 2, '山', 'The habit of stepping in front of bullets.']], kit: ['Combat shotgun', 'Body armour'] },
-  { role: 'Ex-soldier', bio: 'Two tours abroad; came home to a city full of superhumans.', training: [['Brute', 2, '山', 'Basic training, and two tours of using it.']], kit: ['Assault rifle', 'Incendiary grenades'] },
-  { role: 'SWAT veteran', bio: 'Twenty years of kicking in doors.', training: [['Brute', 2, '山', 'Goes through a door first and stays standing.']], kit: ['Combat shotgun', 'Flash-bangs'] },
-  { role: 'Marksman', bio: 'Former police sniper.', training: [['Stranger', 2, '地', 'Lies still under a tarp for hours.']], kit: ['Sniper rifle'] },
-  { role: 'Cat burglar', bio: 'Never been caught, and would like to keep it that way.', training: [['Stranger', 3, '地', 'Gets in through skylights, vents and windows nobody locks.']], kit: ['Flash-bangs'] },
-  { role: 'Prizefighter', bio: 'Undefeated on the underground circuit.', training: [['Brute', 3, '山', 'Takes a punch and gives back worse.']], kit: [] },
+  { id: 'tough', training: [['Striker', 2, '地']], kit: [] },
+  { id: 'bouncer', training: [['Brute', 2, '風']], kit: [] },
+  { id: 'investigator', training: [['Thinker', 2, '天']], kit: ['Pistol'] },
+  { id: 'gun', training: [['Striker', 2, '地']], kit: ['Incendiary rifle'] },
+  { id: 'contractor', training: [['Brute', 2, '山']], kit: ['Shock-rifle', 'Body armour'] },
+  { id: 'bodyguard', training: [['Brute', 2, '山']], kit: ['Combat shotgun', 'Body armour'] },
+  { id: 'soldier', training: [['Brute', 2, '山']], kit: ['Assault rifle', 'Incendiary grenades'] },
+  { id: 'swat', training: [['Brute', 2, '山']], kit: ['Combat shotgun', 'Flash-bangs'] },
+  { id: 'marksman', training: [['Stranger', 2, '地']], kit: ['Sniper rifle'] },
+  { id: 'burglar', training: [['Stranger', 3, '地']], kit: ['Flash-bangs'] },
+  { id: 'prizefighter', training: [['Brute', 3, '山']], kit: [] },
   // The badasses: no powers, but they fight their way through rooms full of armed men.
-  {
-    role: 'Secret agent', bio: 'Officially retired. Unofficially, nobody retires.',
-    training: [
-      ['Brute', 4, '風', 'Fights through rooms full of armed guards and walks out without a crease.'],
-      ['Stranger', 2, '地', 'Passes for a waiter, a guest or a guard.'],
-      ['Thinker', 2, '天', 'Clocks every exit and every gun on the way in.'],
-    ],
-    kit: ['Pistol', 'Flash-bangs'],
-  },
-  {
-    role: 'Martial arts master', bio: 'Runs a dojo downtown. The gangs give it a wide berth.',
-    training: [
-      ['Brute', 4, '山', 'Decades of training: turns aside blows that should break bones.'],
-      ['Striker', 3, '風', 'Throws attackers twice their size across the room.'],
-      ['Thinker', 2, '天', 'Sees the punch before it is thrown.'],
-    ],
-    kit: [],
-  },
-  {
-    role: 'Assassin', bio: 'Retired from the trade, with a long list of old contracts and a new conscience.',
-    training: [
-      ['Striker', 4, '天', 'Knows exactly where to strike.'],
-      ['Stranger', 3, '地', 'Nobody remembers seeing them arrive.'],
-      ['Brute', 3, '山', 'Hard to kill, and harder to catch.'],
-    ],
-    kit: ['Sniper rifle'],
-  },
-  {
-    role: 'Commando', bio: 'Special forces veteran, worth a squad on their own.',
-    training: [['Brute', 4, '山', 'Has walked away from fights that killed whole squads.']],
-    kit: ['Assault rifle', 'Incendiary grenades'],
-  },
-  {
-    role: 'Masked vigilante', bio: 'Has been cleaning up the docks for years without a single power.',
-    training: [
-      ['Brute', 4, '風', 'Years of training: takes on whole gangs alone.'],
-      ['Thinker', 3, '天', 'A detective first: studies every enemy before the fight.'],
-      ['Stranger', 3, '地', 'Strikes from the shadows.'],
-    ],
-    kit: ['Flash-bangs'],
-  },
+  { id: 'agent', training: [['Brute', 4, '風'], ['Stranger', 2, '地'], ['Thinker', 2, '天']], kit: ['Pistol', 'Flash-bangs'] },
+  { id: 'master', training: [['Brute', 4, '山'], ['Striker', 3, '風'], ['Thinker', 2, '天']], kit: [] },
+  { id: 'assassin', training: [['Striker', 4, '天'], ['Stranger', 3, '地'], ['Brute', 3, '山']], kit: ['Sniper rifle'] },
+  { id: 'commando', training: [['Brute', 4, '山']], kit: ['Assault rifle', 'Incendiary grenades'] },
+  { id: 'vigilante', training: [['Brute', 4, '風'], ['Thinker', 3, '天'], ['Stranger', 3, '地']], kit: ['Flash-bangs'] },
 ];
 
 /** How often each grade of training turns up looking for work: plenty of muscle, the odd badass. */
 const HIRE_ODDS: Record<number, number> = { 2: 3, 3: 2, 4: 1 };
 
-const FIRST_NAMES = [
-  'Mara', 'Dale', 'Ines', 'Tomasz', 'Yusuf', 'Keiko', 'Ray', 'Niamh', 'Abel', 'Sasha', 'Devi', 'Joaquín', 'Lena', 'Marcus',
-  'Wren', 'Ola', 'Hal', 'Rosa', 'Kwame', 'Petra', 'Jun', 'Teo', 'Bea', 'Ibrahim', 'Freya', 'Sol', 'Anouk', 'Cass', 'Viktor', 'Imani',
-];
-const SURNAMES = [
-  'Voss', 'Okafor', 'Reyes', 'Kowalski', 'Haddad', 'Tanaka', 'Brannigan', 'Doyle', 'Mensah', 'Lindqvist', 'Moreau', 'Castellano',
-  'Park', 'Quint', 'Holloway', 'Abara', 'Kerr', 'Delacroix', 'Novak', 'Ferreira', 'Strand', 'Calloway', 'Rourke', 'Varga', 'Ochoa',
-];
-
 /** An unpowered human looking for work, anywhere from street muscle to a secret agent, and the kit they bring. */
 export function generateHuman(rng: Rng): { hero: Hero; kit: Power[] } {
   const kind = rng.weighted(HUMAN_KINDS.map((k) => [k, HIRE_ODDS[Math.max(...k.training.map((s) => s[1]))]] as const));
+  const { names } = strings;
+  const text = strings.people.hires[kind.id];
   const hero: Hero = {
     id: newId(rng, 'm'),
-    name: `${rng.pick(FIRST_NAMES)} ${rng.pick(SURNAMES)}`,
+    name: names.full(rng.pick(names.first), rng.pick(names.last)),
     mook: true,
-    bio: `${kind.role}. ${kind.bio} No powers.`,
-    powers: kind.training.map(([cls, rating, element, desc]) => ({ id: newId(rng, 'p'), cls, rating, element, desc, mundane: true })),
+    bio: strings.people.hireBio(text.role, text.bio),
+    powers: kind.training.map(([cls, rating, element], i) => ({ id: newId(rng, 'p'), cls, rating, element, desc: text.training[i], mundane: true })),
   };
   return { hero, kit: kind.kit.map((name) => makeGear(rng, name)) };
 }
 
-const GANG_A = ['Iron', 'Black', 'Red', 'Merchant', 'Hollow', 'Ninth', 'Night', 'Gold', 'Dragon', 'Ghost', 'Salt', 'Ash'];
-const GANG_B = ['Saints', 'Dogs', 'Syndicate', 'Court', 'Teeth', 'Brigade', 'Cartel', 'Choir', 'Hand', 'Union', 'Lanterns'];
 /**
  * Where a job is pulled: inside an office block or a shop downtown, inside a suburban house or shop, inside any
  * building, out on the street, or on the waterfront.
  */
 export type Venue = 'tower' | 'house' | 'building' | 'open' | 'shore';
 
+export type CrimeId =
+  | 'bank' | 'jeweller' | 'councillor' | 'evidence' | 'nightclub' | 'workshop' | 'shakedown' | 'family' | 'ferry' | 'docks'
+  | 'armoured-car' | 'rampage' | 'turf-war' | 'truffle';
+
 export interface Crime {
-  id: string;
-  /** What the news says they're doing: "robbing a bank". */
+  id: CrimeId;
+  /** What the news says they're doing: "robbing a bank". From strings.crimes, like `place` and `civilians`. */
   text: string;
   venue: Venue;
   /** What the battle map calls the scene: "the bank". */
@@ -351,32 +290,37 @@ export interface Crime {
   vehicle?: VehicleModel;
   /** How often crews go for it, against 1 for an ordinary job. */
   weight?: number;
+  /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
+  rivals?: boolean;
 }
 
+const crime = (id: CrimeId, c: Omit<Crime, 'id' | 'text' | 'place' | 'civilians'>): Crime => ({ id, ...strings.crimes[id], ...c });
+
 export const CRIMES: Crime[] = [
-  { id: 'bank', text: 'robbing a bank', venue: 'tower', place: 'the bank', civilians: ['Bank manager', 'Bank teller', 'Customer', 'Customer', 'Security guard'], count: [3, 6], held: true },
-  { id: 'jeweller', text: 'robbing a jewellery store', venue: 'tower', place: 'the jewellery store', civilians: ['Jeweller', 'Customer', 'Security guard'], count: [2, 4], held: true },
-  { id: 'councillor', text: 'kidnapping a city councillor', venue: 'tower', place: 'the council offices', civilians: ['City councillor', 'Aide', 'Office worker'], count: [2, 4], held: true },
-  { id: 'evidence', text: 'raiding a police evidence locker', venue: 'tower', place: 'the police station', civilians: ['Evidence clerk', 'Police officer'], count: [2, 4], held: true },
-  { id: 'nightclub', text: 'holding a nightclub hostage', venue: 'tower', place: 'the nightclub', civilians: ['Bartender', 'Clubgoer', 'Clubgoer', 'Bouncer'], count: [4, 7], held: true },
-  { id: 'workshop', text: "trying to steal a Tinker's workshop", venue: 'building', place: 'the workshop', civilians: ['Lab technician', 'Apprentice'], count: [1, 3], held: true },
-  { id: 'shakedown', text: 'shaking down a corner shop', venue: 'house', place: 'the corner shop', civilians: ['Shopkeeper', 'Customer'], count: [1, 3], held: true },
-  { id: 'family', text: 'holding a family hostage', venue: 'house', place: 'the house', civilians: ['Homeowner', 'Family member'], count: [2, 4], held: true },
-  { id: 'ferry', text: 'holding up the ferry terminal', venue: 'shore', place: 'the ferry terminal', civilians: ['Ferry passenger', 'Ferry passenger', 'Deckhand'], count: [3, 6], held: true },
-  { id: 'docks', text: 'tearing up the docks', venue: 'shore', place: 'the docks', civilians: ['Dockworker'], count: [1, 3], held: false },
-  { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true, vehicle: 'armoured-car' },
-  { id: 'rampage', text: 'rampaging through the streets', venue: 'open', place: 'the rampage', civilians: ['Bystander', 'Commuter'], count: [2, 5], held: false },
-  { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false },
-  { id: 'truffle', text: 'stealing the truffle from a restaurant', venue: 'building', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'], count: [2, 5], held: true, weight: 0.01 },
+  crime('bank', { venue: 'tower', count: [3, 6], held: true }),
+  crime('jeweller', { venue: 'tower', count: [2, 4], held: true }),
+  crime('councillor', { venue: 'tower', count: [2, 4], held: true }),
+  crime('evidence', { venue: 'tower', count: [2, 4], held: true }),
+  crime('nightclub', { venue: 'tower', count: [4, 7], held: true }),
+  crime('workshop', { venue: 'building', count: [1, 3], held: true }),
+  crime('shakedown', { venue: 'house', count: [1, 3], held: true }),
+  crime('family', { venue: 'house', count: [2, 4], held: true }),
+  crime('ferry', { venue: 'shore', count: [3, 6], held: true }),
+  crime('docks', { venue: 'shore', count: [1, 3], held: false }),
+  crime('armoured-car', { venue: 'open', count: [2, 2], held: true, vehicle: 'armoured-car' }),
+  crime('rampage', { venue: 'open', count: [2, 5], held: false }),
+  crime('turf-war', { venue: 'open', count: [0, 2], held: false, rivals: true }),
+  crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
 ];
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
 export function gangName(rng: Rng, element?: Element): string {
-  const first = element && rng.chance(0.5) ? rng.pick(ELEMENT_INFO[element].lex.name) : rng.pick(GANG_A);
-  return `${first} ${rng.pick(GANG_B)}`;
+  const { gangs } = strings;
+  const first = element && rng.chance(0.5) ? rng.pick(strings.elements[element].lex.name) : rng.pick(gangs.first);
+  return gangs.name(first, rng.pick(gangs.second));
 }
 
-export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.map((k) => [k.text, k.weight ?? 1] as const));
+export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.filter((k) => !k.rivals).map((k) => [k.text, k.weight ?? 1] as const));
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>
@@ -410,15 +354,16 @@ export function generateThreat(rng: Rng, tier: number): Threat {
   const superhumans = members.filter((m) => !m.mook);
   const gang = gangName(rng);
   let name: string;
-  if (superhumans.length === 0) name = `The ${gang}`;
-  else if (superhumans.length === 1 && members.length === 1) name = tier >= 9 ? `${superhumans[0].name}, a walking catastrophe` : `${superhumans[0].name}, gone rogue`;
-  else name = rng.pick([`${superhumans[0].name}'s crew`, `${superhumans[0].name} and the ${gang}`, `The ${gang}`]);
+  const { crews } = strings;
+  if (superhumans.length === 0) name = crews.gang(gang);
+  else if (superhumans.length === 1 && members.length === 1) name = tier >= 9 ? crews.catastrophe(superhumans[0].name) : crews.rogue(superhumans[0].name);
+  else name = rng.pick([crews.crew(superhumans[0].name), crews.withGang(superhumans[0].name, gang), crews.gang(gang)]);
   return {
     name,
     tier,
     members,
     reward: threatReward(rng, tier),
-    desc: `Reported ${crimeReport(rng)}.`,
+    desc: crews.reported(crimeReport(rng)),
   };
 }
 

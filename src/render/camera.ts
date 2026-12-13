@@ -10,12 +10,17 @@ export const MAX_MPP = 260;
 
 export const clampMpp = (m: number): number => Math.min(MAX_MPP, Math.max(MIN_MPP, m));
 
+/** Is `v` somewhere: all numbers, none of them NaN or infinite, and zoomed by some positive amount? */
+export const finiteView = (v: View): boolean => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.mpp) && v.mpp > 0;
+
 export class Camera implements View {
   x = 0;
   y = 0;
   mpp = 50;
   w = 1;
   h = 1;
+  /** The last view that was somewhere, to go back to (see `recover`). */
+  private good: View = { x: 0, y: 0, mpp: 50 };
 
   set(v: View): void {
     this.x = v.x;
@@ -25,6 +30,19 @@ export class Camera implements View {
 
   get view(): View {
     return { x: this.x, y: this.y, mpp: this.mpp };
+  }
+
+  /**
+   * If a NaN or an infinity has got into the view, go back to the last view that was all numbers, and say so (true).
+   * Otherwise remember this view as that one.
+   */
+  recover(): boolean {
+    if (finiteView(this)) {
+      this.good = this.view;
+      return false;
+    }
+    this.set(this.good);
+    return true;
   }
 
   sx(wx: number): number {
@@ -41,6 +59,16 @@ export class Camera implements View {
 
   wy(sy: number): number {
     return (sy - this.h / 2) * this.mpp + this.y;
+  }
+
+  /** Which tiles `span` metres across the view covers: x0..x1 by y0..y1, all of them included. */
+  tiles(span: number): { x0: number; x1: number; y0: number; y1: number } {
+    return {
+      x0: Math.floor(this.wx(0) / span),
+      x1: Math.floor(this.wx(this.w) / span),
+      y0: Math.floor(this.wy(0) / span),
+      y1: Math.floor(this.wy(this.h) / span),
+    };
   }
 
   /** Zoom by `factor` keeping the world point under (sx, sy) fixed. */
@@ -85,8 +113,10 @@ export function zoomPath(a: View, b: View, widthPx: number): { at: (t: number) =
   const d1 = Math.sqrt(d2);
   const b0 = (w1 * w1 - w0 * w0 + rho4 * d2) / (2 * w0 * rho2 * d1);
   const b1 = (w1 * w1 - w0 * w0 - rho4 * d2) / (2 * w1 * rho2 * d1);
-  const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0);
-  const r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+  // ln(√(b² + 1) − b), which is −asinh(b). Worked out as written, a big b (zooming far out while hardly moving)
+  // rounds it to ln(0), and the whole path comes out NaN.
+  const r0 = -Math.asinh(b0);
+  const r1 = -Math.asinh(b1);
   const S = (r1 - r0) / rho;
   const coshr0 = Math.cosh(r0);
   return {
