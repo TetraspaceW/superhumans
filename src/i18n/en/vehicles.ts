@@ -2,7 +2,7 @@ import type { VehicleModel } from '../../core/vehicles';
 
 /** What each vehicle is called, what the battle log calls it ("the car"), and what the garage says about it. */
 export const vehicles: Record<VehicleModel, { name: string; noun: string; desc: string }> = {
-  car: { name: 'Car', noun: 'car', desc: 'An four-seater for inconspicuous travel through a city.' },
+  car: { name: 'Car', noun: 'car', desc: 'A four-seater for inconspicuous travel through a city.' },
   motorbike: { name: 'Motorbike', noun: 'motorbike', desc: 'Faster than a car with an exposed rider and passenger.' },
   interceptor: { name: 'Interceptor', noun: 'interceptor', desc: 'An armoured persuit vehicle, fast with bulletproof windows.' },
   'armoured-car': { name: 'Armoured car', noun: 'armoured car', desc: 'A truck for carrying cash and valuables; slow, heavy, and adapted to the number of bank robberies in the city.' },
