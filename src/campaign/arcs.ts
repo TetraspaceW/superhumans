@@ -11,6 +11,7 @@ import {
   type Hero, type Threat,
 } from '../core/generate';
 import type { Rng } from '../core/rng';
+import { strings } from '../i18n';
 import { landPoint, placeName, type Spot } from './places';
 import { civilianNote, planCrime } from './scenes';
 import type { Campaign, ThreatSighting } from './state';
@@ -29,6 +30,7 @@ export type OrgTraitId =
   | 'low-profile'
   | 'zealous';
 
+/** What it's called and does is from strings.arcs.traits. */
 export interface OrgTraitInfo {
   id: OrgTraitId;
   name: string;
@@ -37,54 +39,14 @@ export interface OrgTraitInfo {
 }
 
 export const ORG_TRAITS: Record<OrgTraitId, OrgTraitInfo> = {
-  arms: {
-    id: 'arms',
-    name: 'Arms Patron',
-    short: 'Shared gear pipeline',
-    desc: 'Quietly funnels a signature piece of equipment to its wings.',
-  },
-  cutouts: {
-    id: 'cutouts',
-    name: 'Cutouts',
-    short: 'Compartmentalised cells',
-    desc: 'Wings operate blind to each other, still fight over turf, and plant false trails when pressed.',
-  },
-  pipeline: {
-    id: 'pipeline',
-    name: 'Prison Pipeline',
-    short: 'Coordinated breakouts',
-    desc: 'Springs captured wing bosses and key superhumans out of custody.',
-  },
-  contractors: {
-    id: 'contractors',
-    name: 'Contractors',
-    short: 'Hired rogues',
-    desc: 'Contracts independent solo villains for deniable jobs and retaliation hits.',
-  },
-  pockets: {
-    id: 'pockets',
-    name: 'Deep Pockets',
-    short: 'Trained pros & fronts',
-    desc: 'Replaces lost goons fast and puts trained human operatives on wing jobs.',
-  },
-  coercive: {
-    id: 'coercive',
-    name: 'Coercive',
-    short: 'Hostile absorption',
-    desc: 'Leans on independent gangs to fall in line, absorbing new wings if old ones break.',
-  },
-  'low-profile': {
-    id: 'low-profile',
-    name: 'Low Profile',
-    short: 'Tight operational security',
-    desc: 'Dampens sighting signatures on linked jobs and burns dead drops quickly once alerted.',
-  },
-  zealous: {
-    id: 'zealous',
-    name: 'Hardliners',
-    short: 'Fierce internal discipline',
-    desc: 'Wing superhumans rarely flip sides and defend their strongholds fanatically.',
-  },
+  arms: { id: 'arms', ...strings.arcs.traits['arms'] },
+  cutouts: { id: 'cutouts', ...strings.arcs.traits['cutouts'] },
+  pipeline: { id: 'pipeline', ...strings.arcs.traits['pipeline'] },
+  contractors: { id: 'contractors', ...strings.arcs.traits['contractors'] },
+  pockets: { id: 'pockets', ...strings.arcs.traits['pockets'] },
+  coercive: { id: 'coercive', ...strings.arcs.traits['coercive'] },
+  'low-profile': { id: 'low-profile', ...strings.arcs.traits['low-profile'] },
+  zealous: { id: 'zealous', ...strings.arcs.traits['zealous'] },
 };
 
 export const ALL_TRAITS = Object.keys(ORG_TRAITS) as OrgTraitId[];
@@ -103,15 +65,15 @@ export interface EraBand {
 }
 
 export function eraBand(index: number, rng?: Rng): EraBand {
-  if (index <= 1) return { era: 'street', label: 'Street', minTier: 3, maxTier: 4, bossTier: 5, mastermindTier: 5, wings: 3, traits: 2 };
-  if (index === 2) return { era: 'city', label: 'City', minTier: 5, maxTier: 6, bossTier: 7, mastermindTier: 7, wings: 3, traits: 2 };
-  if (index === 3) return { era: 'regional', label: 'Regional', minTier: 7, maxTier: 8, bossTier: 9, mastermindTier: 9, wings: 3, traits: 2 };
-  if (index === 4) return { era: 'endgame', label: 'Endgame', minTier: 9, maxTier: 10, bossTier: 10, mastermindTier: 10, wings: 4, traits: 3 };
+  if (index <= 1) return { era: 'street', label: strings.arcs.eras.street, minTier: 3, maxTier: 4, bossTier: 5, mastermindTier: 5, wings: 3, traits: 2 };
+  if (index === 2) return { era: 'city', label: strings.arcs.eras.city, minTier: 5, maxTier: 6, bossTier: 7, mastermindTier: 7, wings: 3, traits: 2 };
+  if (index === 3) return { era: 'regional', label: strings.arcs.eras.regional, minTier: 7, maxTier: 8, bossTier: 9, mastermindTier: 9, wings: 3, traits: 2 };
+  if (index === 4) return { era: 'endgame', label: strings.arcs.eras.endgame, minTier: 9, maxTier: 10, bossTier: 10, mastermindTier: 10, wings: 4, traits: 3 };
   // Postgame cycles indefinitely across varied upper-tier profiles.
   const profiles: EraBand[] = [
-    { era: 'postgame', label: 'Postgame', minTier: 8, maxTier: 10, bossTier: 10, mastermindTier: 10, wings: 3, traits: 3 },
-    { era: 'postgame', label: 'Postgame', minTier: 7, maxTier: 9, bossTier: 9, mastermindTier: 10, wings: 4, traits: 3 },
-    { era: 'postgame', label: 'Postgame', minTier: 9, maxTier: 10, bossTier: 10, mastermindTier: 10, wings: 3, traits: 3 },
+    { era: 'postgame', label: strings.arcs.eras.postgame, minTier: 8, maxTier: 10, bossTier: 10, mastermindTier: 10, wings: 3, traits: 3 },
+    { era: 'postgame', label: strings.arcs.eras.postgame, minTier: 7, maxTier: 9, bossTier: 9, mastermindTier: 10, wings: 4, traits: 3 },
+    { era: 'postgame', label: strings.arcs.eras.postgame, minTier: 9, maxTier: 10, bossTier: 10, mastermindTier: 10, wings: 3, traits: 3 },
   ];
   return rng ? rng.pick(profiles) : profiles[(index - 5) % profiles.length];
 }
@@ -226,36 +188,14 @@ export interface ArcState {
 
 // ------------------------------------------------------------------ naming & flavour
 
-const ORG_ADJ = [
-  'Meridian', 'Pale', 'Glass', 'Ninth', 'Velvet', 'Quiet', 'Second', 'Northern', 'Sovereign', 'Black-Box',
-  'Civic', 'Keystone', 'Redline', 'Gilded', 'Hollow', 'Crossroads', 'Harbour', 'Vanguard', 'Apex', 'Axiom',
-];
-const ORG_NOUN = [
-  'Compact', 'Directorate', 'Ledger', 'Clearinghouse', 'Consortium', 'Board', 'Exchange', 'Trust',
-  'Commission', 'Syndicate', 'Combine', 'Table', 'Registry', 'Bureau', 'Network', 'Council',
-];
-
-const WING_FLAVOURS = [
-  'dockside smuggling ring',
-  'protection & extortion racket',
-  'high-end heist crew',
-  'black-market fence network',
-  'underground fight-club front',
-  'street-level enforcer crew',
-  'armoured-transit hijackers',
-  'warehouse & cargo skimmers',
-  'nightlife & money-laundering front',
-  'stolen-tech brokerage',
-];
-
 const ARMS_GEAR_POOL = ['Shock-rifle', 'Thermal goggles', 'Body armour', 'Flash-bangs', 'Assault rifle', 'Combat shotgun'];
 
 function orgName(rng: Rng, taken: Set<string>): string {
   for (let i = 0; i < 30; i++) {
-    const name = `The ${rng.pick(ORG_ADJ)} ${rng.pick(ORG_NOUN)}`;
+    const name = strings.arcs.orgName(rng.pick(strings.arcs.orgAdjs), rng.pick(strings.arcs.orgNouns));
     if (!taken.has(name)) return name;
   }
-  return `The ${rng.pick(ORG_ADJ)} Directorate`;
+  return strings.arcs.orgFallback(rng.pick(strings.arcs.orgAdjs));
 }
 
 // ------------------------------------------------------------------ helpers
@@ -347,14 +287,14 @@ export function startFactionInvestigation(c: Campaign, rng: Rng, factionId: stri
 
   const lead = makeLead(c, rng, {
     kind,
-    title: `Surveillance on ${f.name}`,
-    detail: `Direct investigation into ${f.name}'s backing and operations in ${placeName(f.x, f.y, c.worldSeed)}.`,
+    title: strings.arcs.surveillance(f.name),
+    detail: strings.arcs.surveillanceDetail(f.name, placeName(f.x, f.y, c.worldSeed)),
     sourceFactionId: f.id,
     targetFactionId: f.id,
     workRequired: 7,
   });
   assignLead(c, lead.id, heroId);
-  addCaseNote(arc, c.day, `${hero.name} began investigating ${f.name}.`, 'info');
+  addCaseNote(arc, c.day, strings.arcs.beganInvestigating(hero.name, f.name), 'info');
   return lead;
 }
 
@@ -370,7 +310,7 @@ function revealTrait(c: Campaign, rng: Rng, preferred?: OrgTraitId): OrgTraitId 
   if (!hidden.length) return null;
   const pick = preferred && hidden.includes(preferred) ? preferred : rng.pick(hidden);
   org.knownTraits.push(pick);
-  addCaseNote(c.arc!, c.day, `Pattern confirmed: the organisation uses ${ORG_TRAITS[pick].name} (${ORG_TRAITS[pick].short.toLowerCase()}).`, 'info');
+  addCaseNote(c.arc!, c.day, strings.arcs.traitConfirmed(ORG_TRAITS[pick].name, ORG_TRAITS[pick].short), 'info');
   return pick;
 }
 
@@ -448,7 +388,7 @@ function createOrgForArc(
   }
 
   // Autonomous wings: built as ordinary Factions in the city.
-  const flavours = rng.shuffle([...WING_FLAVOURS]);
+  const flavours = rng.shuffle([...strings.arcs.wingFlavours]);
   const wings: WingRecord[] = [];
   for (let i = 0; i < band.wings; i++) {
     // Prefer adopting an existing high-enough independent faction on later arcs, or spawn a fresh one.
@@ -565,18 +505,6 @@ export function arcRecruitTier(c: Campaign, rng: Rng): number {
 
 // ------------------------------------------------------------------ lead creation
 
-const LEAD_TITLES: Record<string, string[]> = {
-  arms: ['Unmarked weapons batch', 'Serial-stripped gear crate', 'Quartermaster requisition slip'],
-  cutouts: ['Coded dead-drop note', 'Burner phone call log', 'Cutout courier manifest'],
-  pipeline: ['Bribed guard transfer sheet', 'Off-the-books bail ledger', 'Breakout route map'],
-  contractors: ['Anonymous escrow payout', 'Hired-gun briefing packet', 'Intermediary contract stub'],
-  pockets: ['Shell-company payroll', 'Laundered cash ledger', 'Private security invoice'],
-  coercive: ['Tribute demand letter', 'Territory ultimatum note', 'Coerced crew ledger'],
-  'low-profile': ['Scrubbed surveillance tape', 'Encrypted radio burst', 'Ghost-frequency log'],
-  zealous: ['Coded internal directive', 'Cadre muster sheet', 'Cell oath ledger'],
-  generic: ['Coded shipping manifest', 'Encrypted burner phone', 'Suspicious broker ledger', 'Intercepted courier chatter', 'Stash-house keycard'],
-};
-
 function leadExpiryDays(org: Organization, rng: Rng): number {
   const base = rng.int(5, 8);
   const heatPenalty = org.heat >= 50 ? 2 : org.heat >= 25 ? 1 : 0;
@@ -650,19 +578,19 @@ export function maybeDropLeadFromBattle(
     if (coreReady && !org.hqRevealed && !open.some((l) => l.kind === 'mastermind-trace')) {
       return makeLead(c, rng, {
         kind: 'mastermind-trace',
-        title: 'Encrypted upstream routing',
-        detail: `Pulled from ${faction?.name ?? 'the wing'}'s stronghold — points above the local bosses.`,
+        title: strings.arcs.upstream,
+        detail: strings.arcs.upstreamDetail(faction?.name),
         sourceFactionId: wing.factionId,
         workRequired: 9,
       });
     }
     const nextWing = org.wings.find((w) => w.status !== 'broken' && w.factionId !== wing.factionId);
     if (nextWing && !open.some((l) => l.targetFactionId === nextWing.factionId)) {
-      const title = rng.pick(LEAD_TITLES[rng.pick(org.traits)] ?? LEAD_TITLES.generic);
+      const title = rng.pick(strings.arcs.leadTitles[rng.pick(org.traits)] ?? strings.arcs.leadTitles.generic);
       return makeLead(c, rng, {
         kind: nextWing.status === 'exposed' ? 'stronghold' : 'wing-clue',
         title,
-        detail: `Cross-referenced contacts recovered from ${faction?.name ?? 'the broken wing'}'s stronghold.`,
+        detail: strings.arcs.crossReferenced(faction?.name),
         sourceFactionId: wing.factionId,
         targetFactionId: nextWing.factionId,
         workRequired: 7,
@@ -681,8 +609,8 @@ export function maybeDropLeadFromBattle(
         : 'wing-clue';
     return makeLead(c, rng, {
       kind,
-      title: 'Ambush handler comms',
-      detail: `Recovered off the hit squad in ${placeName(s.x, s.y, c.worldSeed)}.`,
+      title: strings.arcs.handlerComms,
+      detail: strings.arcs.handlerDetail(placeName(s.x, s.y, c.worldSeed)),
       sourceFactionId: s.factionId,
       targetFactionId: targetWing?.factionId,
       workRequired: 6,
@@ -693,8 +621,8 @@ export function maybeDropLeadFromBattle(
     if (!open.some((l) => l.kind === 'stronghold' && l.targetFactionId === wing.factionId)) {
       return makeLead(c, rng, {
         kind: 'stronghold',
-        title: `${faction?.name ?? 'Wing'} safehouse trail`,
-        detail: `Recovered from the intercept in ${placeName(s.x, s.y, c.worldSeed)}.`,
+        title: strings.arcs.safehouse(faction?.name),
+        detail: strings.arcs.interceptDetail(placeName(s.x, s.y, c.worldSeed)),
         sourceFactionId: wing.factionId,
         targetFactionId: wing.factionId,
         workRequired: 7,
@@ -709,15 +637,15 @@ export function maybeDropLeadFromBattle(
     const chance = capturedBoss ? 0.95 : captured.length ? 0.65 : 0.35;
     if (!rng.chance(chance)) return null;
     const trait = rng.pick(org.traits);
-    const title = capturedBoss ? `Encrypted burner from ${capturedBoss.hero.name}` : rng.pick(LEAD_TITLES[trait] ?? LEAD_TITLES.generic);
+    const title = capturedBoss ? strings.arcs.burnerFrom(capturedBoss.hero.name) : rng.pick(strings.arcs.leadTitles[trait] ?? strings.arcs.leadTitles.generic);
 
     // Occasional twist: a lead from one wing unexpectedly links to ANOTHER unexposed wing (or is a planted trap at high heat).
     const otherHidden = org.wings.find((w) => w.factionId !== wing.factionId && w.status === 'hidden');
     if (org.heat >= 30 && rng.chance(hasTrait(org, 'cutouts') ? 0.25 : 0.14)) {
       return makeLead(c, rng, {
         kind: 'ambush',
-        title: rng.pick(LEAD_TITLES.cutouts),
-        detail: `Left behind by ${faction?.name ?? 'the crew'} in ${placeName(s.x, s.y, c.worldSeed)} — almost too easy to find.`,
+        title: rng.pick(strings.arcs.leadTitles.cutouts),
+        detail: strings.arcs.tooEasy(faction?.name, placeName(s.x, s.y, c.worldSeed)),
         sourceFactionId: wing.factionId,
         targetFactionId: wing.factionId,
         workRequired: 6,
@@ -726,8 +654,8 @@ export function maybeDropLeadFromBattle(
     if (otherHidden && rng.chance(0.2)) {
       return makeLead(c, rng, {
         kind: 'twist-link',
-        title: 'Cross-town drop coordinates',
-        detail: `Found on ${faction?.name ?? 'the crew'} in ${placeName(s.x, s.y, c.worldSeed)} — points somewhere unexpected.`,
+        title: strings.arcs.crossTown,
+        detail: strings.arcs.crossTownDetail(faction?.name, placeName(s.x, s.y, c.worldSeed)),
         sourceFactionId: wing.factionId,
         targetFactionId: otherHidden.factionId,
         workRequired: 7,
@@ -741,7 +669,7 @@ export function maybeDropLeadFromBattle(
     return makeLead(c, rng, {
       kind,
       title,
-      detail: `Recovered after stopping ${s.threat.name} in ${placeName(s.x, s.y, c.worldSeed)}.`,
+      detail: strings.arcs.recovered(s.threat.name, placeName(s.x, s.y, c.worldSeed)),
       sourceFactionId: wing.factionId,
       sourceVillainId: captured[0]?.hero.id,
       targetFactionId: wing.factionId,
@@ -758,8 +686,8 @@ export function maybeDropLeadFromBattle(
     if (!org.contractorIds.includes(contractor.hero.id)) org.contractorIds.push(contractor.hero.id);
     return makeLead(c, rng, {
       kind: 'twist-link',
-      title: rng.pick(LEAD_TITLES.contractors),
-      detail: `${contractor.hero.name} wasn't working alone — someone paid them for the job in ${placeName(s.x, s.y, c.worldSeed)}.`,
+      title: rng.pick(strings.arcs.leadTitles.contractors),
+      detail: strings.arcs.paid(contractor.hero.name, placeName(s.x, s.y, c.worldSeed)),
       sourceVillainId: contractor.hero.id,
       targetFactionId: targetWing?.factionId,
       targetVillainId: contractor.hero.id,
@@ -771,8 +699,8 @@ export function maybeDropLeadFromBattle(
     // False positive: looks suspicious, will clear this gang as independent when investigated!
     return makeLead(c, rng, {
       kind: 'false-positive',
-      title: 'Suspicious fence contact',
-      detail: `${faction.name} was spotted moving unusual hardware in ${placeName(s.x, s.y, c.worldSeed)}.`,
+      title: strings.arcs.fence,
+      detail: strings.arcs.fenceDetail(faction.name, placeName(s.x, s.y, c.worldSeed)),
       sourceFactionId: faction.id,
       targetFactionId: faction.id,
       workRequired: 6,
@@ -784,8 +712,8 @@ export function maybeDropLeadFromBattle(
     if (coreReady && !org.hqRevealed && !org.hqSightingId) {
       return makeLead(c, rng, {
         kind: 'mastermind-trace',
-        title: 'Chatter about the top brass',
-        detail: `Word on the street after the fight in ${placeName(s.x, s.y, c.worldSeed)} — the people behind the wings are relocating.`,
+        title: strings.arcs.topBrass,
+        detail: strings.arcs.topBrassDetail(placeName(s.x, s.y, c.worldSeed)),
         sourceFactionId: s.factionId,
         workRequired: 8,
       });
@@ -794,8 +722,8 @@ export function maybeDropLeadFromBattle(
     if (targetWing) {
       return makeLead(c, rng, {
         kind: targetWing.status === 'exposed' ? 'stronghold' : 'wing-clue',
-        title: rng.pick(LEAD_TITLES.generic),
-        detail: `Picked up from street talk after stopping ${s.threat.name}.`,
+        title: rng.pick(strings.arcs.leadTitles.generic),
+        detail: strings.arcs.streetTalk(s.threat.name),
         sourceFactionId: s.factionId,
         targetFactionId: targetWing.factionId,
         workRequired: 7,
@@ -853,7 +781,7 @@ function makeDistinguishedSighting(
     tier: opts.tier,
     members: opts.members,
     reward,
-    desc: `${opts.desc} (${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}).`,
+    desc: strings.arcs.missionDesc(opts.desc, placeName(at.x, at.y, c.worldSeed), civilianNote(crime, civilians)),
   };
   const s: ThreatSighting = {
     id: `s${c.nonce++}`,
@@ -888,15 +816,23 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
   const busy = onJob(c);
   const readyMembers = (f: Faction) =>
     factionMembers(c, f).filter((v) => !inCustody(v) && !laidUp(v.hero, c.day) && !busy.has(v.hero.id));
+  /** Who `f` sends to a lead's meet or job, and where: two of its free villains (or a new one), two goons, the org's gear. */
+  const leadCrew = (f: Faction): { members: Hero[]; at: Spot } => {
+    const members = readyMembers(f).slice(0, 2).map((v) => v.hero);
+    if (!members.length) members.push(spawnVillain(c, rng, band.minTier, f, f.id).hero);
+    for (let i = 0; i < 2; i++) members.push(generateMook(rng, Math.min(3, band.minTier)));
+    if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
+    return { members, at: landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y) };
+  };
 
   if (lead.kind === 'false-positive') {
     const f = factionById(c, lead.targetFactionId);
     if (f && !org.clearedFactions.includes(f.id)) org.clearedFactions.push(f.id);
     // High Thinker can catch the dead end cleanly OR still locate the independent stash for optional raid.
     if (tr >= band.minTier) {
-      lead.outcomeNote = `${analyst.name} followed "${lead.title}" to ${f?.name ?? 'a local crew'} — dead end, just fenced hardware.`;
+      lead.outcomeNote = strings.arcs.deadEnd(analyst.name, lead.title, f?.name);
       addCaseNote(arc, c.day, lead.outcomeNote, 'info');
-      news(c, `${analyst.name} traced "${lead.title}" to a dead end.`, 'info', f);
+      news(c, strings.arcs.deadEndNews(analyst.name, lead.title), 'info', f);
       return;
     }
     const members: Hero[] = [];
@@ -908,20 +844,20 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     for (let i = 0; i < 3; i++) members.push(generateMook(rng, Math.min(3, tier)));
     const at = f ? landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y) : landPoint(c.worldSeed, rng, 18_000);
     makeDistinguishedSighting(c, rng, {
-      name: f ? `${f.name} stash` : 'Suspected fence drop',
-      desc: `Tracked from "${lead.title}". Looks like an independent operation, not the larger network`,
+      name: f ? strings.arcs.stash(f.name) : strings.arcs.fenceDrop,
+      desc: strings.arcs.stashDesc(lead.title),
       members,
       at,
       factionId: f?.id,
       missionKind: 'false-positive',
-      missionLabel: 'Traced Stash',
-      intelNote: `${analyst.name} traced the hardware here — likely an unrelated crew, but hitting it will confirm.`,
+      missionLabel: strings.arcs.stashLabel,
+      intelNote: strings.arcs.stashIntel(analyst.name),
       leadId: lead.id,
       tier,
       rewardMult: 1.1,
       act: 'workshop',
     });
-    lead.outcomeNote = `${analyst.name} tracked "${lead.title}" to ${f?.name ?? 'a local stash'}.`;
+    lead.outcomeNote = strings.arcs.stashTracked(analyst.name, lead.title, f?.name);
     addCaseNote(arc, c.day, lead.outcomeNote, 'info');
     return;
   }
@@ -947,26 +883,20 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     const spottedTrap = tr >= band.minTier + 1;
     const at = f ? landPoint(c.worldSeed, rng, 6_000, f.x, f.y) : landPoint(c.worldSeed, rng, 18_000);
     makeDistinguishedSighting(c, rng, {
-      name: spottedTrap ? 'Planted ambush' : 'Clandestine courier drop',
-      desc: spottedTrap
-        ? `${analyst.name} spotted the trap behind "${lead.title}" — a hit squad is waiting`
-        : `Tracked from "${lead.title}" — a quiet handover with suspiciously heavy security`,
+      name: spottedTrap ? strings.arcs.ambush : strings.arcs.courierDrop,
+      desc: spottedTrap ? strings.arcs.ambushDesc(analyst.name, lead.title) : strings.arcs.courierDesc(lead.title),
       members,
       at,
       factionId: f?.id,
       missionKind: 'ambush',
-      missionLabel: spottedTrap ? 'Trap Detected' : 'Traced Lead',
-      intelNote: spottedTrap
-        ? `${analyst.name} flagged this as a staged ambush — taking them down will expose their handler.`
-        : `${analyst.name} traced a meet from "${lead.title}".`,
+      missionLabel: spottedTrap ? strings.arcs.trapLabel : strings.arcs.tracedLabel,
+      intelNote: spottedTrap ? strings.arcs.ambushIntel(analyst.name) : strings.arcs.courierIntel(analyst.name, lead.title),
       leadId: lead.id,
       tier: Math.max(tier, ...members.map(heroTier)),
       rewardMult: 1.4,
       act: 'docks',
     });
-    lead.outcomeNote = spottedTrap
-      ? `${analyst.name} saw through a planted trail ("${lead.title}") — counter-ambush marked on the map.`
-      : `${analyst.name} traced "${lead.title}" to a clandestine drop.`;
+    lead.outcomeNote = spottedTrap ? strings.arcs.sawThrough(analyst.name, lead.title) : strings.arcs.clandestine(analyst.name, lead.title);
     addCaseNote(arc, c.day, lead.outcomeNote, spottedTrap ? 'warn' : 'info');
     news(c, lead.outcomeNote, spottedTrap ? 'warn' === 'warn' ? 'bad' : 'info' : 'info', at);
     return;
@@ -998,13 +928,13 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
     const tier = Math.max(band.mastermindTier, ...members.map(heroTier));
     const s = makeDistinguishedSighting(c, rng, {
-      name: `${org.name} HQ — ${mastermind.hero.name}`,
-      desc: `The hidden leadership behind the wings${backupNames.length ? `, reinforced by ${backupNames.join(', ')}` : ''}`,
+      name: strings.arcs.hq(org.name, mastermind.hero.name),
+      desc: strings.arcs.hqDesc(backupNames.length ? strings.list(backupNames) : null),
       members,
       at: org.hq,
       missionKind: 'hq',
-      missionLabel: 'Org HQ',
-      intelNote: `${analyst.name} pinned down ${mastermind.hero.name}'s command centre.${backupNames.length ? ` Unbroken wings are backing them up.` : ' All local wings are broken — they stand alone.'}`,
+      missionLabel: strings.arcs.hqLabel,
+      intelNote: strings.arcs.hqIntel(analyst.name, mastermind.hero.name, backupNames.length > 0),
       leadId: lead.id,
       tier,
       rewardMult: 2.2,
@@ -1019,9 +949,9 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
         if (v && m.powers.length && !v.known.includes(m.powers[0].id)) v.known.push(m.powers[0].id);
       }
     }
-    lead.outcomeNote = `${analyst.name} unmasked ${org.name} — led from the shadows by ${mastermind.hero.name}. HQ marked on the map!`;
+    lead.outcomeNote = strings.arcs.unmasked(analyst.name, org.name, mastermind.hero.name);
     addCaseNote(arc, c.day, lead.outcomeNote, 'good');
-    news(c, `Investigation breakthrough: ${org.name} HQ located in ${placeName(s.x, s.y, c.worldSeed)}.`, 'good', s);
+    news(c, strings.arcs.breakthrough(org.name, placeName(s.x, s.y, c.worldSeed)), 'good', s);
     return;
   }
 
@@ -1040,27 +970,22 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     targetWing.exposure = Math.max(targetWing.exposure, 1);
     if (targetWing.status === 'hidden') targetWing.status = 'suspected';
     revealTrait(c, rng);
-    const crew = readyMembers(f).slice(0, 2);
-    const members = crew.map((v) => v.hero);
-    if (!members.length) members.push(spawnVillain(c, rng, band.minTier, f, f.id).hero);
-    for (let i = 0; i < 2; i++) members.push(generateMook(rng, Math.min(3, band.minTier)));
-    if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
-    const at = landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y);
+    const { members, at } = leadCrew(f);
     makeDistinguishedSighting(c, rng, {
-      name: `${f.name} cutout meet`,
-      desc: `Unexpected link from "${lead.title}" — ${f.name} is tied into the same network`,
+      name: strings.arcs.cutoutMeet(f.name),
+      desc: strings.arcs.cutoutDesc(lead.title, f.name),
       members,
       at,
       factionId: f.id,
       missionKind: 'lead',
-      missionLabel: 'Twist Link',
-      intelNote: `${analyst.name} followed the trail across town straight to ${f.name} (${targetWing.flavour}).`,
+      missionLabel: strings.arcs.twistLabel,
+      intelNote: strings.arcs.twistIntel(analyst.name, f.name, targetWing.flavour),
       leadId: lead.id,
       tier: Math.max(band.minTier, ...members.map(heroTier)),
       rewardMult: 1.3,
       act: 'docks',
     });
-    lead.outcomeNote = `Twist: ${analyst.name} traced "${lead.title}" to an unexpected branch — ${f.name}!`;
+    lead.outcomeNote = strings.arcs.twist(analyst.name, lead.title, f.name);
     addCaseNote(arc, c.day, lead.outcomeNote, 'good');
     news(c, lead.outcomeNote, 'info', at);
     return;
@@ -1082,14 +1007,14 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
     const tier = Math.max(band.maxTier, ...members.map(heroTier));
     const s = makeDistinguishedSighting(c, rng, {
-      name: `${f.name} Stronghold`,
-      desc: `Wing base of operations (${targetWing.flavour}). Taking it down will break this branch`,
+      name: strings.arcs.stronghold(f.name),
+      desc: strings.arcs.strongholdDesc(targetWing.flavour),
       members,
       at: f,
       factionId: f.id,
       missionKind: 'stronghold',
-      missionLabel: 'Wing Stronghold',
-      intelNote: `${analyst.name} pinpointed ${f.name}'s headquarters. Raid it to break this wing.`,
+      missionLabel: strings.arcs.strongholdLabel,
+      intelNote: strings.arcs.strongholdIntel(analyst.name, f.name),
       leadId: lead.id,
       tier,
       rewardMult: 1.6,
@@ -1097,7 +1022,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
       act: 'workshop',
     });
     targetWing.strongholdId = s.id;
-    lead.outcomeNote = `${analyst.name} located ${f.name}'s stronghold in ${placeName(s.x, s.y, c.worldSeed)}.`;
+    lead.outcomeNote = strings.arcs.strongholdFound(analyst.name, f.name, placeName(s.x, s.y, c.worldSeed));
     addCaseNote(arc, c.day, lead.outcomeNote, 'good');
     news(c, lead.outcomeNote, 'good', s);
     return;
@@ -1106,27 +1031,22 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
   // wing-clue: raises exposure and spawns an intercept mission.
   targetWing.exposure = Math.min(2, targetWing.exposure + 1);
   targetWing.status = targetWing.exposure >= 2 ? 'exposed' : 'suspected';
-  const crew = readyMembers(f).slice(0, 2);
-  const members = crew.map((v) => v.hero);
-  if (!members.length) members.push(spawnVillain(c, rng, band.minTier, f, f.id).hero);
-  for (let i = 0; i < 2; i++) members.push(generateMook(rng, Math.min(3, band.minTier)));
-  if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
-  const at = landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y);
+  const { members, at } = leadCrew(f);
   makeDistinguishedSighting(c, rng, {
-    name: `${f.name} — traced operation`,
-    desc: `Tracked from "${lead.title}". Hitting this job will expose ${f.name}'s upstream ties`,
+    name: strings.arcs.traced(f.name),
+    desc: strings.arcs.tracedDesc(lead.title, f.name),
     members,
     at,
     factionId: f.id,
     missionKind: 'lead',
-    missionLabel: 'Traced Lead',
-    intelNote: `${analyst.name} linked "${lead.title}" to ${f.name} (${targetWing.flavour}).`,
+    missionLabel: strings.arcs.tracedLabel,
+    intelNote: strings.arcs.tracedIntel(analyst.name, lead.title, f.name, targetWing.flavour),
     leadId: lead.id,
     tier: Math.max(band.minTier, ...members.map(heroTier)),
     rewardMult: 1.25,
     act: 'armoured-car',
   });
-  lead.outcomeNote = `${analyst.name} traced "${lead.title}" to a ${f.name} operation.`;
+  lead.outcomeNote = strings.arcs.tracedOp(analyst.name, lead.title, f.name);
   addCaseNote(arc, c.day, lead.outcomeNote, 'good');
   news(c, lead.outcomeNote, 'info', at);
 }
@@ -1163,7 +1083,7 @@ export function onBattleResolved(
   if (s.missionKind === 'hq') {
     // Mastermind defeated! Archive this arc and trigger the Power Vacuum!
     const mastermind = villainById(c, org.mastermindId);
-    const mName = mastermind?.hero.name ?? 'the Mastermind';
+    const mName = mastermind?.hero.name ?? strings.arcs.theMastermind;
     const isEndgame = arc.band.era === 'endgame';
     arc.archive.push({
       index: arc.index,
@@ -1173,7 +1093,7 @@ export function onBattleResolved(
       mastermindName: mName,
       traits: [...org.traits],
       wings: org.wings.map((w) => ({
-        name: factionById(c, w.factionId)?.name ?? 'Dissolved crew',
+        name: factionById(c, w.factionId)?.name ?? strings.arcs.dissolved,
         flavour: w.flavour,
         broken: w.status === 'broken',
       })),
@@ -1203,7 +1123,7 @@ export function onBattleResolved(
       : rng.chance(0.55) ? 'takeover' : 'sleeper';
     arc.successorId = survivingBosses.length ? rng.pick(survivingBosses).hero.id : undefined;
 
-    const msg = `${org.name} has fallen! ${mName} is in custody — the city's underworld is thrown into a power vacuum.`;
+    const msg = strings.arcs.fallen(org.name, mName);
     addCaseNote(arc, c.day, msg, 'good');
     news(c, msg, 'good', s);
     out.orgDefeated = { name: org.name, mastermind: mName, endgame: isEndgame };
@@ -1220,10 +1140,10 @@ export function onBattleResolved(
     if (brokenWingCount(org) >= 1) org.orgNameKnown = true;
     revealTrait(c, rng);
     if (f) f.goons = Math.max(0, f.goons - 4);
-    const msg = `${f?.name ?? 'The wing'}'s stronghold is broken!${org.orgNameKnown ? ` Documents link them directly to ${org.name}.` : ''}`;
+    const msg = strings.arcs.strongholdBroken(f?.name, org.orgNameKnown ? org.name : null);
     addCaseNote(arc, c.day, msg, 'good');
     news(c, msg, 'good', s);
-    out.wingBroken = f?.name ?? 'Wing';
+    out.wingBroken = f?.name ?? strings.arcs.wing;
     out.note = msg;
     out.leadDropped = maybeDropLeadFromBattle(c, rng, s, won, captured);
     return out;
@@ -1237,7 +1157,7 @@ export function onBattleResolved(
       org.orgNameKnown = true;
     }
     revealTrait(c, rng);
-    const msg = `Confirmed: ${f?.name ?? 'the crew'} is an active branch of ${org.orgNameKnown ? org.name : 'the hidden organisation'}.`;
+    const msg = strings.arcs.confirmed(f?.name, org.orgNameKnown ? org.name : null);
     addCaseNote(arc, c.day, msg, 'good');
     news(c, msg, 'good', s);
     out.note = msg;
@@ -1248,7 +1168,7 @@ export function onBattleResolved(
   if (s.missionKind === 'ambush') {
     org.heat = Math.min(100, org.heat + 12);
     revealTrait(c, rng, hasTrait(org, 'cutouts') ? 'cutouts' : hasTrait(org, 'contractors') ? 'contractors' : undefined);
-    const msg = 'You fought your way out of the staged ambush and pulled handler comms off the crew.';
+    const msg = strings.arcs.foughtOut;
     addCaseNote(arc, c.day, msg, 'good');
     out.note = msg;
     out.leadDropped = maybeDropLeadFromBattle(c, rng, s, won, captured);
@@ -1257,7 +1177,7 @@ export function onBattleResolved(
 
   if (s.missionKind === 'false-positive') {
     if (f && !org.clearedFactions.includes(f.id)) org.clearedFactions.push(f.id);
-    const msg = `${f?.name ?? 'That crew'} was a dead end — no outside backing turned up.`;
+    const msg = strings.arcs.noBacking(f?.name);
     addCaseNote(arc, c.day, msg, 'info');
     out.note = msg;
     return out;
@@ -1267,7 +1187,7 @@ export function onBattleResolved(
   if (wing && org.signatureGear && rng.chance(0.45)) revealTrait(c, rng, 'arms');
   out.leadDropped = maybeDropLeadFromBattle(c, rng, s, won, captured);
   if (out.leadDropped) {
-    addCaseNote(arc, c.day, `New lead: "${out.leadDropped.title}" (goes cold in ${out.leadDropped.expiresDay - c.day}d).`, 'info');
+    addCaseNote(arc, c.day, strings.arcs.newLead(out.leadDropped.title, out.leadDropped.expiresDay - c.day), 'info');
   }
   return out;
 }
@@ -1284,12 +1204,7 @@ export function tickArc(c: Campaign, rng: Rng): void {
       const nextIndex = arc.index + 1;
       const band = eraBand(nextIndex, rng);
       const shiftType = arc.nextShift ?? 'takeover';
-      const shiftText =
-        shiftType === 'succession'
-          ? 'In the chaos following the collapse, a surviving veteran consolidated the fractured crews under a new banner.'
-          : shiftType === 'sleeper'
-            ? 'With the old kingpin gone, a rival faction they had quietly kept at bay has moved out of the shadows.'
-            : 'Word of the power vacuum spread beyond the city — a heavier outside organisation has moved in to claim the turf.';
+      const shiftText = strings.arcs.shifts[shiftType];
       const nextOrg = createOrgForArc(c, rng, nextIndex, band, arc.org.traits, shiftText, arc.successorId);
       arc.index = nextIndex;
       arc.band = band;
@@ -1301,7 +1216,7 @@ export function tickArc(c: Campaign, rng: Rng): void {
       arc.org = nextOrg;
       arc.leads = [];
       arc.notes = [];
-      news(c, `Power shift: ${shiftText}`, 'bad');
+      news(c, strings.arcs.powerShift(shiftText), 'bad');
     }
     return;
   }
@@ -1331,8 +1246,8 @@ export function tickArc(c: Campaign, rng: Rng): void {
     }
     if (c.day > lead.expiresDay) {
       lead.resolved = true;
-      lead.outcomeNote = `Went cold before anyone analysed it.`;
-      addCaseNote(arc, c.day, `Lead went cold: "${lead.title}".`, 'warn');
+      lead.outcomeNote = strings.arcs.wentCold;
+      addCaseNote(arc, c.day, strings.arcs.leadCold(lead.title), 'warn');
     }
   }
   // Keep only active leads + last 6 resolved leads so saves stay lean.
@@ -1349,11 +1264,11 @@ export function tickArc(c: Campaign, rng: Rng): void {
     if (coreReady && !org.hqRevealed) {
       const l = makeLead(c, rng, {
         kind: 'mastermind-trace',
-        title: 'Intercepted high-level comms',
-        detail: 'Quiet chatter across the city — whoever ran the broken wings is covering their tracks.',
+        title: strings.arcs.intercepted,
+        detail: strings.arcs.interceptedDetail,
         workRequired: 8,
       });
-      addCaseNote(arc, c.day, `New lead: "${l.title}" (goes cold in ${l.expiresDay - c.day}d).`, 'info');
+      addCaseNote(arc, c.day, strings.arcs.newLead(l.title, l.expiresDay - c.day), 'info');
     } else {
       const w = org.wings.find((x) => x.status !== 'broken');
       const f = w ? factionById(c, w.factionId) : undefined;
@@ -1361,13 +1276,13 @@ export function tickArc(c: Campaign, rng: Rng): void {
         const trait = rng.pick(org.traits);
         const l = makeLead(c, rng, {
           kind: w.status === 'exposed' && !w.strongholdId ? 'stronghold' : 'wing-clue',
-          title: rng.pick(LEAD_TITLES[trait] ?? LEAD_TITLES.generic),
-          detail: `Street rumour tying unusual movement in ${placeName(f.x, f.y, c.worldSeed)} to ${f.name}.`,
+          title: rng.pick(strings.arcs.leadTitles[trait] ?? strings.arcs.leadTitles.generic),
+          detail: strings.arcs.rumour(placeName(f.x, f.y, c.worldSeed), f.name),
           sourceFactionId: f.id,
           targetFactionId: f.id,
           workRequired: 7,
         });
-        addCaseNote(arc, c.day, `New lead: "${l.title}" (goes cold in ${l.expiresDay - c.day}d).`, 'info');
+        addCaseNote(arc, c.day, strings.arcs.newLead(l.title, l.expiresDay - c.day), 'info');
       }
     }
   }
@@ -1404,7 +1319,7 @@ function mastermindPushback(c: Campaign, rng: Rng): void {
       const v = rng.pick(jailed);
       v.jailedUntil = undefined;
       const f = factionById(c, v.factionId);
-      const msg = `Coordinated breakout: ${v.hero.name} was sprung from custody${f ? ` and returned to the ${f.name}` : ''}.`;
+      const msg = strings.arcs.breakout(v.hero.name, f?.name);
       news(c, msg, 'bad', f ?? v);
       addCaseNote(arc, c.day, msg, 'warn');
       revealTrait(c, rng, 'pipeline');
@@ -1421,13 +1336,11 @@ function mastermindPushback(c: Campaign, rng: Rng): void {
       org.clearedFactions = org.clearedFactions.filter((id) => id !== target.id);
       org.wings.push({
         factionId: target.id,
-        flavour: rng.pick(WING_FLAVOURS),
+        flavour: rng.pick(strings.arcs.wingFlavours),
         status: wasCleared ? 'suspected' : 'hidden',
         exposure: wasCleared ? 1 : 0,
       });
-      const msg = wasCleared
-        ? `Word on the street: ${target.name} — previously independent — has suddenly come under new management.`
-        : `Rumour has it ${target.name} just struck a deal with shadowy backers in ${placeName(target.x, target.y, c.worldSeed)}.`;
+      const msg = wasCleared ? strings.arcs.newManagement(target.name) : strings.arcs.struckDeal(target.name, placeName(target.x, target.y, c.worldSeed));
       news(c, msg, 'bad', target);
       addCaseNote(arc, c.day, msg, 'warn');
       revealTrait(c, rng, 'coercive');
@@ -1445,19 +1358,19 @@ function mastermindPushback(c: Campaign, rng: Rng): void {
       if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
       const at = landPoint(c.worldSeed, rng, 15_000);
       makeDistinguishedSighting(c, rng, {
-        name: `${hit.hero.name} (hired retaliation)`,
-        desc: `Contracted to cause chaos and draw your squad off the trail`,
+        name: strings.arcs.hired(hit.hero.name),
+        desc: strings.arcs.hiredDesc,
         members,
         at,
         missionKind: 'ambush',
-        missionLabel: 'Retaliation',
-        intelNote: 'Someone put a contract out to stretch your team thin.',
+        missionLabel: strings.arcs.retaliationLabel,
+        intelNote: strings.arcs.hiredIntel,
         tier: Math.max(band.minTier, heroTier(hit.hero)),
         rewardMult: 1.35,
         expiresDays: 3,
         act: 'rampage',
       });
-      const msg = `Retaliation: ${hit.hero.name} was hired to tear up ${placeName(at.x, at.y, c.worldSeed)} while you investigate.`;
+      const msg = strings.arcs.retaliation(hit.hero.name, placeName(at.x, at.y, c.worldSeed));
       news(c, msg, 'bad', at);
       addCaseNote(arc, c.day, msg, 'warn');
       revealTrait(c, rng, 'contractors');
@@ -1470,7 +1383,7 @@ function mastermindPushback(c: Campaign, rng: Rng): void {
   if (unworked.length && (hasTrait(org, 'low-profile') || hasTrait(org, 'cutouts') || org.heat >= 45)) {
     const target = rng.pick(unworked);
     target.expiresDay = Math.min(target.expiresDay, c.day + 1);
-    addCaseNote(arc, c.day, `Counter-intel: "${target.title}" is being scrubbed — assign someone now or it goes cold tomorrow.`, 'warn');
+    addCaseNote(arc, c.day, strings.arcs.scrubbed(target.title), 'warn');
     return;
   }
 }

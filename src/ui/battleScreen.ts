@@ -1,25 +1,27 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
+import { formatMeters, formatNum } from '../core/format';
 import { vehicleSpeed } from '../core/vehicles';
 import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, fieldsAt } from '../battle/fields';
 import {
-  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, beginTurn, blurOf, board, boardError, canBreakWalls, classSymbol,
-  effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveUnit,
+  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, beginTurn, blurOf, board, boardError, canBreakWalls, capital, classSymbol,
+  effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hardest, hpOf, moveBudget, moveUnit,
   driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, routeTo, running, setAvoidWalls, speedOf, theVehicle, unitStats, vehicleKind, vehicleOf,
   layoutRange,
 } from '../battle/rules';
-import type { ActionDef, Battle, BattleEvent, Crater, Status, Target, Team, Unit } from '../battle/types';
+import type { ActionDef, Battle, BattleEvent, Crater, Target, Team, Unit } from '../battle/types';
 import { fieldTip, fieldsMove } from '../render/fields';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
-import { TEAM_COLORS } from '../render/tokens';
-import { COVER_HP, COVER_NAME, PARTITION_HP, onRing } from '../world/city';
+import { TEAM_COLORS, hpColor } from '../render/tokens';
+import { strings } from '../i18n';
+import { COVER_HP, PARTITION_HP, onRing } from '../world/city';
 import { Board, center, sideColor, unitColor, type Selection } from './battleBoard';
 import { Playback } from './battlePlayback';
 import { Previews, sheltering } from './battlePreviews';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
+import { ZoomBar } from './zoomBar';
 
 type Mode = { kind: 'move' } | { kind: 'action'; a: ActionDef };
 
@@ -29,14 +31,10 @@ export interface BattleOutcome {
   battle: Battle;
 }
 
-const STATUS_NAMES: Record<Status['kind'], string> = {
-  burn: 'Burning', mire: 'Mired', stun: 'Stunned', shield: 'Shield', suppress: 'Suppressed', empower: 'Empowered', exposed: 'Exposed',
-};
+const { hud } = strings;
 
-const SIDE_NAMES = ['yours', 'enemy', 'civilian'];
 /** Whose side `u` is on: at a turf war, the crew's name. */
-const sideName = (b: Battle, u: Unit): string => (u.crew !== undefined && b.scene?.crews?.[u.crew]) || SIDE_NAMES[u.team];
-const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
+const sideName = (b: Battle, u: Unit): string => (u.crew !== undefined && b.scene?.crews?.[u.crew]) || hud.sides[u.team];
 
 /**
  * A battle, played on the map: your orders (by pointer, keyboard and HUD), the turns going round, and the HUD that
@@ -49,7 +47,7 @@ export class BattleScreen implements Scene {
   private onEnd: (o: BattleOutcome) => void;
   private hud: HTMLElement;
   private els!: {
-    turn: HTMLElement; zoom: HTMLElement; squad: HTMLElement; panel: HTMLElement; log: HTMLElement;
+    turn: HTMLElement; zoom: ZoomBar; squad: HTMLElement; panel: HTMLElement; log: HTMLElement;
     tip: HTMLElement; end: HTMLButtonElement; banner: HTMLElement;
   };
   private playback: Playback;
@@ -89,7 +87,7 @@ export class BattleScreen implements Scene {
     // Same map as the city view: fly from wherever the camera already is.
     this.renderHud();
     for (const line of this.b.log) this.appendLog(line);
-    this.banner(`Turn ${this.b.turn} · Your move`);
+    this.banner(hud.turn(this.b.turn, hud.yourMove));
     await new Promise((r) => setTimeout(r, 500));
     const pts = this.b.units.filter((u) => this.playback.shown(u)).map((u) => center(u));
     // Show where the villains are at it, as well as where you're coming in from.
@@ -123,7 +121,7 @@ export class BattleScreen implements Scene {
   }
 
   onViewChange(): void {
-    this.updateZoomBar();
+    this.els.zoom.update();
     this.updateTip();
   }
 
@@ -219,7 +217,7 @@ export class BattleScreen implements Scene {
       } else if ((a.kind === 'melee' || a.kind === 'ranged') && smashable) {
         void this.tryAction(a, { x: cx, y: cy });
       } else {
-        toast(a.kind === 'melee' || a.kind === 'ranged' ? 'Pick an enemy — or zoom in and pick a wall or cover to smash' : 'Pick a target', 'warn');
+        toast(a.kind === 'melee' || a.kind === 'ranged' ? hud.pickWallOrEnemy : strings.battle.pickTarget, 'warn');
       }
       return;
     }
@@ -238,10 +236,10 @@ export class BattleScreen implements Scene {
       }
       // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
       const R = Math.floor(moveBudget(this.b, u));
-      const spot = m.err?.startsWith('No route') ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
+      const spot = m.err === hud.noRoute || m.err === hud.noRouteWalls ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
       const route = spot && routeTo(this.b, u, spot);
       if (!spot || !route) {
-        toast(m.err ?? 'Nowhere to stand there', 'warn');
+        toast(m.err ?? hud.nowhereToStand, 'warn');
         return;
       }
       void this.perform(() => moveUnit(this.b, u, spot, route));
@@ -259,7 +257,7 @@ export class BattleScreen implements Scene {
       return false;
     }
     this.armed = { wx: p.wx, wy: p.wy };
-    if (BattleScreen.tapHints-- > 0) toast('Tap the same spot again to go ahead', 'info', 1800);
+    if (BattleScreen.tapHints-- > 0) toast(hud.tapAgain, 'info', 1800);
     this.onHover(p);
     this.view.requestRender(false);
     return true;
@@ -268,15 +266,15 @@ export class BattleScreen implements Scene {
   private autoAttack(target: Unit): void {
     const u = this.selected!;
     if (u.acted) {
-      toast(`${u.name} has already acted this turn`, 'warn');
+      toast(hud.alreadyActed(u.name), 'warn');
       return;
     }
-    const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target, true));
+    const options = attacksOn(this.b, u, target, true);
     if (!options.length) {
-      toast(`${target.name} is out of reach this turn${sheltering(this.b, target) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
+      toast(hud.targetOutOfReach(target.name, sheltering(this.b, target)), 'warn');
       return;
     }
-    const best = options.reduce((x, y) => (damageFor(y.rating) * (y.mult ?? 1) > damageFor(x.rating) * (x.mult ?? 1) ? y : x));
+    const best = hardest(options);
     void this.tryAction(best, { unit: target });
   }
 
@@ -284,7 +282,7 @@ export class BattleScreen implements Scene {
     const u = this.selected!;
     const tp = t.unit ?? (t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : null);
     if (tp && !approachFor(this.b, u, a, tp, true)) {
-      toast(a.kind === 'ranged' ? 'No clear line of fire within reach this turn' : 'Out of reach this turn', 'warn');
+      toast(a.kind === 'ranged' ? hud.noClearLine : strings.battle.outOfReach, 'warn');
       return;
     }
     this.mode = { kind: 'move' };
@@ -387,7 +385,7 @@ export class BattleScreen implements Scene {
     this.busy = true;
     this.updateTip();
     this.renderHud();
-    this.banner('Enemy turn');
+    this.banner(hud.enemyTurn);
     await this.playback.run(() => endTurn(this.b));
     // The enemy's moves play out one at a time.
     const gen = aiTurn(this.b, 1);
@@ -400,7 +398,7 @@ export class BattleScreen implements Scene {
     }
     if (this.b.winner === null) {
       await this.playback.run(() => beginTurn(this.b, 0));
-      this.banner(`Turn ${this.b.turn} · Your move`);
+      this.banner(hud.turn(this.b.turn, hud.yourMove));
     }
     this.busy = false;
     this.renderHud();
@@ -418,23 +416,18 @@ export class BattleScreen implements Scene {
     if (this.ended || this.b.winner === null) return;
     this.ended = true;
     this.renderHud();
-    this.banner(this.b.winner === 0 ? 'Victory' : 'Defeat');
+    this.banner(this.b.winner === 0 ? hud.victory : hud.defeat);
     setTimeout(() => this.onEnd({ winner: this.b.winner, retreated: false, battle: this.b }), 1400);
   }
 
   // ---------------------------------------------------------------- HUD
 
   private buildHud(): HTMLElement {
-    const zoom = h(
-      'div',
-      { class: 'zoombar' },
-      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} grid (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
-      h('button', { title: 'Fit everyone in view (F)', onclick: () => void this.fitAll() }, 'Fit'),
-    );
-    const end = h('button', { class: 'end-turn', onclick: () => void this.endTurn() }, 'End turn ⏎');
+    const zoom = new ZoomBar(this.view, h('button', { title: hud.fitTip, onclick: () => void this.fitAll() }, hud.fit));
+    const end = h('button', { class: 'end-turn', onclick: () => void this.endTurn() }, hud.endTurn);
     const speed = h(
       'select',
-      { title: 'Animation speed', onchange: (e: Event) => (this.view.speed = Number((e.target as HTMLSelectElement).value)) },
+      { title: hud.speedTip, onchange: (e: Event) => (this.view.speed = Number((e.target as HTMLSelectElement).value)) },
       [1, 2, 4].map((s) => h('option', { value: s, selected: this.view.speed === s }, `${s}×`)),
     );
     const cine = h('input', { type: 'checkbox', checked: this.playback.cinematic, onchange: (e: Event) => (this.playback.cinematic = (e.target as HTMLInputElement).checked) });
@@ -443,7 +436,7 @@ export class BattleScreen implements Scene {
       zoom,
       squad: h('div', { class: 'panel squad' }),
       panel: h('div', { class: 'panel unit-panel' }),
-      log: h('div', { class: 'panel log' }, h('div', { class: 'panel-title' }, 'Battle log')),
+      log: h('div', { class: 'panel log' }, h('div', { class: 'panel-title' }, hud.log)),
       tip: h('div', { class: 'tip' }),
       end: end as HTMLButtonElement,
       banner: h('div', { class: 'banner' }),
@@ -455,10 +448,10 @@ export class BattleScreen implements Scene {
         'div',
         { class: 'topbar' },
         this.els.turn,
-        zoom,
-        h('label', { class: 'toggle', title: 'Camera follows the action' }, cine, 'Cinematic'),
-        h('label', { class: 'toggle' }, 'Speed ', speed),
-        h('button', { class: 'ghost', onclick: () => this.retreat(), title: 'Abandon this fight' }, 'Retreat'),
+        zoom.el,
+        h('label', { class: 'toggle', title: hud.cinematicTip }, cine, hud.cinematic),
+        h('label', { class: 'toggle' }, hud.speed, speed),
+        h('button', { class: 'ghost', onclick: () => this.retreat(), title: hud.retreatTip }, hud.retreat),
       ),
       h(
         'div',
@@ -481,13 +474,6 @@ export class BattleScreen implements Scene {
     b.classList.add('show');
   }
 
-  private updateZoomBar(): void {
-    const lvl = this.view.gridLevel().level;
-    for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
-      btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
-    }
-  }
-
   private appendLog(text: string): void {
     const line = h('div', null, text);
     this.els.log.append(line);
@@ -497,11 +483,11 @@ export class BattleScreen implements Scene {
 
   private renderHud(): void {
     const b = this.b;
-    this.els.turn.textContent = `Turn ${b.turn} · ${b.winner !== null ? (b.winner === 0 ? 'Victory' : 'Defeat') : b.active === 0 ? (this.busy ? 'Resolving…' : 'Your move') : 'Enemy turn'}`;
+    this.els.turn.textContent = hud.turn(b.turn, b.winner !== null ? (b.winner === 0 ? hud.victory : hud.defeat) : b.active === 0 ? (this.busy ? hud.resolving : hud.yourMove) : hud.enemyTurn);
     this.els.end.disabled = !this.canPlay();
-    this.updateZoomBar();
+    this.els.zoom.update();
 
-    clear(this.els.squad).append(h('div', { class: 'panel-title' }, 'Squad'));
+    clear(this.els.squad).append(h('div', { class: 'panel-title' }, hud.squad));
     const row = (u: Unit, rider: boolean) => {
       const vehicle = u.kind === 'vehicle';
       const spent = vehicle ? u.moveLeft < 1 || !riders(b, u).length : u.acted && moveBudget(b, u) < 1;
@@ -511,7 +497,7 @@ export class BattleScreen implements Scene {
         h('span', { class: 'sym', style: { color: vehicle ? TEAM_COLORS[0] : unitColor(u) } }, rider ? '↳' : classSymbol(u)),
         h('span', { class: 'nm' }, u.name),
         hpBar(u.health),
-        h('span', { class: 'flags', title: vehicle ? 'Can drive' : 'Move left / can act' }, vehicle ? (spent ? '·' : '➤') : [u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●']),
+        h('span', { class: 'flags', title: vehicle ? hud.canDrive : hud.canMoveAndAct }, vehicle ? (spent ? '·' : '➤') : [u.moveLeft >= 1 ? '➤' : '·', u.acted ? '·' : '●']),
       );
     };
     // Whoever is riding in a vehicle is listed under it.
@@ -527,7 +513,7 @@ export class BattleScreen implements Scene {
     const p = clear(this.els.panel);
     const u = this.selected;
     if (!u || u.down) {
-      p.append(h('div', { class: 'muted' }, 'Select a unit. Click ground to move, click an enemy to attack. Scroll to zoom through scales; 1–6 jump to a grid level.'));
+      p.append(h('div', { class: 'muted' }, hud.selectUnit));
       return;
     }
     if (u.kind === 'vehicle') {
@@ -545,15 +531,15 @@ export class BattleScreen implements Scene {
         { class: 'unit-head' },
         h('span', { class: 'sym big', style: { color: unitColor(u) } }, classSymbol(u)),
         h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, unitSummary(u))),
-        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
+        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, hud.hp(formatNum(hpOf(u)), formatNum(st.maxHp)))),
       ),
       h(
         'div',
         { class: 'chips' },
         powers.filter((x) => known(x.id)).map((x) => powerChip(x)),
         unknown ? powerChip(powers[0], { unknown: true }) : null,
-        u.statuses.map((s) => h('span', { class: `status s-${s.kind}` }, `${STATUS_NAMES[s.kind]}${s.kind === 'suppress' ? ` −${s.value}` : s.kind === 'empower' ? ` +${s.value}` : ''} (${s.turns})`)),
-        u.hidden ? h('span', { class: 'status s-hidden' }, 'Hidden') : null,
+        u.statuses.map((s) => h('span', { class: `status s-${s.kind}` }, hud.status(hud.statuses[s.kind], s.turns, s.kind === 'suppress' ? `−${s.value}` : s.kind === 'empower' ? `+${s.value}` : null))),
+        u.hidden ? h('span', { class: 'status s-hidden' }, hud.hidden) : null,
       ),
     );
     if (u.kind === 'civilian') {
@@ -561,25 +547,25 @@ export class BattleScreen implements Scene {
       return;
     }
     if (!mine) {
-      p.append(h('div', { class: 'muted small' }, `Threat assessment ≈ ${st.maxRating}. ${u.analyzed ? 'Fully analyzed.' : 'Analyze with a Thinker to reveal all powers.'}`));
+      p.append(h('div', { class: 'muted small' }, hud.threat(st.maxRating, u.analyzed)));
       return;
     }
     p.append(
-      h('div', { class: 'small stats' }, `Move ${formatMeters(u.moveLeft)} / ${formatMeters(st.move)} · Vision ${formatMeters(st.vision)} · Dodge ${Math.round(st.dodge * 100)}% · Crit ${Math.round(st.crit * 100)}%`),
+      h('div', { class: 'small stats' }, hud.stats(formatMeters(u.moveLeft), formatMeters(st.move), formatMeters(st.vision), Math.round(st.dodge * 100), Math.round(st.crit * 100))),
     );
     if (st.best.Thinker > 0) {
-      p.append(h('div', { class: 'muted small' }, `Senses roughly where people are within ${formatMeters(st.vision)}, exactly where within about ${formatMeters(blurOf(u))} (further for loud powers), and knows the floor plans within ${formatMeters(layoutRange(u))}.`));
+      p.append(h('div', { class: 'muted small' }, hud.senses(formatMeters(st.vision), formatMeters(blurOf(u)), formatMeters(layoutRange(u)))));
     }
     const v = vehicleOf(this.b, u);
     const fast = !!v && Math.abs(speedOf(v)) > SAFE_EXIT;
     if (v && fast) {
       const risk = jumpRisk(v);
       p.append(
-        h('div', { class: 'hint bad' }, `Riding in ${v.name} at ${kmh(speedOf(v))}: too fast to step out. Jumping would throw you about ${formatMeters(risk.dist)} and do about ${formatNum(risk.hurt)} damage (you have ${formatNum(hpOf(u))}). Slow it to a stop first.`),
+        h('div', { class: 'hint bad' }, hud.tooFastToStepOut(v.name, kmh(speedOf(v)), formatMeters(risk.dist), formatNum(risk.hurt), formatNum(hpOf(u)))),
       );
     } else if (v) {
       p.append(
-        h('div', { class: 'hint' }, `Riding in ${v.name}. ${u.moveLeft >= 1 ? 'Click ground to get out and go on foot, or select it and drive.' : `No movement left this turn, but you can step out (${formatMeters(EXIT_STEP)}) and still act.`} Attacking gets you out first.`),
+        h('div', { class: 'hint' }, hud.riding(v.name, u.moveLeft >= 1 ? null : formatMeters(EXIT_STEP))),
       );
     }
     const actions = h('div', { class: 'actions' });
@@ -610,33 +596,31 @@ export class BattleScreen implements Scene {
           {
             class: `act ${smashing ? 'stance-on' : 'ghost'}`,
             disabled: !this.canPlay(),
-            title: smashing
-              ? 'Crashing through breakable walls along move paths (shortcut: B). Click to go around walls instead.'
-              : 'Going around walls instead of breaking through them (shortcut: B). Click to smash through walls.',
+            title: smashing ? hud.smashOnTip : hud.smashOffTip,
             onclick: () => this.toggleSmashWalls(u),
           },
-          h('span', null, smashing ? 'Smash walls: On' : 'Smash walls: Off'),
+          h('span', null, smashing ? hud.smashOn : hud.smashOff),
           h('small', null, 'B'),
         ),
       );
     }
     if (v && fast) {
-      actions.append(h('button', { class: 'act danger', disabled: !this.canPlay(), title: `Jump out of ${theVehicle(v)} at ${kmh(speedOf(v))}`, onclick: () => void this.perform(() => jumpOut(this.b, u)) }, h('span', null, 'Jump out')));
+      actions.append(h('button', { class: 'act danger', disabled: !this.canPlay(), title: hud.jumpOutTip(theVehicle(v), kmh(speedOf(v))), onclick: () => void this.perform(() => jumpOut(this.b, u)) }, h('span', null, hud.jumpOut)));
     } else if (v) {
-      actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: `Step out of ${theVehicle(v)} onto the nearest free spot`, onclick: () => void this.perform(() => getOut(this.b, u)) }, h('span', null, 'Get out')));
+      actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: hud.getOutTip(theVehicle(v)), onclick: () => void this.perform(() => getOut(this.b, u)) }, h('span', null, hud.getOut)));
     } else {
       // Vehicles within reach, to get into.
       for (const o of this.b.units) {
         if (o.kind !== 'vehicle' || o.down || (o.team !== 0 && riders(this.b, o).length) || !this.canBoard(o)) continue;
-        actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: `Get into ${theVehicle(o)} (uses the rest of this turn's movement)`, onclick: () => void this.perform(() => board(this.b, u, o)) }, h('span', null, `Get in ${o.name}`)));
+        actions.append(h('button', { class: 'act', disabled: !this.canPlay(), title: hud.getInTip(theVehicle(o)), onclick: () => void this.perform(() => board(this.b, u, o)) }, h('span', null, hud.getIn(o.name))));
       }
     }
-    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && moveBudget(this.b, u) < 1), title: 'Automatically move and act this turn', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'));
+    actions.append(h('button', { class: 'act ghost', disabled: !this.canPlay() || (u.acted && moveBudget(this.b, u) < 1), title: hud.autoTip, onclick: () => void this.perform(() => runUnit(this.b, u)) }, hud.auto));
     p.append(actions);
-    if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? 'Action used. You can still move.' : 'Done for this turn.'));
-    else if (this.mode.kind === 'action' && this.mode.a.kind === 'turret') p.append(h('div', { class: 'hint' }, `Click a spot for the turret — ${u.name} walks over and sets it down there, if it's in reach this turn. Right-click to cancel.`));
-    else if (this.mode.kind === 'action' && this.mode.a.kind === 'analyze') p.append(h('div', { class: 'hint' }, `Click a spot to pin down anyone within ${formatMeters(this.mode.a.radius ?? 1)} of it and map the buildings around it: a sensed square is the place to look. Click someone you can see to analyze them as well. Right-click to cancel.`));
-    else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, `Choose a target for ${this.mode.a.label} — it will move into range automatically if it can. Right-click to cancel.`));
+    if (u.acted) p.append(h('div', { class: 'muted small' }, u.moveLeft >= 1 ? hud.actionUsed : hud.done));
+    else if (this.mode.kind === 'action' && this.mode.a.kind === 'turret') p.append(h('div', { class: 'hint' }, hud.turretHint(u.name)));
+    else if (this.mode.kind === 'action' && this.mode.a.kind === 'analyze') p.append(h('div', { class: 'hint' }, hud.analyzeHint(formatMeters(this.mode.a.radius ?? 1))));
+    else if (this.mode.kind === 'action') p.append(h('div', { class: 'hint' }, hud.targetHint(this.mode.a.label)));
   }
 
   /** A vehicle: what it is, how fast, and who's in it. */
@@ -652,19 +636,19 @@ export class BattleScreen implements Scene {
         'div',
         { class: 'unit-head' },
         h('span', { class: 'sym big', style: { color: sideColor(u) } }, k.icon),
-        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
-        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, hud.vehicle(k.air))),
+        h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, hud.hp(formatNum(hpOf(u)), formatNum(st.maxHp)))),
       ),
-      h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${u.wear ? `${Math.round(handling(u).kmh)} km/h, worn from ${k.kmh}` : `${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round)`} · ${k.seats} seats · armour ${k.armour}`),
+      h('div', { class: 'small stats' }, hud.vehicleStats(speedNote(u), u.wear ? hud.topSpeedWorn(Math.round(handling(u).kmh), k.kmh) : hud.topSpeed(k.kmh, formatMeters(vehicleSpeed(k))), k.seats, k.armour)),
       h('div', { class: 'muted small' }, k.desc),
     );
     if (wearNote(u)) p.append(h('div', { class: 'small bad' }, wearNote(u)));
     // Too fast to stop or turn before it hits something: every way it could go ends in a crash.
     if (mine && inside.length && u.moveLeft >= 1 && !driveOptions(this.b, u).ends.length) {
-      p.append(h('div', { class: 'small bad' }, `Going too fast to stop or turn before it hits something: whatever you do, it crashes this round. Jump, or brace for it.`));
+      p.append(h('div', { class: 'small bad' }, hud.willCrash));
     }
     if (known && inside.length) {
-      p.append(h('div', { class: 'small' }, `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}.`));
+      p.append(h('div', { class: 'small' }, `${hud.aboard(mine, strings.list(inside.map((r) => r.name)))}.`));
     }
     if (!mine) return;
     const actions = h('div', { class: 'actions' });
@@ -673,14 +657,14 @@ export class BattleScreen implements Scene {
     for (const r of inside) {
       actions.append(
         fast
-          ? h('button', { class: 'act danger', disabled: !this.canPlay(), title: `${r.name} jumps out at ${kmh(speedOf(u))}: thrown about ${formatMeters(risk.dist)}, about ${formatNum(risk.hurt)} damage (has ${formatNum(hpOf(r))})`, onclick: () => void this.perform(() => jumpOut(this.b, r)) }, h('span', null, `${r.name}: jump out`))
-          : h('button', { class: 'act', disabled: !this.canPlay(), title: `${r.name} steps out onto the nearest free spot`, onclick: () => void this.perform(() => getOut(this.b, r)) }, h('span', null, `${r.name}: get out`)),
+          ? h('button', { class: 'act danger', disabled: !this.canPlay(), title: hud.jumpsOutTip(r.name, kmh(speedOf(u)), formatMeters(risk.dist), formatNum(risk.hurt), formatNum(hpOf(r))), onclick: () => void this.perform(() => jumpOut(this.b, r)) }, h('span', null, hud.jumpsOut(r.name)))
+          : h('button', { class: 'act', disabled: !this.canPlay(), title: hud.stepsOutTip(r.name), onclick: () => void this.perform(() => getOut(this.b, r)) }, h('span', null, hud.stepsOut(r.name))),
       );
     }
     if (inside.length) {
       actions.append(
-        h('button', { class: 'act ghost', disabled: !this.canPlay(), title: 'Where it could end up either way: arriving as slowly or as fast as it can get there (shortcut: V)', onclick: () => this.toggleArrival() }, h('span', null, this.previews.arrival === 'slow' ? 'Arrive: slowest' : 'Arrive: fastest'), h('small', null, 'V')),
-        h('button', { class: 'act ghost', disabled: !this.canPlay() || u.moveLeft < 1, title: 'Drive toward the fight', onclick: () => void this.perform(() => runUnit(this.b, u)) }, 'Auto'),
+        h('button', { class: 'act ghost', disabled: !this.canPlay(), title: hud.arriveTip, onclick: () => this.toggleArrival() }, h('span', null, this.previews.arrival === 'slow' ? hud.arriveSlow : hud.arriveFast), h('small', null, 'V')),
+        h('button', { class: 'act ghost', disabled: !this.canPlay() || u.moveLeft < 1, title: hud.driveTip, onclick: () => void this.perform(() => runUnit(this.b, u)) }, hud.auto),
       );
     }
     p.append(actions);
@@ -722,9 +706,9 @@ export class BattleScreen implements Scene {
     const stack = !this.busy && this.hover ? this.board.hit(this.hover.sx, this.hover.sy) : null;
     if (stack && stack.members.length > 1) {
       clear(tip).append(
-        h('div', { class: 'tip-name' }, `${stack.members.length} units here`),
+        h('div', { class: 'tip-name' }, hud.stack(stack.members.length)),
         ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: sideColor(m.u) } }, '● '), m.u.name)),
-        h('div', { class: 'hint' }, 'Click to zoom in'),
+        h('div', { class: 'hint' }, hud.zoomIn),
       );
       place();
       return;
@@ -735,9 +719,9 @@ export class BattleScreen implements Scene {
       const a = this.mode.kind === 'action' ? this.mode.a : null;
       const n = blip.people;
       clear(tip).append(
-        h('div', { class: 'tip-name' }, `Sensed: ${n} ${n === 1 ? 'person' : 'people'}`),
-        h('div', { class: 'small' }, `Somewhere in this ${formatMeters(blip.size)} square, but your Thinker can't tell exactly where, or who.`),
-        h('div', { class: a?.kind === 'analyze' ? 'hint' : 'muted small' }, a?.kind === 'analyze' ? `Click to ${a.label} here and pin them down` : 'Analyze it to pin them down.'),
+        h('div', { class: 'tip-name' }, hud.sensed(n)),
+        h('div', { class: 'small' }, hud.sensedWhere(formatMeters(blip.size))),
+        h('div', { class: a?.kind === 'analyze' ? 'hint' : 'muted small' }, a?.kind === 'analyze' ? hud.sensedClick(a.label) : hud.sensedAnalyze),
       );
       place();
       return;
@@ -761,23 +745,23 @@ export class BattleScreen implements Scene {
         const outside = onRing(bd, cx, cy);
         const known = knowsCell(this.b, 0, bd, cx, cy);
         const shown = outside || (known && this.view.plans()) || cell.kind === 'rubble' ? cell.kind : 'floor';
-        const wall = cell.partition ? 'Partition wall' : outside ? 'Outside wall' : 'Load-bearing wall';
-        const state = shown === 'rubble' ? 'Collapsed — rubble' : shown === 'hole' ? 'Breached wall' : shown === 'door' ? 'Doorway' : shown === 'wall' ? wall : 'Inside';
-        const what = shown === 'door' ? 'door' : cell.partition ? 'partition' : 'wall';
+        const { terrain } = strings;
+        const wall = cell.partition ? hud.partitionWall : outside ? hud.outsideWall : hud.loadBearingWall;
+        const state = shown === 'rubble' ? hud.rubble : shown === 'hole' ? hud.breach : shown === 'door' ? hud.doorway : shown === 'wall' ? wall : hud.interior;
+        const what = shown === 'door' ? terrain.door : cell.partition ? terrain.partition : terrain.wall;
         const note =
-          shown === 'door' ? "Hides what's beyond it, but shots go straight through"
+          shown === 'door' ? hud.doorNote
           : shown !== 'wall' ? null
-          : cell.partition ? 'Blocks movement and sight, but shots go straight through'
-          : 'Blocks movement, sight and shots';
+          : cell.partition ? hud.partitionNote
+          : hud.wallNote;
         const scene = this.b.scene?.building === bd ? capital(this.b.scene.label) : null;
-        const tall = bd.house ? '' : ` · ${bd.height} m tall`;
         clear(tip).append(
           ...[
-          h('div', { class: 'tip-name' }, scene ? `${scene}${tall}` : bd.house ? 'House' : `Building${tall}`),
-          h('div', { class: 'small' }, `${state}. Walls ${formatNum(bd.wallHp)} HP each, partitions and doors ${PARTITION_HP} · structure ${formatNum(bd.structHp)} HP${dmg ? ` (${Math.min(100, Math.round((100 * dmg) / bd.structHp))}% damaged)` : ''}`),
+          h('div', { class: 'tip-name' }, hud.building(scene, bd.house, bd.height)),
+          h('div', { class: 'small' }, hud.buildingStats(state, formatNum(bd.wallHp), PARTITION_HP, formatNum(bd.structHp), dmg ? Math.min(100, Math.round((100 * dmg) / bd.structHp)) : null)),
           note ? h('div', { class: 'muted small' }, note) : null,
-          !known && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, 'Not seen inside: go in, stand in a doorway, look through a breach, or have a Thinker map it.') : null,
-          a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, `Click to hit this ${what} with ${a.label}`) : null,
+          !known && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, hud.notSeenInside) : null,
+          a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, hud.hitThis(what, a.label)) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );
         place();
@@ -785,16 +769,16 @@ export class BattleScreen implements Scene {
       }
       const cover = this.b.city.cover(cx, cy);
       if (cover) {
-        const name = COVER_NAME[cover];
+        const name = strings.terrain.covers[cover];
         const standing = this.b.city.coverStanding(cx, cy);
         const left = COVER_HP[cover] - (this.b.city.hits.length ? this.b.city.damageAt(cx, cy) : 0);
         const a = this.mode.kind === 'action' ? this.mode.a : null;
         clear(tip).append(
           ...[
-          h('div', { class: 'tip-name' }, standing ? capital(name) : `${capital(name)} (cleared)`),
-          h('div', { class: 'small' }, standing ? `${formatNum(left)} / ${formatNum(COVER_HP[cover])} HP · blocks line of sight` : 'Hides nobody now'),
-          standing ? h('div', { class: 'muted small' }, 'Shots go straight through, at anyone your side can see') : null,
-          standing && a && (a.kind === 'melee' || a.kind === 'ranged') ? h('div', { class: 'hint' }, `Click to hit this ${name} with ${a.label}`) : null,
+          h('div', { class: 'tip-name' }, standing ? capital(name) : hud.cleared(capital(name))),
+          h('div', { class: 'small' }, standing ? hud.coverHp(formatNum(left), formatNum(COVER_HP[cover])) : hud.hidesNobody),
+          standing ? h('div', { class: 'muted small' }, hud.shotsThrough) : null,
+          standing && a && (a.kind === 'melee' || a.kind === 'ranged') ? h('div', { class: 'hint' }, hud.hitThis(name, a.label)) : null,
           ].filter((e): e is HTMLDivElement => e !== null),
         );
         place();
@@ -809,18 +793,18 @@ export class BattleScreen implements Scene {
     const mine = u.team === 0;
     const lines: (HTMLElement | string)[] = [
       h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))),
-      h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
+      h('div', { class: 'small' }, hud.hpAnd(formatNum(hpOf(u)), formatNum(st.maxHp), unitSummary(u))),
     ];
     if (u.kind === 'vehicle') {
       const k = vehicleKind(u);
       const inside = riders(this.b, u);
-      lines.push(h('div', { class: 'muted small' }, `${speedNote(u)} · ${inside.length}/${k.seats} seats taken`));
+      lines.push(h('div', { class: 'muted small' }, hud.seatsTaken(speedNote(u), inside.length, k.seats)));
       if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
-      if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? `${mine ? 'Aboard' : 'Locked inside'}: ${inside.map((r) => r.name).join(', ')}` : 'Empty'));
+      if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? hud.aboard(mine, strings.list(inside.map((r) => r.name))) : hud.empty));
       const sel = this.selected;
       if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
-        if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, `Click: ${sel.name} gets in`));
-        else if (sel.kind !== 'vehicle' && sel.aboard !== u.id) lines.push(h('div', { class: 'hint' }, boardError(this.b, sel, u) ?? `Out of ${sel.name}'s reach this turn`));
+        if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, hud.getsIn(sel.name)));
+        else if (sel.kind !== 'vehicle' && sel.aboard !== u.id) lines.push(h('div', { class: 'hint' }, boardError(this.b, sel, u) ?? hud.outOfTheirReach(sel.name)));
       }
       clear(tip).append(...lines);
       place();
@@ -828,44 +812,44 @@ export class BattleScreen implements Scene {
     }
     const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
     if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
-    else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, `threat ≈ ${st.maxRating}`) : null));
+    else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, hud.threatShort(st.maxRating)) : null));
     const sel = this.selected;
     if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
       lines.push(h('div', { class: 'hint' }, this.previews.attackHint(sel, u)));
     }
-    if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, 'Pinned down by Analyze: you know where they are until they move.'));
-    if (sheltering(this.b, u)) lines.push(h('div', { class: 'muted small' }, 'Sheltering inside a building.'));
-    for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, `In the ${FIELD_INFO[f.kind].name.toLowerCase()}.`));
+    if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, hud.pinned));
+    if (sheltering(this.b, u)) lines.push(h('div', { class: 'muted small' }, hud.sheltering));
+    for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, hud.inField(FIELD_INFO[f.kind].name)));
     clear(tip).append(...lines);
     place();
   }
 
   private civilianNote(u: Unit): string {
-    if (guarded(this.b, u)) return "Hostage";
-    return 'Fleeing';
+    if (guarded(this.b, u)) return hud.hostage;
+    return hud.fleeing;
   }
 }
 
 /** How shot up it is, if it is. */
 function wearNote(u: Unit): string {
-  return u.wear ? `${Math.round(running(u) * 100)}% top speed due to damage.` : '';
+  return u.wear ? hud.worn(Math.round(running(u) * 100)) : '';
 }
 
 /** "Stopped", or "Doing 54 km/h, 14 m to stop". */
 function speedNote(u: Unit): string {
   const s = speedOf(u);
-  if (Math.abs(s) <= STOPPED) return 'Stopped';
-  return `Doing ${kmh(s)}${s < 0 ? ' in reverse' : ''}, ${formatMeters(stoppingDistance(handling(u), s))} to stop`;
+  if (Math.abs(s) <= STOPPED) return hud.stopped;
+  return hud.doing(kmh(s), s < 0, formatMeters(stoppingDistance(handling(u), s)));
 }
 
 function hpBar(frac: number, big = false): HTMLElement {
   const pct = Math.max(0, Math.min(1, frac)) * 100;
-  const color = frac > 0.5 ? '#5de08a' : frac > 0.25 ? '#f0c04a' : '#ff5a5a';
+  const color = hpColor(frac);
   return h('span', { class: `hpbar${big ? ' big' : ''}` }, h('span', { style: { width: `${pct}%`, background: color } }));
 }
 
 function unitSummary(u: Unit): string {
-  const kind = u.kind === 'hero' ? 'superhuman' : u.kind === 'mook' ? 'unpowered human' : u.kind === 'vehicle' ? vehicleKind(u).noun : u.kind;
-  const state = [u.breaker ? 'breaker state' : '', u.changed ? 'changed form' : '', u.mimic ? `mimicking ${u.mimic.cls}` : ''].filter(Boolean).join(', ');
-  return `${kind}${state ? ` · ${state}` : ''}`;
+  const kind = u.kind === 'vehicle' ? vehicleKind(u).noun : hud.kinds[u.kind];
+  const states = [u.breaker ? hud.breakerState : '', u.changed ? hud.changedForm : '', u.mimic ? hud.mimicking(strings.classes[u.mimic.cls].name) : ''].filter(Boolean);
+  return hud.summary(kind, states);
 }

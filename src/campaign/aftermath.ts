@@ -3,6 +3,7 @@
 
 import type { Battle } from '../battle/types';
 import { heroTier, type Hero } from '../core/generate';
+import { strings } from '../i18n';
 import type { Building } from '../world/city';
 import { onBattleResolved, orgDefectionMultiplier, type Lead } from './arcs';
 import { recordDamage, repairEstimate } from './damage';
@@ -113,13 +114,13 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   const ruin = b.razed[0].reduce((sum, bd) => sum + buildingWeight(bd), 0);
   out.razedRenown = Math.max(-c.renown, -Math.round(s.threat.reward * RAZED_SHARE * ruin));
   c.renown += out.razedRenown;
-  const people = (n: number) => `${n} ${n === 1 ? 'civilian' : 'civilians'}`;
-  const civilianNews = [
-    out.freed ? `${people(out.freed)} brought out safe.` : '',
-    out.harmed ? `${people(out.harmed)} hurt by your team.` : '',
-    out.harmedByOthers ? `${people(out.harmedByOthers)} hurt by ${s.threat.name}.` : '',
-    out.razed ? `${out.razed} ${out.razed === 1 ? 'building' : 'buildings'} brought down by your team.` : '',
-  ].filter(Boolean).map((t) => ` ${t}`).join('');
+  const said = strings.news;
+  const civilianNews = said.more([
+    out.freed ? said.freed(out.freed) : '',
+    out.harmed ? said.harmed(out.harmed) : '',
+    out.harmedByOthers ? said.harmedBy(out.harmedByOthers, s.threat.name) : '',
+    out.razed ? said.razed(out.razed) : '',
+  ].filter(Boolean));
 
   for (const u of b.units) {
     if (u.team !== 0 || !u.heroId) continue;
@@ -195,7 +196,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       v.jailedUntil = c.day + rng.int(10, 20);
       out.captured.push(v);
     }
-    news(c, `Your team stopped ${who} in ${where}.${out.captured.length ? ` ${out.captured.map((v) => v.hero.name).join(', ')} taken into custody.` : ''}${civilianNews}`, 'good', s);
+    news(c, said.stopped(who, where, out.captured.length ? strings.list(out.captured.map((v) => v.hero.name)) : null, civilianNews), 'good', s);
     const arcRes = onBattleResolved(c, rng, s, true, out.captured);
     out.leadDropped = arcRes.leadDropped;
     out.arcNote = arcRes.note;
@@ -229,7 +230,7 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   } else {
     c.sightings = c.sightings.filter((x) => x !== s);
   }
-  news(c, `${who} ${retreated ? 'saw off' : 'beat'} your team in ${where}.${civilianNews}`, 'bad', s);
+  news(c, said.beat(who, retreated, where, civilianNews), 'bad', s);
   onBattleResolved(c, rng, s, false, []);
   return out;
 }

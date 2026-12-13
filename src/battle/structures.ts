@@ -7,8 +7,9 @@
 // (see fields.ts).
 
 import { REGION_HALF } from '../core/scale';
+import { strings } from '../i18n';
 import {
-  BLOCK, COVER_HP, COVER_NAME, COVER_SOAK, Cover, PARTITION_HP, PARTITION_SOAK, Part, buildingAt, buildingsInBlock, coverAt, isDoor,
+  BLOCK, COVER_HP, COVER_SOAK, Cover, PARTITION_HP, PARTITION_SOAK, Part, buildingAt, buildingsInBlock, coverAt, isDoor,
   isPaved, isWater, onRing, partAt, planOf, type Building,
 } from '../world/city';
 import type { Field } from './fields';
@@ -244,13 +245,13 @@ export class CityState {
     if (!code) {
       const c = this.cover(x, y);
       const left = c ? COVER_HP[c] - (this.hits.length ? this.damageAt(x, y) : 0) : 0;
-      return left > 0 ? { share: COVER_SOAK[c], left, name: COVER_NAME[c] } : null;
+      return left > 0 ? { share: COVER_SOAK[c], left, name: strings.terrain.covers[c] } : null;
     }
     const kind = code & KIND;
     if (kind !== DOOR && kind !== PARTITION) return null;
     const b = this.layoutBuilding(code);
     const left = this.hits.length ? (this.collapsed(b) ? 0 : PARTITION_HP - this.damageAt(x, y)) : PARTITION_HP;
-    return left > 0 ? { share: PARTITION_SOAK, left, name: kind === DOOR ? 'door' : 'partition' } : null;
+    return left > 0 ? { share: PARTITION_SOAK, left, name: kind === DOOR ? strings.terrain.door : strings.terrain.partition } : null;
   }
 
   /**

@@ -20,8 +20,11 @@ import {
 } from '../campaign/underworld';
 import { ELEMENT_INFO } from '../core/elements';
 import { heroTier, type Hero } from '../core/generate';
+import { strings } from '../i18n';
 import { powerChip } from './cards';
 import { clear, h, modal, toast } from './dom';
+
+const { caseboard } = strings;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -67,9 +70,9 @@ interface BoardCamera {
 }
 
 function heatLabel(heat: number): { text: string; cls: string } {
-  if (heat >= 65) return { text: 'High alert', cls: 'bad' };
-  if (heat >= 30) return { text: 'Alerted', cls: 'warn' };
-  return { text: 'Unsuspecting', cls: 'good' };
+  if (heat >= 65) return { text: caseboard.highAlert, cls: 'bad' };
+  if (heat >= 30) return { text: caseboard.alerted, cls: 'warn' };
+  return { text: caseboard.unsuspecting, cls: 'good' };
 }
 
 function truncate(s: string, n: number): string {
@@ -77,7 +80,7 @@ function truncate(s: string, n: number): string {
 }
 
 function coldText(days: number): string {
-  return days <= 0 ? 'cold tonight' : `${days}d until cold`;
+  return caseboard.cold(days);
 }
 
 /** Deterministic AABB separation so evidence diamonds and group boxes never overlap. */
@@ -144,7 +147,7 @@ export function openCaseboard(
     if (!lead) return;
     save(c);
     cb.onChanged();
-    toast(`${hero.name} assigned to investigate ${f.name} (off combat duty).`, 'info');
+    toast(caseboard.assignedToGang(hero.name, f.name), 'info');
     sel = { kind: 'faction', id: factionId };
     tab = 'board';
     cam.initialized = false;
@@ -187,18 +190,18 @@ export function openCaseboard(
         h(
           'div',
           { class: 'cb-title-group' },
-          h('h2', null, 'Caseboard'),
+          h('h2', null, caseboard.title),
           anyOrgLink && arc?.phase === 'active'
-            ? h('span', { class: `cb-heat ${heat.cls}`, title: 'How aware the hidden leadership is of your investigation' }, `Posture: ${heat.text}`)
+            ? h('span', { class: `cb-heat ${heat.cls}`, title: caseboard.postureTip }, caseboard.posture(heat.text))
             : null,
         ),
         h(
           'div',
           { class: 'cb-tabs' },
-          h('button', { class: tab === 'board' ? 'primary small' : 'ghost small', onclick: () => { tab = 'board'; draw(); } }, openLeads.length ? `Board (${openLeads.length})` : 'Board'),
-          h('button', { class: tab === 'underworld' ? 'primary small' : 'ghost small', 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, `Underworld (${c.factions.length})`),
+          h('button', { class: tab === 'board' ? 'primary small' : 'ghost small', onclick: () => { tab = 'board'; draw(); } }, caseboard.board(openLeads.length)),
+          h('button', { class: tab === 'underworld' ? 'primary small' : 'ghost small', 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, caseboard.underworld(c.factions.length)),
           arc?.archive.length
-            ? h('button', { class: tab === 'archive' ? 'primary small' : 'ghost small', onclick: () => { tab = 'archive'; draw(); } }, `Archive (${arc.archive.length})`)
+            ? h('button', { class: tab === 'archive' ? 'primary small' : 'ghost small', onclick: () => { tab = 'archive'; draw(); } }, caseboard.archive(arc.archive.length))
             : null,
         ),
       ),
@@ -214,7 +217,7 @@ export function openCaseboard(
           },
           onInvestigate: startInvestigatingFaction,
         }),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, caseboard.close)),
       );
       return;
     }
@@ -222,15 +225,15 @@ export function openCaseboard(
     if (tab === 'archive' && arc) {
       body.append(
         renderArchive(arc.archive),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, caseboard.close)),
       );
       return;
     }
 
     if (!arc || !org) {
       body.append(
-        h('div', { class: 'cb-standby' }, h('div', { class: 'cb-standby-dot' }), h('div', { class: 'cb-standby-title' }, 'Investigation not started.')),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'cb-standby' }, h('div', { class: 'cb-standby-dot' }), h('div', { class: 'cb-standby-title' }, caseboard.notStarted)),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, caseboard.close)),
       );
       return;
     }
@@ -240,11 +243,11 @@ export function openCaseboard(
         h(
           'div',
           { class: 'cb-vacuum' },
-          h('div', { class: 'cb-vac-title' }, 'POWER VACUUM'),
-          h('p', null, `${org.name} has collapsed. Surviving crews are scrambling for turf across the city while the underworld settles into a new balance of power.`),
+          h('div', { class: 'cb-vac-title' }, caseboard.vacuum),
+          h('p', null, caseboard.collapsed(org.name)),
         ),
         ...(arc.notes.length ? [renderNotes(arc.notes)] : []),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, caseboard.close)),
       );
       return;
     }
@@ -255,11 +258,11 @@ export function openCaseboard(
           'div',
           { class: 'cb-standby' },
           h('div', { class: 'cb-standby-dot' }),
-          h('div', { class: 'cb-standby-title' }, 'Investigation not started.'),
-          h('div', { class: 'muted small' }, 'Stop an crime in progress, or investigate a specific group on the Underworld tab.'),
-          h('button', { class: 'ghost small', style: { marginTop: '6px' }, 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, 'Open Underworld ▸'),
+          h('div', { class: 'cb-standby-title' }, caseboard.notStarted),
+          h('div', { class: 'muted small' }, caseboard.howToStart),
+          h('button', { class: 'ghost small', style: { marginTop: '6px' }, 'data-tut': 'underworld', onclick: () => { tab = 'underworld'; draw(); } }, caseboard.openUnderworld),
         ),
-        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close')),
+        h('div', { class: 'card-foot' }, h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, caseboard.close)),
       );
       return;
     }
@@ -276,10 +279,10 @@ export function openCaseboard(
         h(
           'div',
           { class: 'cb-traits' },
-          h('span', { class: 'muted small' }, 'Observed M.O.:'),
+          h('span', { class: 'muted small' }, caseboard.observed),
           org.knownTraits.map((tid) => {
             const t = ORG_TRAITS[tid];
-            return h('span', { class: 'cb-trait-chip', title: t.desc }, t.name, h('small', null, ` · ${t.short}`));
+            return h('span', { class: 'cb-trait-chip', title: t.desc }, t.name, h('small', null, caseboard.traitShort(t.short)));
           }),
         ),
       );
@@ -287,6 +290,13 @@ export function openCaseboard(
 
     // Lower two-column panel: left shows Selected Org/Node Dossier (or Active Leads), right shows Active Leads / Log
     const lower = h('div', { class: 'cb-lower' });
+    /** A dossier's mission picked: close the board and show it on the map. */
+    const selectMission = (sid: string) => {
+      const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.id === sid);
+      if (!s) return;
+      dlg.close();
+      cb.selectSighting(s);
+    };
     if (sel?.kind === 'faction') {
       const f = factionById(c, sel.id);
       if (f) {
@@ -297,12 +307,7 @@ export function openCaseboard(
               const r = turfRadius(c, f);
               cb.fitBounds(f.x - r, f.y - r, f.x + r, f.y + r);
             },
-            onSelectMission: (sid) => {
-              const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.id === sid);
-              if (!s) return;
-              dlg.close();
-              cb.selectSighting(s);
-            },
+            onSelectMission: selectMission,
             onInvestigate: (heroId) => startInvestigatingFaction(f.id, heroId),
             onLeadChanged: () => { save(c); cb.onChanged(); draw(); },
             onBackToLeads: () => selectAndDraw(null),
@@ -312,12 +317,7 @@ export function openCaseboard(
     } else if (sel?.kind === 'core') {
       lower.append(
         renderCoreDossier(c, {
-          onSelectMission: (sid) => {
-            const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.id === sid);
-            if (!s) return;
-            dlg.close();
-            cb.selectSighting(s);
-          },
+          onSelectMission: selectMission,
           onSelectFaction: (fid) => selectAndDraw({ kind: 'faction', id: fid }),
           onBackToLeads: () => selectAndDraw(null),
         }),
@@ -356,10 +356,10 @@ export function openCaseboard(
       : undefined;
     const footer: (HTMLElement | null)[] = [
       hqSighting
-        ? h('button', { class: 'primary', onclick: () => { dlg.close(); cb.selectSighting(hqSighting); } }, `Locate ${org.name} HQ ▸`)
+        ? h('button', { class: 'primary', onclick: () => { dlg.close(); cb.selectSighting(hqSighting); } }, caseboard.locateHq(org.name))
         : null,
-      h('span', { class: 'muted small' }, 'Drag to pan · scroll to zoom · click any group to inspect & investigate'),
-      h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, 'Close'),
+      h('span', { class: 'muted small' }, caseboard.boardHelp),
+      h('button', { style: { marginLeft: 'auto' }, 'data-tut': 'close', onclick: () => dlg.close() }, caseboard.close),
     ];
     body.append(h('div', { class: 'card-foot' }, footer));
   };
@@ -483,7 +483,7 @@ function renderInteractiveBoard(
     const lbl = truncate(lead.title, 26);
     const assigned = lead.assignedHeroId ? c.roster.find((r) => r.id === lead.assignedHeroId) : undefined;
     const tag = assigned
-      ? `${assigned.name.split(' ')[0]} · ${leadDaysRemaining(lead, assigned)}d left`
+      ? caseboard.daysLeft(assigned.name.split(' ')[0], leadDaysRemaining(lead, assigned))
       : coldText(Math.max(0, lead.expiresDay - c.day));
     const hw = Math.max(76, Math.max(lbl.length, tag.length) * 3.6 + 16);
     const hh = 42;
@@ -590,11 +590,11 @@ function renderInteractiveBoard(
       class: `core-inner${org.mastermindKnown ? ' known' : org.orgNameKnown ? ' partial' : ''}`,
     }));
     coreG.append(svgEl('text', { x: 0, y: -11, 'text-anchor': 'middle', class: 'node-kicker' },
-      org.mastermindKnown ? 'MASTERMIND' : org.orgNameKnown ? 'ORGANISATION' : 'UNKNOWN PATRON'));
+      org.mastermindKnown ? caseboard.mastermind : org.orgNameKnown ? caseboard.organisation : caseboard.unknownPatronCaps));
     coreG.append(svgEl('text', { x: 0, y: 5, 'text-anchor': 'middle', class: 'node-title' },
-      truncate(org.orgNameKnown ? org.name : '???', 24)));
+      truncate(org.orgNameKnown ? org.name : caseboard.unknownName, 24)));
     coreG.append(svgEl('text', { x: 0, y: 20, 'text-anchor': 'middle', class: 'node-sub' },
-      org.mastermindKnown ? truncate(mastermind?.hero.name ?? 'Located', 24) : 'Leadership unknown'));
+      org.mastermindKnown ? truncate(mastermind?.hero.name ?? caseboard.located, 24) : caseboard.leadershipUnknown));
     coreG.addEventListener('click', onNodeClick({ kind: 'core' }));
     nodesLayer.append(coreG);
   }
@@ -607,7 +607,7 @@ function renderInteractiveBoard(
       const isSel = sel?.kind === 'contractor' && sel.id === item.id;
       const g = svgEl('g', { class: `holo-node contractor clickable${isSel ? ' sel' : ''}` });
       g.append(svgEl('rect', { x: p.x - 66, y: p.y - 21, width: 132, height: 42, rx: 8, class: 'node-box contractor-box' }));
-      g.append(svgEl('text', { x: p.x, y: p.y - 4, 'text-anchor': 'middle', class: 'node-kicker' }, 'HIRED ROGUE'));
+      g.append(svgEl('text', { x: p.x, y: p.y - 4, 'text-anchor': 'middle', class: 'node-kicker' }, caseboard.hiredRogueCaps));
       g.append(svgEl('text', { x: p.x, y: p.y + 11, 'text-anchor': 'middle', class: 'node-title' }, truncate(item.name, 19)));
       g.addEventListener('click', onNodeClick({ kind: 'contractor', id: item.id }));
       nodesLayer.append(g);
@@ -626,11 +626,11 @@ function renderInteractiveBoard(
       stroke: isSel ? '#ffffff' : w.status === 'suspected' ? '#7fd8ff' : '#5de8ff',
     }));
     g.append(svgEl('circle', { cx: p.x - 64, cy: p.y - 12, r: 4, fill: color }));
-    const badge = w.strongholdId ? 'BASE LOCATED' : `${count} ${count === 1 ? 'SUPERHUMAN' : 'SUPERHUMANS'}`;
+    const badge = w.strongholdId ? caseboard.baseLocated : caseboard.superhumans(count);
     g.append(svgEl('text', { x: p.x + 4, y: p.y - 9, 'text-anchor': 'middle', class: 'node-kicker' }, badge));
-    g.append(svgEl('text', { x: p.x, y: p.y + 6, 'text-anchor': 'middle', class: 'node-title' }, truncate(f?.name ?? 'Dissolved crew', 21)));
+    g.append(svgEl('text', { x: p.x, y: p.y + 6, 'text-anchor': 'middle', class: 'node-title' }, truncate(f?.name ?? caseboard.dissolved, 21)));
     g.append(svgEl('text', { x: p.x, y: p.y + 20, 'text-anchor': 'middle', class: 'node-sub' },
-      truncate(w.status === 'exposed' || w.status === 'broken' ? w.flavour : (boss ? `Boss: ${boss.hero.name}` : 'Active crew'), 24)));
+      truncate(w.status === 'exposed' || w.status === 'broken' ? w.flavour : (boss ? caseboard.boss(boss.hero.name) : caseboard.activeCrew), 24)));
     g.addEventListener('click', onNodeClick({ kind: 'faction', id: w.factionId }));
     nodesLayer.append(g);
   }
@@ -644,7 +644,7 @@ function renderInteractiveBoard(
     g.append(svgEl('rect', { x: p.x - 72, y: p.y - 22, width: 144, height: 44, rx: 8, class: 'node-box outer-box' }));
     g.append(svgEl('circle', { cx: p.x - 58, cy: p.y - 7, r: 3.5, fill: ELEMENT_INFO[f.element].color }));
     g.append(svgEl('text', { x: p.x + 4, y: p.y - 4, 'text-anchor': 'middle', class: 'node-kicker' },
-      `${count} ${count === 1 ? 'SUPERHUMAN' : 'SUPERHUMANS'}`));
+      caseboard.superhumans(count)));
     g.append(svgEl('text', { x: p.x, y: p.y + 12, 'text-anchor': 'middle', class: 'node-title' }, truncate(f.name, 20)));
     g.addEventListener('click', onNodeClick({ kind: 'faction', id: f.id }));
     nodesLayer.append(g);
@@ -665,7 +665,7 @@ function renderInteractiveBoard(
     g.append(svgEl('text', { x: p.x, y: p.y + 4, 'text-anchor': 'middle', class: 'lead-icon' }, assigned ? '◎' : '!'));
     g.append(svgEl('text', { x: p.x, y: p.y + 30, 'text-anchor': 'middle', class: 'node-sub lead-lbl' }, truncate(lead.title, 26)));
     const tag = assigned
-      ? `${assigned.name.split(' ')[0]} · ${leadDaysRemaining(lead, assigned)}d left`
+      ? caseboard.daysLeft(assigned.name.split(' ')[0], leadDaysRemaining(lead, assigned))
       : coldText(Math.max(0, lead.expiresDay - c.day));
     g.append(svgEl('text', { x: p.x, y: p.y - 22, 'text-anchor': 'middle', class: 'node-kicker lead-tag' }, tag));
     g.addEventListener('click', onNodeClick({ kind: 'lead', id: lead.id }));
@@ -743,9 +743,9 @@ function renderInteractiveBoard(
     h(
       'div',
       { class: 'cb-board-tools' },
-      h('button', { class: 'small', title: 'Zoom in', onclick: () => zoomAt(1.22, VW / 2, VH / 2) }, '+'),
-      h('button', { class: 'small', title: 'Zoom out', onclick: () => zoomAt(1 / 1.22, VW / 2, VH / 2) }, '−'),
-      h('button', { class: 'small', title: 'Fit all nodes', onclick: () => { fitCamera(); applyTransform(); } }, 'Fit'),
+      h('button', { class: 'small', title: caseboard.zoomIn, onclick: () => zoomAt(1.22, VW / 2, VH / 2) }, '+'),
+      h('button', { class: 'small', title: caseboard.zoomOut, onclick: () => zoomAt(1 / 1.22, VW / 2, VH / 2) }, '−'),
+      h('button', { class: 'small', title: caseboard.fitTip, onclick: () => { fitCamera(); applyTransform(); } }, caseboard.fit),
     ),
   );
 
@@ -753,10 +753,10 @@ function renderInteractiveBoard(
     h(
       'div',
       { class: 'holo-legend small' },
-      h('span', { class: 'leg leg-conf' }, '━ Confirmed tie'),
-      h('span', { class: 'leg leg-susp' }, '╌ Suspected tie'),
-      h('span', { class: 'leg leg-cont' }, '╌· Hired rogue'),
-      h('span', { class: 'leg leg-lead' }, '◆ Lead / evidence'),
+      h('span', { class: 'leg leg-conf' }, caseboard.confirmedTie),
+      h('span', { class: 'leg leg-susp' }, caseboard.suspectedTie),
+      h('span', { class: 'leg leg-cont' }, caseboard.hiredRogueTie),
+      h('span', { class: 'leg leg-lead' }, caseboard.leadKey),
     ),
   );
 
@@ -766,10 +766,10 @@ function renderInteractiveBoard(
 // ------------------------------------------------------------------ villain rows & dossiers (merged Underworld)
 
 function villainStatus(c: Campaign, v: Villain, busy: Set<string>): HTMLElement | null {
-  if (inCustody(v)) return h('span', { class: 'cond jail' }, `in custody until day ${v.jailedUntil}`);
-  if (laidUp(v.hero, c.day)) return h('span', { class: 'cond out' }, `laid up until day ${v.hero.outUntil}`);
-  if (busy.has(v.hero.id)) return h('span', { class: 'cond job' }, 'on a job');
-  if (v.hero.health !== undefined) return h('span', { class: 'cond hurt' }, `hurt · ${Math.round(v.hero.health * 100)}%`);
+  if (inCustody(v)) return h('span', { class: 'cond jail' }, caseboard.inCustody(v.jailedUntil!));
+  if (laidUp(v.hero, c.day)) return h('span', { class: 'cond out' }, caseboard.laidUp(v.hero.outUntil!));
+  if (busy.has(v.hero.id)) return h('span', { class: 'cond job' }, caseboard.onAJob);
+  if (v.hero.health !== undefined) return h('span', { class: 'cond hurt' }, caseboard.hurt(Math.round(v.hero.health * 100)));
   return null;
 }
 
@@ -785,15 +785,15 @@ function villainRow(c: Campaign, v: Villain, busy: Set<string>): HTMLElement {
       { class: 'chips' },
       known.map((p) => powerChip(p)),
       known.length < v.hero.powers.length
-        ? h('span', { class: 'muted small' }, known.length ? '+ powers not yet seen' : 'powers not yet seen')
+        ? h('span', { class: 'muted small' }, caseboard.unseenPowers(known.length > 0))
         : null,
     ),
     h(
       'span',
       { class: 'vnotes' },
       villainStatus(c, v, busy),
-      v.beaten ? h('span', { class: 'muted small' }, `put away ${v.beaten}×`) : null,
-      v.notoriety ? h('span', { class: 'muted small' }, `notoriety ${v.notoriety}`) : null,
+      v.beaten ? h('span', { class: 'muted small' }, caseboard.putAway(v.beaten)) : null,
+      v.notoriety ? h('span', { class: 'muted small' }, caseboard.notoriety(v.notoriety)) : null,
     ),
   );
 }
@@ -830,12 +830,12 @@ function investigatorSelect(
       const busyElsewhere = isInvestigating(c, hero.id) && opts.selectedId !== hero.id;
       const tr = heroThinkerRating(hero);
       const days = leadDaysRemaining(dummyLead, hero);
-      const tag = tr > 0 ? `Thinker ${tr}` : 'no Thinker rating';
-      const note = laid ? 'laid up' : busyElsewhere ? 'on another lead' : `${days}d`;
+      const tag = caseboard.thinker(tr);
+      const note = laid ? caseboard.laidUpShort : busyElsewhere ? caseboard.otherLead : caseboard.days(days);
       return h(
         'option',
         { value: hero.id, selected: opts.selectedId === hero.id, disabled: laid || (!!counselled && hero.id !== counselled) },
-        `${hero.name} (${tag} · ${note})`,
+        caseboard.investigator(hero.name, tag, note),
       );
     }),
   );
@@ -849,6 +849,13 @@ function wingStatusBadge(c: Campaign, fid: string): HTMLElement | null {
   }
   return null;
 }
+
+/** A gang's colour swatch, its name and how its wing stands, to head its row or its dossier. */
+const gangTitle = (c: Campaign, f: Faction): (HTMLElement | null)[] =>
+  [h('span', { class: 'swatch' }), h('b', { class: 'gang-name' }, f.name), wingStatusBadge(c, f.id)];
+
+/** Where a gang is based, how long it's been going, how notorious it is and how many goons it has. */
+const gangFacts = (c: Campaign, f: Faction): string => caseboard.gangFacts(placeName(f.x, f.y, c.worldSeed), f.founded, f.notoriety, f.goons);
 
 function renderFactionDossier(
   c: Campaign,
@@ -872,17 +879,14 @@ function renderFactionDossier(
     h(
       'div',
       { class: 'gang-head' },
-      h('span', { class: 'swatch' }),
-      h('b', { class: 'gang-name' }, f.name),
-      wingStatusBadge(c, f.id),
-      h('button', { class: 'ghost small', style: { marginLeft: 'auto' }, onclick: hooks.onFlyTurf }, 'Turf ▸'),
+      gangTitle(c, f),
+      h('button', { class: 'ghost small', style: { marginLeft: 'auto' }, onclick: hooks.onFlyTurf }, caseboard.turf),
       wing?.strongholdId
-        ? h('button', { class: 'primary small', onclick: () => hooks.onSelectMission(wing.strongholdId!) }, 'Stronghold ▸')
+        ? h('button', { class: 'primary small', onclick: () => hooks.onSelectMission(wing.strongholdId!) }, caseboard.stronghold)
         : null,
-      h('button', { class: 'ghost small', onclick: hooks.onBackToLeads }, 'All leads'),
+      h('button', { class: 'ghost small', onclick: hooks.onBackToLeads }, caseboard.allLeads),
     ),
-    h('div', { class: 'muted small', style: { marginBottom: '8px' } },
-      `${placeName(f.x, f.y, c.worldSeed)} · since day ${f.founded} · notoriety ${f.notoriety} · ~${f.goons} goons`),
+    h('div', { class: 'muted small', style: { marginBottom: '8px' } }, gangFacts(c, f)),
   );
 
   // Direct investigation control
@@ -897,9 +901,9 @@ function renderFactionDossier(
           h(
             'div',
             { class: 'lead-head' },
-            h('span', { class: 'small' }, h('b', null, 'Active lead: '), activeLead.title),
+            h('span', { class: 'small' }, h('b', null, caseboard.activeLead), activeLead.title),
             assigned
-              ? h('span', { class: 'cond work' }, `${assigned.name} · ${leadDaysRemaining(activeLead, assigned)}d left`)
+              ? h('span', { class: 'cond work' }, caseboard.daysLeft(assigned.name, leadDaysRemaining(activeLead, assigned)))
               : h('span', { class: 'cond hurt' }, coldText(Math.max(0, activeLead.expiresDay - c.day))),
           ),
           h(
@@ -907,7 +911,7 @@ function renderFactionDossier(
             { class: 'lead-foot' },
             h('div', { class: 'lead-bar' }, h('span', { style: { width: `${pct}%` } })),
             investigatorSelect(c, {
-              placeholder: 'Unassigned',
+              placeholder: caseboard.unassigned,
               selectedId: activeLead.assignedHeroId,
               workRequired: activeLead.workRequired,
               workDone: activeLead.workDone,
@@ -915,7 +919,7 @@ function renderFactionDossier(
                 assignLead(c, activeLead.id, val || undefined);
                 if (val) {
                   const who = c.roster.find((x) => x.id === val);
-                  if (who) toast(`${who.name} assigned to "${activeLead.title}" (off combat duty).`, 'info');
+                  if (who) toast(caseboard.assignedToLead(who.name, activeLead.title), 'info');
                 }
                 hooks.onLeadChanged();
               },
@@ -928,12 +932,12 @@ function renderFactionDossier(
         h(
           'div',
           { class: 'dossier-inv' },
-          h('div', { class: 'small' }, h('b', null, `Investigate ${f.name}`), h('span', { class: 'muted' }, ' — assign someone (off combat duty; Thinkers work faster)')),
+          h('div', { class: 'small' }, h('b', null, caseboard.investigateGang(f.name)), h('span', { class: 'muted' }, caseboard.investigateHow)),
           h(
             'div',
             { class: 'lead-foot' },
             investigatorSelect(c, {
-              placeholder: 'Put someone on surveillance…',
+              placeholder: caseboard.surveillance,
               workRequired: 7,
               onPick: (val) => {
                 if (val) hooks.onInvestigate(val);
@@ -947,8 +951,8 @@ function renderFactionDossier(
 
   // Known members & powers
   wrap.append(
-    h('div', { class: 'list-head', style: { marginTop: '10px' } }, `Members (${members.length})`),
-    ...(members.length ? members.map((v) => villainRow(c, v, busy)) : [h('div', { class: 'muted small' }, 'No known superhumans.')]),
+    h('div', { class: 'list-head', style: { marginTop: '10px' } }, caseboard.members(members.length)),
+    ...(members.length ? members.map((v) => villainRow(c, v, busy)) : [h('div', { class: 'muted small' }, caseboard.noMembers)]),
   );
 
   return wrap;
@@ -971,48 +975,47 @@ function renderCoreDossier(
     h(
       'div',
       { class: 'gang-head' },
-      h('b', { class: 'gang-name' }, org.orgNameKnown ? org.name : 'Unknown Patron'),
+      h('b', { class: 'gang-name' }, org.orgNameKnown ? org.name : caseboard.unknownPatron),
       org.hqSightingId
-        ? h('button', { class: 'primary small', style: { marginLeft: 'auto' }, onclick: () => hooks.onSelectMission(org.hqSightingId!) }, 'Locate HQ ▸')
+        ? h('button', { class: 'primary small', style: { marginLeft: 'auto' }, onclick: () => hooks.onSelectMission(org.hqSightingId!) }, caseboard.locate)
         : null,
-      h('button', { class: 'ghost small', style: org.hqSightingId ? undefined : { marginLeft: 'auto' }, onclick: hooks.onBackToLeads }, 'All leads'),
+      h('button', { class: 'ghost small', style: org.hqSightingId ? undefined : { marginLeft: 'auto' }, onclick: hooks.onBackToLeads }, caseboard.allLeads),
     ),
   );
 
   if (org.knownTraits.length) {
     wrap.append(
-      h('div', { class: 'list-head' }, 'Observed methods'),
+      h('div', { class: 'list-head' }, caseboard.methods),
       ...org.knownTraits.map((tid) => {
         const t = ORG_TRAITS[tid];
-        return h('div', { class: 'small', style: { marginBottom: '4px' } }, h('b', null, `${t.name}: `), h('span', { class: 'muted' }, t.desc));
+        return h('div', { class: 'small', style: { marginBottom: '4px' } }, h('b', null, caseboard.trait(t.name)), h('span', { class: 'muted' }, t.desc));
       }),
     );
   }
 
   if (org.mastermindKnown && mastermind) {
     wrap.append(
-      h('div', { class: 'list-head' }, 'Leadership'),
+      h('div', { class: 'list-head' }, caseboard.leadership),
       villainRow(c, mastermind, busy),
       ...inner.map((v) => villainRow(c, v, busy)),
     );
   } else {
-    wrap.append(h('div', { class: 'muted small', style: { marginTop: '6px' } }, 'Leadership remains insulated behind local branches. Break exposed branches and trace their upstream comms to unmask them.'));
+    wrap.append(h('div', { class: 'muted small', style: { marginTop: '6px' } }, caseboard.insulated));
   }
 
   const visibleWings = org.wings.filter((w) => w.status !== 'hidden');
   if (visibleWings.length) {
     wrap.append(
-      h('div', { class: 'list-head' }, 'Tied crews'),
+      h('div', { class: 'list-head' }, caseboard.tiedCrews),
       h(
         'div',
         { class: 'chips' },
         visibleWings.map((w) => {
           const f = factionById(c, w.factionId);
-          const lbl = w.status === 'suspected' ? 'suspected' : 'confirmed';
           return h(
             'button',
             { class: 'ghost small', onclick: () => hooks.onSelectFaction(w.factionId) },
-            `${f?.name ?? 'Dissolved'} (${lbl})`,
+            caseboard.tiedCrew(f?.name, w.status !== 'suspected'),
           );
         }),
       ),
@@ -1030,10 +1033,10 @@ function renderContractorDossier(c: Campaign, v: Villain, onBack: () => void): H
       'div',
       { class: 'gang-head' },
       h('b', { class: 'gang-name' }, v.hero.name),
-      h('span', { class: 'cond hurt' }, 'hired rogue'),
-      h('button', { class: 'ghost small', style: { marginLeft: 'auto' }, onclick: onBack }, 'All leads'),
+      h('span', { class: 'cond hurt' }, caseboard.hiredRogue),
+      h('button', { class: 'ghost small', style: { marginLeft: 'auto' }, onclick: onBack }, caseboard.allLeads),
     ),
-    h('div', { class: 'muted small', style: { marginBottom: '6px' } }, 'An independent villain contracted for deniable work.'),
+    h('div', { class: 'muted small', style: { marginBottom: '6px' } }, caseboard.contractor),
     villainRow(c, v, busy),
   );
 }
@@ -1056,7 +1059,7 @@ function renderUnderworldDirectory(
     'div',
     { class: 'underworld' },
     h('div', { class: 'muted small' }),
-    ...(gangs.length ? [] : [h('div', { class: 'hint' }, 'No gangs at the moment.')]),
+    ...(gangs.length ? [] : [h('div', { class: 'hint' }, caseboard.noGangs)]),
     ...gangs.map((f) => {
       const wing = wingForFaction(c, f.id);
       const activeLead = c.arc?.leads.find((l) => !l.resolved && l.sourceFactionId === f.id);
@@ -1067,13 +1070,11 @@ function renderUnderworldDirectory(
         h(
           'div',
           { class: 'gang-head' },
-          h('span', { class: 'swatch' }),
-          h('b', { class: 'gang-name' }, f.name),
-          wingStatusBadge(c, f.id),
-          h('span', { class: 'muted small' }, `${placeName(f.x, f.y, c.worldSeed)} · since day ${f.founded} · notoriety ${f.notoriety} · ~${f.goons} goons`),
+          gangTitle(c, f),
+          h('span', { class: 'muted small' }, gangFacts(c, f)),
           canInvestigate
             ? investigatorSelect(c, {
-                placeholder: activeLead ? 'Reassign lead…' : 'Investigate…',
+                placeholder: activeLead ? caseboard.reassign : caseboard.investigate,
                 selectedId: activeLead?.assignedHeroId,
                 workRequired: activeLead?.workRequired ?? 7,
                 workDone: activeLead?.workDone ?? 0,
@@ -1082,13 +1083,13 @@ function renderUnderworldDirectory(
                 },
               })
             : null,
-          h('button', { class: 'ghost small', onclick: () => hooks.onFlyTurf(f) }, 'Turf ▸'),
+          h('button', { class: 'ghost small', onclick: () => hooks.onFlyTurf(f) }, caseboard.turf),
         ),
         factionMembers(c, f).sort((a, b) => rank(b) - rank(a)).map((v) => villainRow(c, v, busy)),
       );
     }),
     ...(loners.length
-      ? [h('div', { class: 'gang loners' }, h('div', { class: 'gang-head' }, h('b', { class: 'gang-name' }, 'Working alone')), loners.map((v) => villainRow(c, v, busy)))]
+      ? [h('div', { class: 'gang loners' }, h('div', { class: 'gang-head' }, h('b', { class: 'gang-name' }, caseboard.workingAlone)), loners.map((v) => villainRow(c, v, busy)))]
       : []),
   );
 }
@@ -1104,11 +1105,11 @@ function renderLeadsPanel(
 ): HTMLElement {
   const wrap = h('div', { class: 'cb-leads' });
   wrap.append(
-    h('div', { class: 'panel-title' }, `Active leads (${openLeads.length})`),
-    h('div', { class: 'muted small' }, 'Assign someone to analyse a lead before it goes cold. Assigned members stay off combat duty; Thinkers work much faster.'),
+    h('div', { class: 'panel-title' }, caseboard.activeLeads(openLeads.length)),
+    h('div', { class: 'muted small' }, caseboard.leadsHelp),
   );
   if (!openLeads.length) {
-    wrap.append(h('div', { class: 'hint' }, 'No active leads on the desk. Fight crimes or investigate a gang from Underworld.'));
+    wrap.append(h('div', { class: 'hint' }, caseboard.noLeads));
     return wrap;
   }
 
@@ -1119,7 +1120,7 @@ function renderLeadsPanel(
     const isSel = lead.id === selectedLeadId;
 
     const select = investigatorSelect(c, {
-      placeholder: 'Unassigned',
+      placeholder: caseboard.unassigned,
       selectedId: lead.assignedHeroId,
       workRequired: lead.workRequired,
       workDone: lead.workDone,
@@ -1127,7 +1128,7 @@ function renderLeadsPanel(
         assignLead(c, lead.id, val || undefined);
         if (val) {
           const who = c.roster.find((x) => x.id === val);
-          if (who) toast(`${who.name} assigned to "${lead.title}" (off combat duty).`, 'info');
+          if (who) toast(caseboard.assignedToLead(who.name, lead.title), 'info');
         }
         onChanged();
       },
@@ -1148,7 +1149,7 @@ function renderLeadsPanel(
           { class: 'lead-head' },
           h('b', null, lead.title),
           assigned
-            ? h('span', { class: 'cond work' }, `${assigned.name} · ${leadDaysRemaining(lead, assigned)}d left`)
+            ? h('span', { class: 'cond work' }, caseboard.daysLeft(assigned.name, leadDaysRemaining(lead, assigned)))
             : h('span', { class: `cond ${daysCold <= 2 ? 'out' : 'hurt'}` }, coldText(daysCold)),
         ),
         h('div', { class: 'muted small' }, lead.detail),
@@ -1165,9 +1166,9 @@ function renderLeadsPanel(
 }
 
 function renderNotes(notes: { day: number; text: string; tone: 'good' | 'warn' | 'info' }[]): HTMLElement {
-  const wrap = h('div', { class: 'cb-log' }, h('div', { class: 'panel-title' }, 'Investigation log'));
+  const wrap = h('div', { class: 'cb-log' }, h('div', { class: 'panel-title' }, caseboard.log));
   if (!notes.length) {
-    wrap.append(h('div', { class: 'muted small' }, 'No entries yet.'));
+    wrap.append(h('div', { class: 'muted small' }, caseboard.noEntries));
     return wrap;
   }
   for (const n of notes.slice(-10).reverse()) {
@@ -1175,7 +1176,7 @@ function renderNotes(notes: { day: number; text: string; tone: 'good' | 'warn' |
       h(
         'div',
         { class: `news-row tone-${n.tone === 'warn' ? 'bad' : n.tone}` },
-        h('span', { class: 'news-day' }, `D${n.day}`),
+        h('span', { class: 'news-day' }, caseboard.day(n.day)),
         h('span', null, n.text),
       ),
     );
@@ -1194,7 +1195,7 @@ function renderArchive(archive: ArchivedArc[]): HTMLElement {
           'div',
           { class: 'archive-head' },
           h('b', null, a.orgName),
-          h('span', { class: 'muted small' }, `Mastermind: ${a.mastermindName} · Days ${a.startedDay}–${a.endedDay}`),
+          h('span', { class: 'muted small' }, caseboard.mastermindDays(a.mastermindName, a.startedDay, a.endedDay)),
         ),
         a.shiftNote ? h('div', { class: 'muted small' }, a.shiftNote) : null,
         h(
@@ -1205,8 +1206,8 @@ function renderArchive(archive: ArchivedArc[]): HTMLElement {
         h(
           'div',
           { class: 'muted small', style: { marginTop: '6px' } },
-          'Crews: ',
-          a.wings.map((w) => `${w.name} (${w.flavour})`).join(' · '),
+          caseboard.crews,
+          caseboard.crewList(a.wings),
         ),
       ),
     );
@@ -1222,11 +1223,11 @@ export function showEndgameVictory(c: Campaign, onContinue: () => void): void {
   const body = h(
     'div',
     { class: 'result endgame' },
-    h('h2', { class: 'good' }, 'The City Stands'),
-    h('p', null, `After ${c.day} days and ${c.victories} victories, your team dismantled ${arc.archive[arc.archive.length - 1]?.orgName ?? 'the conspiracy'} and broke the top-tier threat gripping the region.`),
+    h('h2', { class: 'good' }, caseboard.victoryTitle),
+    h('p', null, caseboard.victory(c.day, c.victories, arc.archive[arc.archive.length - 1]?.orgName)),
     arc.archive.length ? renderArchive(arc.archive) : null,
-    h('p', { class: 'muted', style: { marginTop: '12px' } }, 'The underworld never stays quiet for long — you can keep patrolling the city as new powers rise to fill the vacuum.'),
-    h('div', { class: 'card-foot center' }, h('button', { class: 'primary', onclick: () => { dlg.close(); onContinue(); } }, 'Keep patrolling')),
+    h('p', { class: 'muted', style: { marginTop: '12px' } }, caseboard.victoryMore),
+    h('div', { class: 'card-foot center' }, h('button', { class: 'primary', onclick: () => { dlg.close(); onContinue(); } }, caseboard.keepPatrolling)),
   );
   const dlg = modal(body, { wide: true, dismissable: false });
 }

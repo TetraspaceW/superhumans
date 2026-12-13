@@ -1,11 +1,13 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { GRID_LEVELS, REGION_HALF, formatMeters, type GridLevel } from '../core/scale';
+import { formatMeters } from '../core/format';
+import { GRID_LEVELS, REGION_HALF, type GridLevel } from '../core/scale';
 import type { Crater } from '../battle/types';
 import { PLAN_S } from '../world/city';
 import { Camera, MAX_MPP, clampMpp, easeInOut, finiteView, zoomPath, type View } from './camera';
 import { withAlpha, type Effect } from './effects';
 import { pulsesOf } from './pulse';
 import { TileManager } from './tiles';
+import { strings } from '../i18n';
 
 export interface PointerInfo {
   sx: number;
@@ -514,7 +516,7 @@ export class MapView {
     ctx.fillText(formatMeters(nice), x, y - 8);
     const g = this.gridLevel();
     ctx.fillStyle = '#9fb3c8';
-    ctx.fillText(`grid ${formatMeters(g.size)} · ${g.name}`, x, y - 22);
+    ctx.fillText(strings.map.grid(formatMeters(g.size), strings.gridLevels[g.level]), x, y - 22);
   }
 
   // ------------------------------------------------------------ input

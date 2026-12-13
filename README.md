@@ -189,6 +189,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   whoever you hire besides the Thinker counts as a fighter, anyone it still needs is put back on the hire board,
   recommended, if they've gone, and if you can't afford to finish (in a city from before it locked everything else)
   your backers make up the difference, plus a day's upkeep.
+- **Text** (`src/i18n`): every word the game shows is in a string catalogue, English in `src/i18n/en/` by topic, and
+  code reads it through `strings` (`strings.hud.endTurn`, `strings.battle.crashes(vehicle, speed)`). Anything with a
+  name or a number in it is a function that builds the whole sentence, plurals included. Tables like `VEHICLES`,
+  `CRIMES` and `FIELD_INFO` copy their text in when they load; equipment keeps its English name as its id, since
+  saves use it. What the game generates (names, power descriptions, the news) is written into the save as text.
 
 ## Dev scripts
 

@@ -61,6 +61,16 @@ export class Camera implements View {
     return (sy - this.h / 2) * this.mpp + this.y;
   }
 
+  /** Which tiles `span` metres across the view covers: x0..x1 by y0..y1, all of them included. */
+  tiles(span: number): { x0: number; x1: number; y0: number; y1: number } {
+    return {
+      x0: Math.floor(this.wx(0) / span),
+      x1: Math.floor(this.wx(this.w) / span),
+      y0: Math.floor(this.wy(0) / span),
+      y1: Math.floor(this.wy(this.h) / span),
+    };
+  }
+
   /** Zoom by `factor` keeping the world point under (sx, sy) fixed. */
   zoomAt(sx: number, sy: number, factor: number): void {
     const wx = this.wx(sx);

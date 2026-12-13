@@ -1785,7 +1785,8 @@ select.cb-assign {
   outline-offset: 2px;
 }
 .hero-card.recommended::before {
-  content: '★ Recommended';
+  /* Set from strings.cards.recommended in main.ts. */
+  content: var(--recommended);
   position: absolute;
   top: -9px;
   right: 12px;

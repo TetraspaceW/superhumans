@@ -1,51 +1,48 @@
 import { ELEMENT_INFO, type Element } from '../core/elements';
-import { CLASS_INFO, RATING_LABELS, TRUMP_VARIANT_DESC, powerTitle, type Power } from '../core/powers';
+import { CLASS_INFO, gearName, powerName as named, powerTitle, type Power } from '../core/powers';
 import { heroTier, type Hero } from '../core/generate';
+import { strings } from '../i18n';
 import { h } from './dom';
+
+const { cards } = strings;
 
 export function elementBadge(e: Element): HTMLElement {
   const info = ELEMENT_INFO[e];
+  const text = strings.elements[e];
   return h(
     'span',
-    { class: 'el', style: { '--c': info.color }, title: `${info.en} (${info.pinyin}) — ${info.effectName}: ${info.effectDesc}` },
+    { class: 'el', style: { '--c': info.color }, title: cards.elementTip(text.name, info.pinyin, text.effectName, text.effectDesc) },
     `${info.trigram} ${e}`,
   );
 }
 
 export function ratingBadge(r: number): HTMLElement {
-  return h('span', { class: `rating r${r}`, title: `${r}: ${RATING_LABELS[r]}` }, String(r));
+  return h('span', { class: `rating r${r}`, title: cards.ratingTip(r, strings.ratings[r]) }, String(r));
 }
-
-const SUB_LABEL: Partial<Record<Power['cls'], string>> = {
-  Breaker: 'In breaker state, gains',
-  Changer: 'Changed form gains',
-  Tinker: 'Gadgets',
-  Master: 'Minions have',
-};
 
 /** What a power's class does. Training and equipment work like powers, but a mundane Brute rating doesn't make anyone leap. */
 function classSummary(p: Power): string {
-  if (!p.mundane) return CLASS_INFO[p.cls].summary;
+  if (!p.mundane) return strings.classes[p.cls].summary;
   const does =
-    p.cls === 'Brute' ? 'Durability (HP) and a heavy melee hit.'
-    : p.cls === 'Master' && p.sub ? `Launches drones that fight under your command, each with ${p.sub.map(powerTitle).join(', ')}. Trump powers can't touch them.`
-    : CLASS_INFO[p.cls].summary;
-  return `${does} ${p.gear ? 'Equipment: whoever carries it can use it.' : p.machine ? 'Machinery, not a power.' : 'Training, not a power.'}`;
+    p.cls === 'Brute' ? cards.trainedBrute
+    : p.cls === 'Master' && p.sub ? cards.launchesDrones(strings.list(p.sub.map(powerTitle)))
+    : strings.classes[p.cls].summary;
+  return cards.notAPower(does, p.gear ? cards.equipment : p.machine ? cards.machinery : cards.training);
 }
 
 /** A power's name: "Flame Blaster", plain "Brute" for training, the item's name for equipment. */
-const powerName = (p: Power): string => p.gear ?? (p.mundane ? p.cls : `${ELEMENT_INFO[p.element].adj} ${p.cls}`);
+const powerName = (p: Power): string => (p.gear ? gearName(p.gear) : named(p));
 
 /** A compact one-line chip for a power. */
 export function powerChip(p: Power, opts: { unknown?: boolean } = {}): HTMLElement {
-  if (opts.unknown) return h('span', { class: 'chip unknown', title: 'Not yet observed. A Thinker can Analyze this target.' }, '? Unknown power');
+  if (opts.unknown) return h('span', { class: 'chip unknown', title: cards.unknownTip }, cards.unknown);
   const info = ELEMENT_INFO[p.element];
   return h(
     'span',
     {
       class: `chip${p.builtBy ? ' gadget' : p.gear ? ' gear' : ''}`,
       style: { '--c': info.color },
-      title: `${powerTitle(p)}${p.builtBy ? ` (gadget built by ${p.builtBy})` : ''} — ${p.desc}\n${classSummary(p)}`,
+      title: cards.chipTip(powerTitle(p), p.builtBy, p.desc, classSummary(p)),
     },
     h('span', { class: 'sym' }, CLASS_INFO[p.cls].symbol),
     `${powerName(p)} `,
@@ -64,18 +61,18 @@ export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null,
       'div',
       { class: 'power-head' },
       h('span', { class: 'sym', title: classSummary(p) }, CLASS_INFO[p.cls].symbol),
-      h('span', { class: 'ptitle', title: classSummary(p) }, p.gear ? `${p.gear} · ${p.cls}` : powerName(p)),
+      h('span', { class: 'ptitle', title: classSummary(p) }, p.gear ? cards.gearHead(gearName(p.gear), strings.classes[p.cls].name) : powerName(p)),
       ratingBadge(p.rating),
       elementBadge(p.element),
-      p.builtBy ? h('span', { class: 'muted small' }, `gadget by ${p.builtBy}`) : null,
-      p.mundane ? h('span', { class: 'muted small' }, p.gear ? 'equipment' : 'training') : null,
+      p.builtBy ? h('span', { class: 'muted small' }, cards.gadgetBy(p.builtBy)) : null,
+      p.mundane ? h('span', { class: 'muted small' }, p.gear ? cards.equipmentTag : cards.trainingTag) : null,
     ),
-    h('div', { class: 'pdesc' }, p.desc, p.variant ? h('span', { class: 'muted' }, ` ${TRUMP_VARIANT_DESC[p.variant]}`) : null),
+    h('div', { class: 'pdesc' }, p.desc, p.variant ? h('span', { class: 'muted' }, ` ${strings.powers.trumpRules[p.variant]}`) : null),
     p.sub?.length
       ? h(
           'div',
           { class: 'subs' },
-          h('div', { class: 'sublabel' }, `${p.gear && p.cls === 'Master' ? 'Each drone has' : SUB_LABEL[p.cls] ?? 'Includes'}:`),
+          h('div', { class: 'sublabel' }, p.gear && p.cls === 'Master' ? cards.drones : cards.sub[p.cls] ?? cards.includes),
           p.sub.map((s) => h('div', { class: 'subrow' }, chip(s), h('span', { class: 'muted small' }, s.desc), extra?.(s) ?? null)),
         )
       : null,
@@ -102,14 +99,14 @@ export function heroCard(
       'div',
       { class: 'hero-head' },
       hero.mook
-        ? h('div', { class: 'emblem', title: 'Unpowered human' }, '人')
-        : h('div', { class: 'emblem', title: ELEMENT_INFO[prim.element].en }, ELEMENT_INFO[prim.element].trigram),
+        ? h('div', { class: 'emblem', title: cards.unpowered }, '人')
+        : h('div', { class: 'emblem', title: strings.elements[prim.element].name }, ELEMENT_INFO[prim.element].trigram),
       h('div', null, h('div', { class: 'hero-name' }, hero.name), h('div', { class: 'muted small' }, hero.bio)),
-      h('div', { class: 'tier', title: `Headline rating: ${RATING_LABELS[tier]}` }, h('small', null, 'tier'), String(tier)),
+      h('div', { class: 'tier', title: cards.headline(strings.ratings[tier]) }, h('small', null, cards.tier), String(tier)),
     ),
     hero.powers.map((p) => (p.cls === 'Tinker' ? powerBlock(p, opts.gadgetExtra, kitChip) : powerBlock(p))),
     opts.equipped?.length
-      ? h('div', { class: 'equipped' }, h('div', { class: 'sublabel' }, 'Carrying:'), opts.equipped.map(kitChip))
+      ? h('div', { class: 'equipped' }, h('div', { class: 'sublabel' }, cards.carrying), opts.equipped.map(kitChip))
       : null,
     opts.footer?.length ? h('div', { class: 'card-foot' }, opts.footer) : null,
   );

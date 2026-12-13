@@ -11,6 +11,7 @@
 import type { Element } from '../core/elements';
 import { hash2 } from '../core/rng';
 import { cheb } from '../core/scale';
+import { strings } from '../i18n';
 import type { P, Team } from './types';
 
 export type FieldKind = 'glare' | 'marsh' | 'fire' | 'storm' | 'gale' | 'flood' | 'crags' | 'rift';
@@ -34,9 +35,9 @@ export interface Field {
   by?: Team;
 }
 
+/** What it's called, the log lines for when it appears and passes, and `rules`, are from strings.fields. */
 export interface FieldInfo {
   name: string;
-  /** Log lines for when it appears and when it passes. */
   rises: string;
   passes?: string;
   /** Movement a walker spends per step inside (Movers fly and pay nothing extra). */
@@ -72,41 +73,14 @@ export const SHAKE_MULT = 0.6;
 const weather = (rating: number): number => 2 + Math.ceil(rating / 3);
 
 export const FIELD_INFO: Record<FieldKind, FieldInfo> = {
-  glare: {
-    name: 'Glare', rises: 'Blinding light floods the area.', passes: 'The glare fades.', walk: 1, exposes: true, outdoors: true, turns: weather,
-    repair: 0, rules: 'Blinding light: nobody inside can hide or dodge, and everyone can see them.',
-  },
-  marsh: {
-    name: 'Marsh', rises: 'The ground sinks into fog-bound marsh.', walk: 2, wade: true, sight: 3, repair: 0.6,
-    rules: 'Fog-bound marsh: walking costs double (except for superhumans with water and lake powers), and the mist blocks lines of sight longer than 3 m.',
-  },
-  fire: {
-    name: 'Wildfire', rises: 'Fire races across the area.', passes: 'The fire burns itself out.', walk: 1, hazard: 0.25, burns: 1 / 6,
-    turns: weather, repair: 0.5,
-    rules: 'Wildfire: anyone who starts their turn inside burns, and buildings keep burning until it goes out.',
-  },
-  storm: {
-    name: 'Thunderstorm', rises: 'A thunderstorm breaks over the area.', passes: 'The storm passes.', walk: 1, hazard: 0.3, stun: 0.25,
-    outdoors: true, turns: weather, repair: 0,
-    rules: 'Thunderstorm: lightning strikes anyone who starts their turn in it, and may stun them. Buildings give shelter.',
-  },
-  gale: {
-    name: 'Gale', rises: 'A gale tears through the area.', passes: 'The wind drops.', walk: 2, deflects: true, blows: true, outdoors: true,
-    turns: weather, repair: 0,
-    rules: "Gale: walking costs double, shots can't be fired through it, and anyone who starts their turn in it is flung outward.",
-  },
-  flood: {
-    name: 'Flood', rises: 'Water floods the area.', walk: 3, wade: true, repair: 0.25,
-    rules: 'Flood: walking costs three times more; Movers and 水/澤 powers move freely.',
-  },
-  crags: {
-    name: 'Crags', rises: 'Crags of stone burst from the ground.', walk: 1, repair: 1,
-    rules: 'Crags: rock blocks walking and sight. Movers fly over it, but nobody can stand on it.',
-  },
-  rift: {
-    name: 'Rift', rises: 'The ground heaves and splits open.', walk: 2, repair: 1,
-    rules: 'Broken ground: walking costs double, and only Movers can cross the fissures.',
-  },
+  glare: { ...strings.fields.glare, walk: 1, exposes: true, outdoors: true, turns: weather, repair: 0 },
+  marsh: { ...strings.fields.marsh, walk: 2, wade: true, sight: 3, repair: 0.6 },
+  fire: { ...strings.fields.fire, walk: 1, hazard: 0.25, burns: 1 / 6, turns: weather, repair: 0.5 },
+  storm: { ...strings.fields.storm, walk: 1, hazard: 0.3, stun: 0.25, outdoors: true, turns: weather, repair: 0 },
+  gale: { ...strings.fields.gale, walk: 2, deflects: true, blows: true, outdoors: true, turns: weather, repair: 0 },
+  flood: { ...strings.fields.flood, walk: 3, wade: true, repair: 0.25 },
+  crags: { ...strings.fields.crags, walk: 1, repair: 1 },
+  rift: { ...strings.fields.rift, walk: 2, repair: 1 },
 };
 
 export const FIELD_OF: Record<Element, FieldKind> = {
@@ -362,9 +336,9 @@ function fissureAt(f: Field, x: number, y: number): boolean {
 export function blockedAt(fields: readonly Field[], x: number, y: number): string | null {
   for (const f of fields) {
     if (f.kind === 'crags') {
-      if (cheb(x, y, f.x, f.y) <= f.r && rockAt(f, x, y)) return 'Rock';
+      if (cheb(x, y, f.x, f.y) <= f.r && rockAt(f, x, y)) return strings.terrain.rock;
     } else if (f.kind === 'rift') {
-      if (cheb(x, y, f.x, f.y) <= f.r && fissureAt(f, x, y)) return 'Fissure';
+      if (cheb(x, y, f.x, f.y) <= f.r && fissureAt(f, x, y)) return strings.terrain.fissure;
     }
   }
   return null;

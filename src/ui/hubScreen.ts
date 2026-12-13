@@ -1,7 +1,6 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { CLASS_INFO, RATING_LABELS } from '../core/powers';
+import { CLASS_INFO } from '../core/powers';
 import { heroTier, type Hero } from '../core/generate';
-import { GRID_LEVELS, formatMeters } from '../core/scale';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { assignedLead } from '../campaign/arcs';
@@ -14,17 +13,21 @@ import {
 import {
   factionById, isLeader, turfRadius, villainById, type NewsItem,
 } from '../campaign/underworld';
+import { strings } from '../i18n';
 import type { Camera } from '../render/camera';
 import { DamageLayer } from '../render/damage';
 import { FieldLayer, fieldsMove } from '../render/fields';
 import { pulseArea } from '../render/pulse';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
-import { drawToken } from '../render/tokens';
+import { drawToken, outlinedText } from '../render/tokens';
 import { heroCard, powerChip } from './cards';
 import { openCaseboard } from './caseboard';
 import { clear, h, toast } from './dom';
 import { chooseSquad, openArmoury, openGarage, openHire, openRoster } from './hq';
+import { ZoomBar } from './zoomBar';
+
+const { hub } = strings;
 
 /** A sighting's presence circle is drawn once it spans this many pixels. */
 const PRESENCE_PX = 9;
@@ -43,7 +46,7 @@ export class HubScreen implements Scene {
   private c: Campaign;
   private hooks: HubHooks;
   private hud: HTMLElement;
-  private els!: { top: HTMLElement; list: HTMLElement; news: HTMLElement; card: HTMLElement; zoom: HTMLElement; caseBtn: HTMLButtonElement };
+  private els!: { top: HTMLElement; list: HTMLElement; news: HTMLElement; card: HTMLElement; zoom: ZoomBar; caseBtn: HTMLButtonElement };
   private selected: CitySighting | null = null;
   private placed: { s: CitySighting; sx: number; sy: number }[] = [];
   private damage = new DamageLayer();
@@ -96,10 +99,7 @@ export class HubScreen implements Scene {
   }
 
   onViewChange(): void {
-    const lvl = this.view.gridLevel().level;
-    for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
-      btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
-    }
+    this.els.zoom.update();
   }
 
   drawGround(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
@@ -111,7 +111,7 @@ export class HubScreen implements Scene {
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
     this.drawTurf(ctx, cam);
-    drawToken(ctx, cam.sx(0), cam.sy(0), { r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: 'HQ' });
+    drawToken(ctx, cam.sx(0), cam.sy(0), { r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: hub.hq });
     this.placed = [];
     for (const s of this.c.sightings) {
       if (!s.found) continue;
@@ -186,11 +186,7 @@ export class HubScreen implements Scene {
       ctx.setLineDash([]);
       const ly = y - R - 4;
       if (R < 24 || ly < -20 || ly > cam.h + 20 || x < -200 || x > cam.w + 200) continue;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(f.name, x, ly);
-      ctx.fillStyle = color;
-      ctx.fillText(f.name, x, ly);
+      outlinedText(ctx, f.name, x, ly, color, 'rgba(0,0,0,0.75)');
     }
     ctx.restore();
   }
@@ -230,13 +226,8 @@ export class HubScreen implements Scene {
   // ---------------------------------------------------------------- UI
 
   private build(): HTMLElement {
-    const zoom = h(
-      'div',
-      { class: 'zoombar' },
-      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
-      h('button', { title: 'Whole region', onclick: () => void this.view.flyTo(this.view.regionView()) }, 'Region'),
-    );
-    const caseBtn = h('button', { class: 'case-btn', 'data-tut': 'caseboard', onclick: () => this.openCaseboard(), title: 'Caseboard, leads, gangs, and villains' }, 'Caseboard');
+    const zoom = new ZoomBar(this.view, h('button', { title: hub.regionTip, onclick: () => void this.view.flyTo(this.view.regionView()) }, hub.region));
+    const caseBtn = h('button', { class: 'case-btn', 'data-tut': 'caseboard', onclick: () => this.openCaseboard(), title: hub.caseboardTip }, hub.caseboard);
     // The roster, hire, armoury and garage dialogs change things at HQ.
     const changed = () => this.render();
     this.els = {
@@ -253,20 +244,20 @@ export class HubScreen implements Scene {
       h(
         'div',
         { class: 'topbar' },
-        h('div', { class: 'logo' }, 'SUPERHUMANS'),
+        h('div', { class: 'logo' }, hub.logo),
         this.els.top,
-        zoom,
+        zoom.el,
         h(
           'div',
           { class: 'topbar-actions' },
           caseBtn,
-          h('button', { onclick: () => openRoster(this.c, changed) }, 'Roster'),
-          h('button', { 'data-tut': 'hire', onclick: () => openHire(this.c, changed), title: 'People looking for work' }, 'Hire'),
-          h('button', { 'data-tut': 'armoury', onclick: () => openArmoury(this.c, changed), title: "Buy and manage equipment" }, 'Armoury'),
-          h('button', { onclick: () => openGarage(this.c, changed), title: 'Vehicles to get the squad to the fight' }, 'Garage'),
-          h('button', { 'data-tut': 'next-day', onclick: () => this.nextDay(), title: 'Pass the rest of the day' }, 'Next day ▸'),
-          h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, 'Help'),
-          h('button', { class: 'ghost', onclick: () => this.hooks.saves(), title: 'Save the game to a slot, load another, or start a new one' }, 'Save / load'),
+          h('button', { onclick: () => openRoster(this.c, changed) }, hub.roster),
+          h('button', { 'data-tut': 'hire', onclick: () => openHire(this.c, changed), title: hub.hireTip }, hub.hire),
+          h('button', { 'data-tut': 'armoury', onclick: () => openArmoury(this.c, changed), title: hub.armouryTip }, hub.armoury),
+          h('button', { onclick: () => openGarage(this.c, changed), title: hub.garageTip }, hub.garage),
+          h('button', { 'data-tut': 'next-day', onclick: () => this.nextDay(), title: hub.nextDayTip }, hub.nextDay),
+          h('button', { class: 'ghost', onclick: () => this.hooks.showHelp() }, hub.help),
+          h('button', { class: 'ghost', onclick: () => this.hooks.saves(), title: hub.savesTip }, hub.saves),
         ),
       ),
       h(
@@ -284,17 +275,16 @@ export class HubScreen implements Scene {
     const busy = c.roster.filter((x) => !!assignedLead(c, x.id)).length;
     const upkeep = totalUpkeep(c);
     const low = c.renown < upkeep || (c.upkeepMissed ?? 0) > 0;
-    const notes = [out ? `${out} laid up` : '', busy ? `${busy} on leads` : ''].filter(Boolean).join(', ');
     const openLeads = c.arc?.leads.filter((l) => !l.resolved).length ?? 0;
     const unworked = c.arc?.leads.filter((l) => !l.resolved && !l.assignedHeroId).length ?? 0;
-    this.els.caseBtn.textContent = openLeads ? `Caseboard (${openLeads})` : 'Caseboard';
+    this.els.caseBtn.textContent = hub.caseboardLeads(openLeads);
     this.els.caseBtn.classList.toggle('has-leads', unworked > 0);
 
     clear(this.els.top).append(
-      h('span', null, `Day ${c.day}`),
-      h('span', { class: `renown${low ? ' low' : ''}`, title: `Daily retention cost: ◆ ${upkeep}/day` }, `◆ ${c.renown}${upkeep ? ` (−${upkeep}/d)` : ''}`),
-      h('span', null, `${c.roster.length}/${MAX_ROSTER} on team${notes ? ` (${notes})` : ''}`),
-      h('span', { class: 'muted' }, `${c.victories} victories`),
+      h('span', null, hub.day(c.day)),
+      h('span', { class: `renown${low ? ' low' : ''}`, title: hub.upkeepTip(upkeep) }, hub.renown(c.renown, upkeep)),
+      h('span', null, hub.team(c.roster.length, MAX_ROSTER, out, busy)),
+      h('span', { class: 'muted' }, hub.victories(c.victories)),
     );
     this.renderList();
     this.renderNews();
@@ -312,36 +302,36 @@ export class HubScreen implements Scene {
     const threats = found.filter((s): s is ThreatSighting => s.kind === 'threat' && !s.missionKind).sort((a, b) => b.threat.tier - a.threat.tier);
     const recruits = found.filter((s) => s.kind === 'recruit').sort((a, b) => (a.kind === 'recruit' && b.kind === 'recruit' ? heroTier(b.hero) - heroTier(a.hero) : 0));
     el.append(
-      h('div', { class: 'panel-title' }, 'Sightings'),
-      h('div', { class: 'muted small' }, `Supercriminal activity in the city.${rosterThinker(this.c) ? ` Your Thinker (${rosterThinker(this.c)}) is using their powers to search.` : ''}`),
+      h('div', { class: 'panel-title' }, hub.sightings),
+      h('div', { class: 'muted small' }, hub.sightingsIntro(rosterThinker(this.c))),
     );
-    if (!found.length) el.append(h('div', { class: 'hint' }, 'Nothing spotted yet. Let a day pass and look again.'));
-    if (traced.length) el.append(h('div', { class: 'list-head traced-head' }, 'Traced Operations'));
+    if (!found.length) el.append(h('div', { class: 'hint' }, hub.nothingSpotted));
+    if (traced.length) el.append(h('div', { class: 'list-head traced-head' }, hub.traced));
     for (const s of traced) {
       el.append(
         h(
           'div',
           { class: `srow threat traced${s.missionKind === 'hq' ? ' hq' : ''}${s === this.selected ? ' sel' : ''}`, onclick: () => this.select(s, true) },
-          h('span', { class: `tierchip ${s.missionKind === 'hq' ? 'hq' : 'traced'}` }, `T${s.threat.tier}`),
+          h('span', { class: `tierchip ${s.missionKind === 'hq' ? 'hq' : 'traced'}` }, hub.tierShort(s.threat.tier)),
           h('span', { class: 'nm' }, s.threat.name),
-          h('span', { class: 'muted small' }, `${s.expires - this.c.day + 1}d`),
+          h('span', { class: 'muted small' }, hub.daysShort(s.expires - this.c.day + 1)),
         ),
       );
     }
-    if (threats.length) el.append(h('div', { class: 'list-head' }, 'Threats'));
+    if (threats.length) el.append(h('div', { class: 'list-head' }, hub.threats));
     for (const s of threats) {
       const f = factionById(this.c, s.factionId);
       el.append(
         h(
           'div',
           { class: `srow threat${s === this.selected ? ' sel' : ''}`, 'data-tut': this.firstFight(s) ? 'job' : undefined, onclick: () => this.select(s, true) },
-          h('span', { class: 'tierchip bad', style: f ? { boxShadow: `inset 3px 0 0 ${ELEMENT_INFO[f.element].color}` } : undefined }, `T${s.threat.tier}`),
+          h('span', { class: 'tierchip bad', style: f ? { boxShadow: `inset 3px 0 0 ${ELEMENT_INFO[f.element].color}` } : undefined }, hub.tierShort(s.threat.tier)),
           h('span', { class: 'nm' }, s.threat.name),
-          h('span', { class: 'muted small' }, `${s.expires - this.c.day + 1}d`),
+          h('span', { class: 'muted small' }, hub.daysShort(s.expires - this.c.day + 1)),
         ),
       );
     }
-    if (recruits.length) el.append(h('div', { class: 'list-head' }, 'Superhumans'));
+    if (recruits.length) el.append(h('div', { class: 'list-head' }, hub.superhumans));
     for (const s of recruits) {
       if (s.kind !== 'recruit') continue;
       el.append(
@@ -359,15 +349,15 @@ export class HubScreen implements Scene {
   private renderNews(): void {
     const el = clear(this.els.news);
     const items = this.c.news.slice(-12).reverse();
-    el.append(h('div', { class: 'panel-title' }, 'City news'));
-    if (!items.length) el.append(h('div', { class: 'muted small' }, 'Quiet so far.'));
+    el.append(h('div', { class: 'panel-title' }, hub.news));
+    if (!items.length) el.append(h('div', { class: 'muted small' }, hub.quiet));
     for (const n of items) {
       const at = n.x !== undefined;
       el.append(
         h(
           'div',
-          { class: `news-row tone-${n.tone}${at ? ' go' : ''}`, title: at ? 'Show on the map' : undefined, onclick: () => this.showNews(n) },
-          h('span', { class: 'news-day' }, `D${n.day}`),
+          { class: `news-row tone-${n.tone}${at ? ' go' : ''}`, title: at ? hub.showOnMap : undefined, onclick: () => this.showNews(n) },
+          h('span', { class: 'news-day' }, hub.dayShort(n.day)),
           h('span', null, n.text),
         ),
       );
@@ -407,9 +397,9 @@ export class HubScreen implements Scene {
         close,
         heroCard(s.hero, {
           footer: [
-            h('button', { class: 'primary', disabled: full || poor, onclick: () => this.recruit(s) }, `Recruit · ◆ ${s.cost}`),
-            h('span', { class: 'muted small' }, `Upkeep ◆ ${keep}/d`),
-            h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Leaves in ${s.expires - this.c.day + 1}d.`),
+            h('button', { class: 'primary', disabled: full || poor, onclick: () => this.recruit(s) }, hub.recruit(s.cost)),
+            h('span', { class: 'muted small' }, hub.upkeep(keep)),
+            h('span', { class: 'muted small' }, full ? hub.rosterFull : poor ? hub.notEnoughRenown : hub.leavesIn(s.expires - this.c.day + 1)),
           ],
         }),
       );
@@ -429,23 +419,19 @@ export class HubScreen implements Scene {
         'div',
         { class: `threat-card${isTraced ? ' traced-card' : ''}${isHq ? ' hq-card' : ''}` },
         s.missionLabel ? h('div', { class: `mission-badge${isHq ? ' hq' : ''}` }, `◈ ${s.missionLabel}`) : null,
-        h('div', { class: 'hero-head' }, h('div', { class: `emblem ${isHq ? 'hq' : isTraced ? 'traced' : 'bad'}` }, isHq ? '★' : isTraced ? '◈' : '⚠'), h('div', null, h('div', { class: 'hero-name' }, t.name), h('div', { class: 'muted small' }, t.desc)), h('div', { class: 'tier bad', title: RATING_LABELS[t.tier] }, h('small', null, 'threat'), String(t.tier))),
+        h('div', { class: 'hero-head' }, h('div', { class: `emblem ${isHq ? 'hq' : isTraced ? 'traced' : 'bad'}` }, isHq ? '★' : isTraced ? '◈' : '⚠'), h('div', null, h('div', { class: 'hero-name' }, t.name), h('div', { class: 'muted small' }, t.desc)), h('div', { class: 'tier bad', title: strings.ratings[t.tier] }, h('small', null, hub.threat), String(t.tier))),
         s.intelNote ? h('div', { class: 'intel-note small' }, s.intelNote) : null,
         f
-          ? h('div', { class: 'gang-line small', style: { '--c': ELEMENT_INFO[f.element].color } }, h('span', { class: 'swatch' }), h('b', null, f.name), ` · run by ${boss ? boss.hero.name : 'nobody'} · notoriety ${f.notoriety} · ~${f.goons} goons on the payroll`)
+          ? h('div', { class: 'gang-line small', style: { '--c': ELEMENT_INFO[f.element].color } }, h('span', { class: 'swatch' }), h('b', null, f.name), hub.gang(boss ? boss.hero.name : null, f.notoriety, f.goons))
           : null,
-        h('div', { class: 'small' }, `${superhumans.length} superhuman${superhumans.length === 1 ? '' : 's'}${goons ? ` and ${goons} armed goon${goons === 1 ? '' : 's'}` : ''}. Reward ◆ ${t.reward}.`),
+        h('div', { class: 'small' }, hub.crew(superhumans.length, goons, t.reward)),
         superhumans.length ? h('div', { class: 'intel' }, superhumans.map((m) => this.crewRow(m, intel))) : null,
         h(
           'div',
           { class: 'muted small' },
-          !intel
-            ? "A Thinker with a higher rating could reveal more powers."
-            : rosterThinker(this.c)
-              ? 'Your Thinker has briefed you on all their powers.'
-              : 'Small-time: their powers are common knowledge.',
+          !intel ? hub.needThinker : rosterThinker(this.c) ? hub.briefed : hub.smallTime,
         ),
-        h('div', { class: 'card-foot' }, h('button', { class: 'primary', 'data-tut': this.firstFight(s) ? 'deploy' : undefined, onclick: () => this.deploy(s) }, 'Deploy squad…'), h('span', { class: 'muted small' }, `Gone in ${s.expires - this.c.day + 1} day(s).`)),
+        h('div', { class: 'card-foot' }, h('button', { class: 'primary', 'data-tut': this.firstFight(s) ? 'deploy' : undefined, onclick: () => this.deploy(s) }, hub.deploy), h('span', { class: 'muted small' }, hub.goneIn(s.expires - this.c.day + 1))),
       ),
     );
   }
@@ -455,9 +441,9 @@ export class HubScreen implements Scene {
     const v = villainById(this.c, m.id);
     const known = intel ? m.powers : m.powers.filter((p) => v?.known.includes(p.id));
     const notes = [
-      v && isLeader(this.c, v) ? 'gang boss' : '',
-      v?.beaten ? `put away ${v.beaten}×` : '',
-      m.health !== undefined ? `still hurt (${Math.round(m.health * 100)}%)` : '',
+      v && isLeader(this.c, v) ? hub.boss : '',
+      v?.beaten ? hub.putAway(v.beaten) : '',
+      m.health !== undefined ? hub.stillHurt(Math.round(m.health * 100)) : '',
     ].filter(Boolean);
     return h(
       'div',
@@ -482,7 +468,7 @@ export class HubScreen implements Scene {
     this.c.sightings = this.c.sightings.filter((x) => x !== s);
     this.selected = null;
     save(this.c);
-    toast(`${s.hero.name} joins your team!`, 'good');
+    toast(hub.joins(s.hero.name), 'good');
     this.render();
   }
 
@@ -493,9 +479,9 @@ export class HubScreen implements Scene {
     const today = this.c.news.filter((n) => n.day === this.c.day);
     const threats = spotted.filter((s): s is ThreatSighting => s.kind === 'threat');
     const superhumans = spotted.filter((s): s is RecruitSighting => s.kind === 'recruit');
-    toast(`Day ${this.c.day}.${spotted.length ? '' : ' Nothing new spotted.'}`);
-    if (threats.length) toast(`Threat${threats.length > 1 ? 's' : ''} spotted: ${threats.map((s) => `${s.threat.name} (threat ${s.threat.tier})`).join(', ')}`, 'warn');
-    if (superhumans.length) toast(`Spotted ${superhumans.length > 1 ? 'superhumans' : 'a superhuman'}: ${superhumans.map((s) => `${s.hero.name} (tier ${heroTier(s.hero)})`).join(', ')}`, 'good');
+    toast(hub.newDay(this.c.day, spotted.length > 0));
+    if (threats.length) toast(hub.threatsSpotted(threats.map((s) => hub.threatSpotted(s.threat.name, s.threat.tier))), 'warn');
+    if (superhumans.length) toast(hub.superhumansSpotted(superhumans.map((s) => hub.superhumanSpotted(s.hero.name, heroTier(s.hero)))), 'good');
     for (const n of today.slice(-3)) toast(n.text, n.tone === 'good' ? 'good' : n.tone === 'bad' ? 'warn' : 'info', 5000);
     this.render();
   }
