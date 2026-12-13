@@ -287,6 +287,13 @@ export function openCaseboard(
 
     // Lower two-column panel: left shows Selected Org/Node Dossier (or Active Leads), right shows Active Leads / Log
     const lower = h('div', { class: 'cb-lower' });
+    /** A dossier's mission picked: close the board and show it on the map. */
+    const selectMission = (sid: string) => {
+      const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.id === sid);
+      if (!s) return;
+      dlg.close();
+      cb.selectSighting(s);
+    };
     if (sel?.kind === 'faction') {
       const f = factionById(c, sel.id);
       if (f) {
@@ -297,12 +304,7 @@ export function openCaseboard(
               const r = turfRadius(c, f);
               cb.fitBounds(f.x - r, f.y - r, f.x + r, f.y + r);
             },
-            onSelectMission: (sid) => {
-              const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.id === sid);
-              if (!s) return;
-              dlg.close();
-              cb.selectSighting(s);
-            },
+            onSelectMission: selectMission,
             onInvestigate: (heroId) => startInvestigatingFaction(f.id, heroId),
             onLeadChanged: () => { save(c); cb.onChanged(); draw(); },
             onBackToLeads: () => selectAndDraw(null),
@@ -312,12 +314,7 @@ export function openCaseboard(
     } else if (sel?.kind === 'core') {
       lower.append(
         renderCoreDossier(c, {
-          onSelectMission: (sid) => {
-            const s = c.sightings.find((x): x is ThreatSighting => x.kind === 'threat' && x.id === sid);
-            if (!s) return;
-            dlg.close();
-            cb.selectSighting(s);
-          },
+          onSelectMission: selectMission,
           onSelectFaction: (fid) => selectAndDraw({ kind: 'faction', id: fid }),
           onBackToLeads: () => selectAndDraw(null),
         }),
@@ -850,6 +847,14 @@ function wingStatusBadge(c: Campaign, fid: string): HTMLElement | null {
   return null;
 }
 
+/** A gang's colour swatch, its name and how its wing stands, to head its row or its dossier. */
+const gangTitle = (c: Campaign, f: Faction): (HTMLElement | null)[] =>
+  [h('span', { class: 'swatch' }), h('b', { class: 'gang-name' }, f.name), wingStatusBadge(c, f.id)];
+
+/** Where a gang is based, how long it's been going, how notorious it is and how many goons it has. */
+const gangFacts = (c: Campaign, f: Faction): string =>
+  `${placeName(f.x, f.y, c.worldSeed)} · since day ${f.founded} · notoriety ${f.notoriety} · ~${f.goons} goons`;
+
 function renderFactionDossier(
   c: Campaign,
   f: Faction,
@@ -872,17 +877,14 @@ function renderFactionDossier(
     h(
       'div',
       { class: 'gang-head' },
-      h('span', { class: 'swatch' }),
-      h('b', { class: 'gang-name' }, f.name),
-      wingStatusBadge(c, f.id),
+      gangTitle(c, f),
       h('button', { class: 'ghost small', style: { marginLeft: 'auto' }, onclick: hooks.onFlyTurf }, 'Turf ▸'),
       wing?.strongholdId
         ? h('button', { class: 'primary small', onclick: () => hooks.onSelectMission(wing.strongholdId!) }, 'Stronghold ▸')
         : null,
       h('button', { class: 'ghost small', onclick: hooks.onBackToLeads }, 'All leads'),
     ),
-    h('div', { class: 'muted small', style: { marginBottom: '8px' } },
-      `${placeName(f.x, f.y, c.worldSeed)} · since day ${f.founded} · notoriety ${f.notoriety} · ~${f.goons} goons`),
+    h('div', { class: 'muted small', style: { marginBottom: '8px' } }, gangFacts(c, f)),
   );
 
   // Direct investigation control
@@ -1067,10 +1069,8 @@ function renderUnderworldDirectory(
         h(
           'div',
           { class: 'gang-head' },
-          h('span', { class: 'swatch' }),
-          h('b', { class: 'gang-name' }, f.name),
-          wingStatusBadge(c, f.id),
-          h('span', { class: 'muted small' }, `${placeName(f.x, f.y, c.worldSeed)} · since day ${f.founded} · notoriety ${f.notoriety} · ~${f.goons} goons`),
+          gangTitle(c, f),
+          h('span', { class: 'muted small' }, gangFacts(c, f)),
           canInvestigate
             ? investigatorSelect(c, {
                 placeholder: activeLead ? 'Reassign lead…' : 'Investigate…',

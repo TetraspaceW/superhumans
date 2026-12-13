@@ -888,6 +888,14 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
   const busy = onJob(c);
   const readyMembers = (f: Faction) =>
     factionMembers(c, f).filter((v) => !inCustody(v) && !laidUp(v.hero, c.day) && !busy.has(v.hero.id));
+  /** Who `f` sends to a lead's meet or job, and where: two of its free villains (or a new one), two goons, the org's gear. */
+  const leadCrew = (f: Faction): { members: Hero[]; at: Spot } => {
+    const members = readyMembers(f).slice(0, 2).map((v) => v.hero);
+    if (!members.length) members.push(spawnVillain(c, rng, band.minTier, f, f.id).hero);
+    for (let i = 0; i < 2; i++) members.push(generateMook(rng, Math.min(3, band.minTier)));
+    if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
+    return { members, at: landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y) };
+  };
 
   if (lead.kind === 'false-positive') {
     const f = factionById(c, lead.targetFactionId);
@@ -1040,12 +1048,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     targetWing.exposure = Math.max(targetWing.exposure, 1);
     if (targetWing.status === 'hidden') targetWing.status = 'suspected';
     revealTrait(c, rng);
-    const crew = readyMembers(f).slice(0, 2);
-    const members = crew.map((v) => v.hero);
-    if (!members.length) members.push(spawnVillain(c, rng, band.minTier, f, f.id).hero);
-    for (let i = 0; i < 2; i++) members.push(generateMook(rng, Math.min(3, band.minTier)));
-    if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
-    const at = landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y);
+    const { members, at } = leadCrew(f);
     makeDistinguishedSighting(c, rng, {
       name: `${f.name} cutout meet`,
       desc: `Unexpected link from "${lead.title}" — ${f.name} is tied into the same network`,
@@ -1106,12 +1109,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
   // wing-clue: raises exposure and spawns an intercept mission.
   targetWing.exposure = Math.min(2, targetWing.exposure + 1);
   targetWing.status = targetWing.exposure >= 2 ? 'exposed' : 'suspected';
-  const crew = readyMembers(f).slice(0, 2);
-  const members = crew.map((v) => v.hero);
-  if (!members.length) members.push(spawnVillain(c, rng, band.minTier, f, f.id).hero);
-  for (let i = 0; i < 2; i++) members.push(generateMook(rng, Math.min(3, band.minTier)));
-  if (org.signatureGear) attachSignatureGear(rng, members, org.signatureGear);
-  const at = landPoint(c.worldSeed, rng, turfRadius(c, f), f.x, f.y);
+  const { members, at } = leadCrew(f);
   makeDistinguishedSighting(c, rng, {
     name: `${f.name} — traced operation`,
     desc: `Tracked from "${lead.title}". Hitting this job will expose ${f.name}'s upstream ties`,

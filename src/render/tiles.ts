@@ -91,10 +91,7 @@ export class TileManager {
     this.frame++;
     const k = this.levelFor(cam.mpp, dpr);
     const span = TILE * 2 ** k;
-    const tx0 = Math.floor(cam.wx(0) / span);
-    const tx1 = Math.floor(cam.wx(cam.w) / span);
-    const ty0 = Math.floor(cam.wy(0) / span);
-    const ty1 = Math.floor(cam.wy(cam.h) / span);
+    const { x0: tx0, x1: tx1, y0: ty0, y1: ty1 } = cam.tiles(span);
     const ctrX = cam.x / span - 0.5;
     const ctrY = cam.y / span - 0.5;
     const wanted: Req[] = [];

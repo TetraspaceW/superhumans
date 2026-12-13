@@ -133,10 +133,7 @@ export class DamageLayer {
     // Tiles are never stretched: each tile pixel is at most a CSS pixel.
     const k = Math.floor(Math.log2(cam.mpp));
     const span = TILE * 2 ** k;
-    const tx0 = Math.floor(cam.wx(0) / span);
-    const tx1 = Math.floor(cam.wx(cam.w) / span);
-    const ty0 = Math.floor(cam.wy(0) / span);
-    const ty1 = Math.floor(cam.wy(cam.h) / span);
+    const { x0: tx0, x1: tx1, y0: ty0, y1: ty1 } = cam.tiles(span);
     // Snap tile edges to device pixels so neighbouring tiles meet without a seam.
     const scale = ctx.getTransform().a;
     const snap = (v: number) => Math.round(v * scale) / scale;
@@ -266,10 +263,7 @@ export class DamageLayer {
 
   /** Damaged blocks in the camera's view. */
   private inView(cam: Camera): Ruin[] {
-    const bx0 = Math.floor(cam.wx(0) / BLOCK);
-    const bx1 = Math.floor(cam.wx(cam.w) / BLOCK);
-    const by0 = Math.floor(cam.wy(0) / BLOCK);
-    const by1 = Math.floor(cam.wy(cam.h) / BLOCK);
+    const { x0: bx0, x1: bx1, y0: by0, y1: by1 } = cam.tiles(BLOCK);
     const out: Ruin[] = [];
     if ((bx1 - bx0 + 1) * (by1 - by0 + 1) > this.ruins.size) {
       for (const r of this.ruins.values()) if (r.bx >= bx0 && r.bx <= bx1 && r.by >= by0 && r.by <= by1) out.push(r);

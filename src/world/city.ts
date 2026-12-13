@@ -100,6 +100,11 @@ export function bigPark(x: number, y: number, seed: number): boolean {
   return hash2(Math.floor(x / 1_000), Math.floor(y / 1_000), seed + 41) < 0.07;
 }
 
+/** Is block (bx, by), in `zone`, a core block given over to a big park? */
+function parkBlock(bx: number, by: number, zone: Zone, seed: number): boolean {
+  return zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed);
+}
+
 /** Major roads only: these are drawn at coarse zoom and cross water as bridges. */
 export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
   const pad = s / 2;
@@ -139,7 +144,7 @@ export function isPaved(x: number, y: number, seed: number): boolean {
   const zone = blockZone(bx, by, seed);
   if (majorRoadAt(px, py, zone, 1) !== Road.None) return true;
   if (zone === Zone.Rural) return false;
-  if (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed)) return false;
+  if (parkBlock(bx, by, zone, seed)) return false;
   const lx = px - bx * BLOCK;
   const ly = py - by * BLOCK;
   if (zone === Zone.Suburb) {
@@ -160,7 +165,7 @@ export function onStreet(x: number, y: number, seed: number): boolean {
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
   if (majorRoadAt(px, py, zone, 1) !== Road.None) return true;
-  if (zone === Zone.Rural || (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed))) return false;
+  if (zone === Zone.Rural || parkBlock(bx, by, zone, seed)) return false;
   const edge = zone === Zone.Core ? CORE_IN : SUBURB_IN;
   const lx = px - bx * BLOCK;
   const ly = py - by * BLOCK;
@@ -623,7 +628,7 @@ export function coverAt(x: number, y: number, seed: number): Cover {
   if (zone === Zone.Rural) {
     if (forestAt(px, py, seed)) c = treeAt(px, py, seed + 7, 6, 0.85) ? Cover.Tree : Cover.None;
     else if (fieldEdge(px, py) < HEDGEROW) c = Cover.Hedge;
-  } else if (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed)) {
+  } else if (parkBlock(bx, by, zone, seed)) {
     if (treeAt(px, py, seed, 9, 0.45)) c = Cover.Tree;
   } else {
     const lx = x - bx * BLOCK;
