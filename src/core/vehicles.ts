@@ -58,13 +58,13 @@ export const VEHICLES: Record<VehicleModel, VehicleKind> = {
     model: 'car', name: 'Car', noun: 'car', shape: 'car', icon: '🚗', kmh: 90, seats: 4, armour: 3, noise: 1, air: false, crash: 2,
     accel: 4, brake: 8, grip: 7, turnRadius: 5.5, yaw: 0, reverse: 5, mass: 1.4,
     length: 4.6, width: 1.9, cost: 20,
-    desc: 'An ordinary and inconspicuous four-seater.',
+    desc: 'An four-seater for inconspicuous travel through a city.',
   },
   motorbike: {
     model: 'motorbike', name: 'Motorbike', noun: 'motorbike', shape: 'bike', icon: '🏍', kmh: 120, seats: 2, armour: 2, noise: 2, air: false, crash: 3,
     accel: 6, brake: 8, grip: 8, turnRadius: 3, yaw: 0, reverse: 0, mass: 0.25,
     length: 2.2, width: 0.8, cost: 12,
-    desc: 'Faster than a car, but the rider is exposed.',
+    desc: 'Faster than a car with an exposed rider and passenger.',
   },
   interceptor: {
     model: 'interceptor', name: 'Interceptor', noun: 'interceptor', shape: 'interceptor', icon: '🏎', kmh: 160, seats: 4, armour: 5, noise: 2, air: false, crash: 1,
@@ -82,13 +82,13 @@ export const VEHICLES: Record<VehicleModel, VehicleKind> = {
     model: 'helicopter', name: 'Helicopter', noun: 'helicopter', shape: 'heli', icon: '🚁', kmh: 240, seats: 6, armour: 3, noise: 4, air: true, crash: 4,
     accel: 4, brake: 4, grip: 5, turnRadius: 0, yaw: 0.8, reverse: 0, mass: 3,
     length: 12, width: 11, cost: 150,
-    desc: "Fast and loud.",
+    desc: "Fast and loud flight over the rooftops.",
   },
   vtol: {
     model: 'vtol', name: 'VTOL jet', noun: 'jet', shape: 'jet', icon: '🛩', kmh: 900, seats: 6, armour: 5, noise: 5, air: true, crash: 3,
     accel: 15, brake: 15, grip: 40, turnRadius: 0, yaw: 0.5, reverse: 0, mass: 9,
     length: 15, width: 10, cost: 600,
-    desc: 'Tinker-designed jump jet; just about the best vehicle that can be manufactured en-masse.',
+    desc: 'Tinker-designed jump jet with all the features relying on powers stripped out; just about the best thing that can be manufactured on an assembly line.',
   },
 };
 
