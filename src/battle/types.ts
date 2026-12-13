@@ -126,6 +126,8 @@ export interface Battle {
   located: [Set<string>, Set<string>];
   /** mapped[team]: the ids of the buildings whose floor plans that team's Thinkers know. */
   mapped: [Set<string>, Set<string>];
+  /** rooms[team]: by building id, the rooms (indices into its plan's) that team has seen into. */
+  rooms: [Map<string, Set<number>>, Map<string, Set<number>>];
   nextId: number;
   /** Buildings and the damage done to them. */
   city: CityState;

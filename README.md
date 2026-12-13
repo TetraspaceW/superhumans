@@ -40,13 +40,16 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   where they are: the map shows a dashed square marked `?` (`Blip`) as big as the Thinker can pinpoint someone quiet
   from (vision / `PINPOINT`, 83 m at Thinker 2), the smallest any Thinker on the side manages. `PINPOINT` (20) times
   closer it knows exactly where they are, as if it could see them. Closer still (vision / `LAYOUT`, 33 m at Thinker 2)
-  it maps the floor plans of the buildings round it (`Battle.mapped`, kept for the rest of the fight); zoomed in,
-  unmapped buildings are bare hatched floor inside their outer walls. Analyze does at a distance what the passive does
-  close by: aimed at any spot within vision, it pins down everyone within pinpointing range of it (`Battle.located`,
-  seen wherever they are until their side's next turn starts) and maps the buildings within layout range; aimed at
-  someone you can see, it also reveals their powers and exposes them. The usual turn is the Thinker analyzing a
-  sensed square first, so the rest of the squad can hit whoever turns up. The AI heads for sensed squares when it
-  can see nobody, and analyzes one when what the rest of its side could then hit is worth more than acting itself.
+  it maps the floor plans of the buildings round it (`Battle.mapped`, kept for the rest of the fight). Anyone else
+  sees rooms one at a time (`Battle.rooms`, `lookAround`): the ones they walk through or stand in, the ones either
+  side of a doorway or breach they stand in, and any whose floor they can see through a breach within 100 m. Zoomed
+  in, what your side hasn't seen is bare hatched floor inside the outer walls (`unknownRuns`), and the reach overlay
+  leaves it alone. Analyze does at a distance what the passive does close by: aimed at any spot within vision, it
+  pins down everyone within pinpointing range of it (`Battle.located`, seen wherever they are until their side's next
+  turn starts) and maps the buildings within layout range; aimed at someone you can see, it also reveals their powers
+  and exposes them. The usual turn is the Thinker analyzing a sensed square first, so the rest of the squad can hit
+  whoever turns up. The AI heads for sensed squares when it can see nobody, and analyzes one when what the rest of
+  its side could then hit is worth more than acting itself.
 - **AI** (`src/battle/ai.ts`): the villains, and anyone on your side you put on Auto, fight to win. A wound doesn't make
   anyone hit softer, only putting them down does, so they go for whoever does the most harm for the share of their
   health a hit takes, counting the minions and turrets that go down with them. Analyze, Suppress and Empower are
@@ -60,7 +63,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m outer wall, doors, and a floor plan inside (`planOf`) split into rooms with interior
   doorways, load-bearing walls and plasterboard partitions, drawn in place of the roof once you zoom in close
-  (`s <= 0.5`) for the buildings your Thinkers have mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
+  (`s <= 0.5`) for the rooms your side has seen or mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
   in breaker state crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
   and shots; partitions (30 HP) stop movement and sight, and doorways hide the next room (though from a doorway you can
   see into the rooms either side), while shots go straight through both at anyone your side has spotted. A Thinker

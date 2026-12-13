@@ -4,11 +4,11 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { planFor } from '../src/battle/ai';
 import {
-  actionsFor, beginTurn, blips, blurOf, canSee, createBattle, doAction, layoutRange, pinpointRange, senses, targetError, updateSightings,
-  visibleTo,
+  actionsFor, beginTurn, blips, blurOf, canSee, createBattle, doAction, knowsCell, knowsRoom, layoutRange, moveUnit, pinpointRange, senses,
+  targetError, unknownRuns, updateSightings, visibleTo,
 } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
-import { buildingsInBlock, type Building } from '../src/world/city';
+import { Part, buildingsInBlock, onRing, partAt, planOf, roomAt, type Building } from '../src/world/city';
 
 const SEED = 1234;
 let n = 0;
@@ -138,5 +138,78 @@ describe('Thinkers', () => {
     expect(plan.target?.unit).toBeUndefined();
     doAction(b, seer, plan.action!, plan.target!);
     expect(visibleTo(b, 0, hider)).toBe(true);
+  });
+});
+
+describe('Seeing into rooms', () => {
+  /** How many of `bd`'s rooms the player's side has seen into. */
+  const seen = (b: Battle, bd: Building) => planOf(bd).rooms.filter((_, k) => knowsRoom(b, 0, bd, k)).length;
+
+  it('walking in, you see the rooms you go through, and not the rest', () => {
+    const { b, mine: [u], bd } = setup([H('Walker', P('Striker', 2))], [H('Hider', P('Striker', 2))]);
+    expect(planOf(bd).rooms.length).toBeGreaterThan(2);
+    // In through a front door from the street outside it.
+    const door = bd.doors.find((d) => {
+      const out = { x: d.x + (d.x === bd.x0 ? -1 : d.x === bd.x1 - 1 ? 1 : 0), y: d.y + (d.y === bd.y0 ? -1 : d.y === bd.y1 - 1 ? 1 : 0) };
+      return b.city.cell(out.x, out.y).kind === 'open';
+    })!;
+    const step = { x: door.x === bd.x0 ? -1 : door.x === bd.x1 - 1 ? 1 : 0, y: door.y === bd.y0 ? -1 : door.y === bd.y1 - 1 ? 1 : 0 };
+    place(u, door.x + step.x * 2, door.y + step.y * 2);
+    updateSightings(b);
+    expect(seen(b, bd)).toBe(0);
+    const inside = { x: door.x - step.x * 2, y: door.y - step.y * 2 };
+    moveUnit(b, u, inside);
+    expect(knowsRoom(b, 0, bd, roomAt(bd, inside.x, inside.y))).toBe(true);
+    expect(seen(b, bd)).toBeLessThan(planOf(bd).rooms.length);
+    // The walls round the room are known, and so is the outside wall, but not what's in the rooms beyond.
+    expect(knowsCell(b, 0, bd, door.x, door.y)).toBe(true);
+    const unseen = planOf(bd).rooms.findIndex((_, k) => !knowsRoom(b, 0, bd, k));
+    const r = planOf(bd).rooms[unseen];
+    expect(knowsCell(b, 0, bd, r.x0, r.y0)).toBe(false);
+  });
+
+  it('from a doorway you see into the rooms either side of it', () => {
+    const { b, mine: [u], bd } = setup([H('Walker', P('Striker', 2))], [H('Hider', P('Striker', 2))]);
+    let doorway: { x: number; y: number } | undefined;
+    for (let y = bd.y0 + 1; y < bd.y1 - 1 && !doorway; y++) {
+      for (let x = bd.x0 + 1; x < bd.x1 - 1 && !doorway; x++) if (partAt(bd, x, y) === Part.Door && !onRing(bd, x, y)) doorway = { x, y };
+    }
+    place(u, doorway!.x, doorway!.y);
+    updateSightings(b);
+    expect(seen(b, bd)).toBe(2);
+  });
+
+  it("the map hides just what you haven't seen, wherever in the city the building is", () => {
+    const { b } = setup([H('Walker', P('Striker', 2))], [H('Hider', P('Striker', 2))]);
+    // Either side of the origin: coordinates there are negative.
+    for (const [bx, by] of [[12, 12], [-12, -12]]) {
+      const bd = buildingsInBlock(bx, by, SEED).find((o) => planOf(o).rooms.length > 2)!;
+      b.rooms[0].set(bd.id, new Set([0]));
+      let hidden = 0;
+      for (let y = bd.y0; y < bd.y1; y++) for (let x = bd.x0; x < bd.x1; x++) if (!knowsCell(b, 0, bd, x, y)) hidden++;
+      const runs = unknownRuns(b, 0, bd);
+      let covered = 0;
+      for (let i = 0; i < runs.length; i += 3) {
+        covered += runs[i + 2] - runs[i];
+        for (let x = runs[i]; x < runs[i + 2]; x++) expect(knowsCell(b, 0, bd, x, runs[i + 1])).toBe(false);
+      }
+      expect(hidden).toBeGreaterThan(0);
+      expect(covered).toBe(hidden);
+    }
+  });
+
+  it('you see into a room through a breach in its wall', () => {
+    const { b, mine: [u], bd } = setup([H('Watcher', P('Striker', 2))], [H('Hider', P('Striker', 2))]);
+    // A stretch of the west wall with a room's floor behind it and open ground in front.
+    let y = bd.y0 + 1;
+    while (partAt(bd, bd.x0, y) !== Part.Wall || roomAt(bd, bd.x0 + 1, y) < 0 || b.city.cell(bd.x0 - 6, y).kind !== 'open') y++;
+    place(u, bd.x0 - 6, y);
+    updateSightings(b);
+    expect(seen(b, bd)).toBe(0);
+    b.city.addHit({ x: bd.x0 + 0.5, y: y + 0.5, r: 0.4, square: true, dmg: bd.wallHp });
+    expect(b.city.cell(bd.x0, y).kind).toBe('hole');
+    updateSightings(b);
+    expect(knowsRoom(b, 0, bd, roomAt(bd, bd.x0 + 1, y))).toBe(true);
+    expect(seen(b, bd)).toBe(1);
   });
 });
