@@ -163,7 +163,13 @@ describe('tutorial', () => {
     const s = layOnFirstFight(c, ff, crew);
     expect(c.sightings).toContain(s);
     expect(s.found).toBe(true);
-    expect(s.threat.members).toBe(ff.trial.crews[crew]);
+    // It's a turf war, so there's another gang in it: the rival crew the simulator played them out against too.
+    expect(s.threat.members).toEqual([...ff.trial.crews[crew], ...ff.trial.rivals]);
+    expect(ff.trial.rivals.length).toBeGreaterThan(0);
+    expect(s.rival?.ids).toEqual(ff.trial.rivals.map((h) => h.id));
+    expect(s.rival?.factionId).toBeDefined();
+    expect(s.rival?.factionId).not.toBe(s.factionId);
+    expect(s.threat.name).toContain(' vs ');
     expect(c.tutorial).toMatchObject({ jobId: s.id, seed: ff.trial.seeds[0] });
     for (const m of s.threat.members.filter((x) => !x.mook)) expect(c.villains.some((v) => v.hero === m && v.factionId === s.factionId)).toBe(true);
   }, 60_000);

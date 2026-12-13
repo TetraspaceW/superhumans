@@ -15,7 +15,7 @@ import { fieldTip, fieldsMove } from '../render/fields';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { TEAM_COLORS, hpColor } from '../render/tokens';
 import { COVER_HP, COVER_NAME, PARTITION_HP, onRing } from '../world/city';
-import { Board, center, unitColor, type Selection } from './battleBoard';
+import { Board, center, sideColor, unitColor, type Selection } from './battleBoard';
 import { Playback } from './battlePlayback';
 import { Previews, sheltering } from './battlePreviews';
 import { elementBadge, powerChip } from './cards';
@@ -35,6 +35,8 @@ const STATUS_NAMES: Record<Status['kind'], string> = {
 };
 
 const SIDE_NAMES = ['yours', 'enemy', 'civilian'];
+/** Whose side `u` is on: at a turf war, the crew's name. */
+const sideName = (b: Battle, u: Unit): string => (u.crew !== undefined && b.scene?.crews?.[u.crew]) || SIDE_NAMES[u.team];
 
 /**
  * A battle, played on the map: your orders (by pointer, keyboard and HUD), the turns going round, and the HUD that
@@ -530,7 +532,7 @@ export class BattleScreen implements Scene {
         'div',
         { class: 'unit-head' },
         h('span', { class: 'sym big', style: { color: unitColor(u) } }, classSymbol(u)),
-        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, unitSummary(u))),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, unitSummary(u))),
         h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
       ),
       h(
@@ -637,8 +639,8 @@ export class BattleScreen implements Scene {
       h(
         'div',
         { class: 'unit-head' },
-        h('span', { class: 'sym big', style: { color: TEAM_COLORS[u.team] } }, k.icon),
-        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
+        h('span', { class: 'sym big', style: { color: sideColor(u) } }, k.icon),
+        h('div', null, h('div', { class: 'unit-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))), h('div', { class: 'muted small' }, `vehicle · ${k.air ? 'flies' : 'drives'}`)),
         h('div', { class: 'hpbox' }, hpBar(u.health, true), h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP`)),
       ),
       h('div', { class: 'small stats' }, `${speedNote(u)} · top speed ${u.wear ? `${Math.round(handling(u).kmh)} km/h, worn from ${k.kmh}` : `${k.kmh} km/h (${formatMeters(vehicleSpeed(k))} a round)`} · ${k.seats} seats · armour ${k.armour}`),
@@ -709,7 +711,7 @@ export class BattleScreen implements Scene {
     if (stack && stack.members.length > 1) {
       clear(tip).append(
         h('div', { class: 'tip-name' }, `${stack.members.length} units here`),
-        ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: TEAM_COLORS[m.u.team] } }, '● '), m.u.name)),
+        ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: sideColor(m.u) } }, '● '), m.u.name)),
         h('div', { class: 'hint' }, 'Click to zoom in'),
       );
       place();
@@ -794,7 +796,7 @@ export class BattleScreen implements Scene {
     const st = unitStats(u);
     const mine = u.team === 0;
     const lines: (HTMLElement | string)[] = [
-      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}` }, SIDE_NAMES[u.team])),
+      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))),
       h('div', { class: 'small' }, `${formatNum(hpOf(u))} / ${formatNum(st.maxHp)} HP · ${unitSummary(u)}`),
     ];
     if (u.kind === 'vehicle') {

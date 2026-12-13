@@ -1480,7 +1480,9 @@ export function applyOrgJobEffects(c: Campaign, rng: Rng, s: ThreatSighting): vo
   const wing = wingForFaction(c, s.factionId);
   if (!wing || wing.status === 'broken') return;
   if (org.signatureGear && rng.chance(0.55)) {
-    attachSignatureGear(rng, s.threat.members, org.signatureGear);
+    // At a turf war, not the rival gang.
+    const rivals = new Set(s.rival?.ids);
+    attachSignatureGear(rng, s.threat.members.filter((m) => !rivals.has(m.id)), org.signatureGear);
   }
   if (hasTrait(org, 'pockets') && rng.chance(0.35)) {
     addOrgPros(rng, s.threat.members, 1);

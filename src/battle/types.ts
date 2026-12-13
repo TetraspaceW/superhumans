@@ -31,6 +31,11 @@ export interface Unit {
   id: string;
   name: string;
   team: Side;
+  /**
+   * At a turf war the villains are two rival crews, 0 and 1: they take their turns together, but they're out to get
+   * each other as well as the heroes. Minions, turrets and vehicles are in their owner's or driver's crew.
+   */
+  crew?: number;
   kind: UnitKind;
   heroId?: string;
   /** Minions and turrets belong to the unit that created them. */
@@ -108,6 +113,8 @@ export interface Scene {
   alerted: boolean;
   /** The vehicle they're breaking into, if that's the job, with the civilians locked inside. */
   prize?: string;
+  /** At a turf war, what each crew is called: "Iron Teeth". Until they notice the heroes, the job is each other. */
+  crews?: string[];
 }
 
 export interface Battle {

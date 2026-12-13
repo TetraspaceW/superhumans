@@ -11,7 +11,7 @@ import type { ActionDef, Battle, P, Status, Unit } from '../battle/types';
 import { DamageLayer } from '../render/damage';
 import { FieldLayer } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo } from '../render/mapview';
-import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, outlinedText, type VehicleStyle } from '../render/tokens';
+import { CIVILIAN_FILL, RIVAL_COLOR, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, outlinedText, type VehicleStyle } from '../render/tokens';
 import { buildingsInRect, type Building } from '../world/city';
 import type { Display, Playback } from './battlePlayback';
 import type { Previews } from './battlePreviews';
@@ -20,6 +20,8 @@ import type { Previews } from './battlePreviews';
 export const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
 /** A unit's colour: its main power's element, or plain grey for a civilian. */
 export const unitColor = (u: Unit): string => (u.powers.length ? ELEMENT_INFO[primaryPower(u).element].color : CIVILIAN_FILL);
+/** The colour of `u`'s side, or at a turf war of their crew. */
+export const sideColor = (u: Unit): string => (u.crew === 1 ? RIVAL_COLOR : TEAM_COLORS[u.team]);
 
 const TEAM_TINTS = ['rgba(77,163,255,0.16)', 'rgba(255,77,94,0.16)', 'rgba(242,211,107,0.12)'];
 
@@ -147,7 +149,7 @@ export class Board {
       drawToken(ctx, sx, sy, {
         r,
         fill: unitColor(u),
-        ring: TEAM_COLORS[u.team],
+        ring: sideColor(u),
         symbol: classSymbol(u),
         square: u.kind === 'turret',
         dashed: d.hidden,
@@ -214,7 +216,7 @@ export class Board {
   private vehicleStyle(u: Unit, d: Display): VehicleStyle {
     const k = vehicleKind(u);
     const mpp = this.view.cam.mpp;
-    return { shape: k.shape, len: k.length / mpp, wid: k.width / mpp, angle: d.facing ?? 0, ring: TEAM_COLORS[u.team] };
+    return { shape: k.shape, len: k.length / mpp, wid: k.width / mpp, angle: d.facing ?? 0, ring: sideColor(u) };
   }
 
   /** Vehicles go under everyone's tokens: wrecks where they were wrecked, the rest with a badge for who's inside. */
