@@ -38,6 +38,8 @@ export interface ThreatSighting {
   found: boolean;
   /** The gang behind the job, if any. */
   factionId?: string;
+  /** A turf war: the gang they're fighting, and which of the members are in that crew rather than this one. */
+  rival?: { factionId?: string; ids: string[] };
   /** What they're up to, for the news if they get away with it. */
   crime?: string;
   /** Which of the CRIMES it is, so the fight starts at the scene. Missing on jobs from older saves. */
