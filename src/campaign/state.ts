@@ -6,6 +6,7 @@ import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
 import type { Power } from '../core/powers';
 import { VEHICLES, type VehicleModel } from '../core/vehicles';
+import type { Ride } from '../battle/rules';
 import {
   arcRecruitTier, arcThreatTier, initArc, isInvestigating, orgSignatureMultiplier, tickArc,
   type ArcState,
@@ -63,16 +64,8 @@ export interface Hire {
   expires: number;
 }
 
-/** A vehicle in the garage. */
-export interface OwnedVehicle {
-  id: string;
-  model: VehicleModel;
-  name: string;
-  /** Fraction of its HP left after the last fight. Missing means good as new. */
-  health?: number;
-  /** How shot up its engine, tyres and steering still are, slowing it down. Missing means it runs like new. */
-  wear?: number;
-}
+/** A vehicle in the garage: what the squad rides to a fight in. */
+export type OwnedVehicle = Ride;
 
 export interface Campaign {
   version: 2;

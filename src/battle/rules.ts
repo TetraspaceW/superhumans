@@ -2436,15 +2436,15 @@ export interface SceneSetup {
   vehicle?: VehicleModel;
 }
 
-/** A vehicle the squad brings along. */
+/** A vehicle the squad brings along: one from the garage (see OwnedVehicle). */
 export interface Ride {
   /** The garage's id for it. */
   id: string;
   model: VehicleModel;
   name: string;
-  /** Damage it still has from earlier fights, as a fraction of its HP left. */
+  /** Fraction of its HP left after the last fight. Missing means good as new. */
   health?: number;
-  /** How shot up it still is. */
+  /** How shot up its engine, tyres and steering still are, slowing it down. Missing means it runs like new. */
   wear?: number;
 }
 
