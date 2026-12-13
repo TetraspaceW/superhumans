@@ -5,7 +5,7 @@ import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, fieldsAt } from '../battle/fields';
 import {
-  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, beginTurn, blurOf, board, boardError, canBreakWalls, classSymbol,
+  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, beginTurn, blurOf, board, boardError, canBreakWalls, capital, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hardest, hpOf, moveBudget, moveUnit,
   driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, routeTo, running, setAvoidWalls, speedOf, theVehicle, unitStats, vehicleKind, vehicleOf,
   layoutRange,
@@ -35,7 +35,6 @@ const STATUS_NAMES: Record<Status['kind'], string> = {
 };
 
 const SIDE_NAMES = ['yours', 'enemy', 'civilian'];
-const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 /**
  * A battle, played on the map: your orders (by pointer, keyboard and HUD), the turns going round, and the HUD that

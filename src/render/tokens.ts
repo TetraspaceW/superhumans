@@ -19,6 +19,40 @@ function drawHpBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.fillRect(x - w / 2, y, w * Math.max(0, Math.min(1, hp)), 4);
 }
 
+/** How far through its pulse whatever is selected is, 0..1, and the white it's picked out in then. */
+const selectPulse = (now = 0): number => 0.5 + 0.5 * Math.sin(now / 220);
+const selectStroke = (pulse: number): string => `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
+
+/** The pulsing ring round a selected token or marker, `R` out from (x, y) at its smallest. */
+function selectionRing(ctx: CanvasRenderingContext2D, x: number, y: number, R: number, now?: number): void {
+  const pulse = selectPulse(now);
+  ctx.strokeStyle = selectStroke(pulse);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, R + pulse * 2, 0, Math.PI * 2);
+  ctx.stroke();
+  pulseArea(ctx, x, y, R + 3);
+}
+
+/** Text with a dark outline, to read over anything on the map. The font and alignment are up to the caller. */
+export function outlinedText(
+  ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fill: string, outline = 'rgba(0,0,0,0.8)', width = 3,
+): void {
+  ctx.lineWidth = width;
+  ctx.strokeStyle = outline;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+/** A name under a token, a stack or a vehicle, its top at `y`. */
+function nameLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fill = '#e8eef7'): void {
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  outlinedText(ctx, text, x, y, fill);
+}
+
 export interface TokenStyle {
   r: number;
   fill: string;
@@ -42,15 +76,7 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.save();
   ctx.globalAlpha = s.alpha ?? 1;
   const r = s.r;
-  if (s.selected) {
-    const pulse = 0.5 + 0.5 * Math.sin((s.now ?? 0) / 220);
-    ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, r + 6 + pulse * 2, 0, Math.PI * 2);
-    ctx.stroke();
-    pulseArea(ctx, x, y, r + 9);
-  }
+  if (s.selected) selectionRing(ctx, x, y, r + 6, s.now);
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 8;
   ctx.fillStyle = '#141820';
@@ -69,14 +95,10 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
   shape(ctx, x, y, r * 0.9, s.square);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = '#fff';
   ctx.font = `700 ${Math.round(r * 0.95)}px "DejaVu Sans", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(0,0,0,0.65)';
-  ctx.strokeText(s.symbol, x, y + 1);
-  ctx.fillText(s.symbol, x, y + 1);
+  outlinedText(ctx, s.symbol, x, y + 1, '#fff', 'rgba(0,0,0,0.65)');
   if (s.dim) {
     ctx.fillStyle = 'rgba(10,12,16,0.45)';
     shape(ctx, x, y, r, s.square);
@@ -106,15 +128,7 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
     drawHpBar(ctx, x, by, Math.max(24, r * 2), s.hp);
     by += 8;
   }
-  if (s.label) {
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.textBaseline = 'top';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-    ctx.strokeText(s.label, x, by);
-    ctx.fillStyle = '#e8eef7';
-    ctx.fillText(s.label, x, by);
-  }
+  if (s.label) nameLabel(ctx, s.label, x, by);
   if (s.badge) {
     ctx.font = '700 10px system-ui, sans-serif';
     const w = ctx.measureText(s.badge).width + 8;
@@ -133,21 +147,8 @@ export function drawStack(ctx: CanvasRenderingContext2D, x: number, y: number, c
   const r = 17;
   ctx.save();
   if (selectedName) {
-    const pulse = 0.5 + 0.5 * Math.sin(now / 220);
-    ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, r + 6 + pulse * 2, 0, Math.PI * 2);
-    ctx.stroke();
-    pulseArea(ctx, x, y, r + 9);
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-    ctx.strokeText(`${selectedName} +${n - 1}`, x, y + r + 8);
-    ctx.fillStyle = '#e8eef7';
-    ctx.fillText(`${selectedName} +${n - 1}`, x, y + r + 8);
+    selectionRing(ctx, x, y, r + 6, now);
+    nameLabel(ctx, `${selectedName} +${n - 1}`, x, y + r + 8);
   }
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 8;
@@ -351,16 +352,7 @@ export function drawVehicle(ctx: CanvasRenderingContext2D, x: number, y: number,
     drawHpBar(ctx, x, by, Math.max(28, Math.min(80, s.len)), s.hp);
     by += 8;
   }
-  if (s.label) {
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-    ctx.strokeText(s.label, x, by);
-    ctx.fillStyle = s.wreck ? '#a9a39b' : '#e8eef7';
-    ctx.fillText(s.label, x, by);
-  }
+  if (s.label) nameLabel(ctx, s.label, x, by, s.wreck ? '#a9a39b' : '#e8eef7');
   if (s.riders) {
     const k = Math.min(half, 40) * 0.75 + 4;
     ctx.fillStyle = 'rgba(0,0,0,0.85)';
@@ -383,15 +375,7 @@ export function drawVehicle(ctx: CanvasRenderingContext2D, x: number, y: number,
 function drawMarker(ctx: CanvasRenderingContext2D, x: number, y: number, s: VehicleStyle): void {
   ctx.save();
   ctx.globalAlpha = s.alpha ?? 1;
-  if (s.selected) {
-    const pulse = 0.5 + 0.5 * Math.sin((s.now ?? 0) / 220);
-    ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, MARKER_R + 5 + pulse * 2, 0, Math.PI * 2);
-    ctx.stroke();
-    pulseArea(ctx, x, y, MARKER_R + 8);
-  }
+  if (s.selected) selectionRing(ctx, x, y, MARKER_R + 5, s.now);
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 8;
   ctx.fillStyle = '#141820';
@@ -437,9 +421,9 @@ function drawBody(ctx: CanvasRenderingContext2D, x: number, y: number, s: Vehicl
   ctx.translate(x, y);
   ctx.rotate(s.angle);
   if (s.selected) {
-    const pulse = 0.5 + 0.5 * Math.sin((s.now ?? 0) / 220);
+    const pulse = selectPulse(s.now);
     vehiclePath(ctx, s.shape, L, W);
-    ctx.strokeStyle = `rgba(255,255,255,${0.45 + 0.4 * pulse})`;
+    ctx.strokeStyle = selectStroke(pulse);
     ctx.lineWidth = 7 + pulse * 2;
     ctx.stroke();
     pulseArea(ctx, 0, 0, Math.hypot(L, W) / 2 + 6);

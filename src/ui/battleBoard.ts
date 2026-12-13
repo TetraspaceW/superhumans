@@ -3,7 +3,7 @@ import { blastRange, formatMeters } from '../core/scale';
 import { STOPPED } from '../battle/drive';
 import { FIELD_INFO, FIELD_OF } from '../battle/fields';
 import {
-  EXIT_STEP, airborne, canBreakWalls, classSymbol, kmh, layoutRange, moveBudget, moveProfile, primaryPower, riders, speedOf, unitById, unknownRuns,
+  EXIT_STEP, airborne, canBreakWalls, capital, classSymbol, kmh, layoutRange, moveBudget, moveProfile, primaryPower, riders, speedOf, unitById, unknownRuns,
   vehicleKind, vehicleOf,
 } from '../battle/rules';
 import type { Blip } from '../battle/rules';
@@ -11,7 +11,7 @@ import type { ActionDef, Battle, P, Status, Unit } from '../battle/types';
 import { DamageLayer } from '../render/damage';
 import { FieldLayer } from '../render/fields';
 import { strokeClippedRect, type MapView, type PointerInfo } from '../render/mapview';
-import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, type VehicleStyle } from '../render/tokens';
+import { CIVILIAN_FILL, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, outlinedText, type VehicleStyle } from '../render/tokens';
 import { buildingsInRect, type Building } from '../world/city';
 import type { Display, Playback } from './battlePlayback';
 import type { Previews } from './battlePreviews';
@@ -22,7 +22,6 @@ export const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
 export const unitColor = (u: Unit): string => (u.powers.length ? ELEMENT_INFO[primaryPower(u).element].color : CIVILIAN_FILL);
 
 const TEAM_TINTS = ['rgba(77,163,255,0.16)', 'rgba(255,77,94,0.16)', 'rgba(242,211,107,0.12)'];
-const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 interface Placed {
   u: Unit;
@@ -266,16 +265,12 @@ export class Board {
     ctx.font = `600 ${half >= 14 ? 14 : 12}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
     const mark = s.people > 1 ? `?×${s.people}` : '?';
     // Its mark stays in view, in whatever part of the square is.
     const keep = (c: number, lo: number, hi: number, pad: number) => (half > pad ? Math.max(c - half + pad, Math.min(c + half - pad, Math.max(lo, Math.min(hi, c)))) : c);
     const mx = keep(cx, 30, cam.w - 30, 20);
     const my = keep(cy, 70, cam.h - 30, 12);
-    ctx.strokeText(mark, mx, my);
-    ctx.fillStyle = '#ffb0b8';
-    ctx.fillText(mark, mx, my);
+    outlinedText(ctx, mark, mx, my, '#ffb0b8');
     ctx.restore();
   }
 
@@ -362,13 +357,7 @@ export class Board {
       ctx.font = '600 12px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-      const lx = Math.max(6, Math.min(x0, (x0 + x1) / 2 - 30));
-      const ly = Math.max(16, y0 - 4);
-      ctx.strokeText(label, lx, ly);
-      ctx.fillStyle = '#ffb0b8';
-      ctx.fillText(label, lx, ly);
+      outlinedText(ctx, label, Math.max(6, Math.min(x0, (x0 + x1) / 2 - 30)), Math.max(16, y0 - 4), '#ffb0b8');
     }
     ctx.restore();
   }
@@ -460,10 +449,7 @@ export class Board {
       const breaks = m.route?.breaks.length ?? 0;
       const arrive = m.speed === undefined ? '' : Math.abs(m.speed) <= STOPPED ? ' · stops there' : ` · still doing ${kmh(m.speed)}`;
       const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}${arrive}` : m.err ?? '…';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-      ctx.strokeText(text, cam.sx(to.x) + 10, cam.sy(to.y));
-      ctx.fillText(text, cam.sx(to.x) + 10, cam.sy(to.y));
+      outlinedText(ctx, text, cam.sx(to.x) + 10, cam.sy(to.y), ok ? '#cfe6ff' : '#ff8080');
     } else if (a.kind === 'aoe') {
       const p = this.view.snap(hover.wx, hover.wy);
       const R = a.radius ?? 1;

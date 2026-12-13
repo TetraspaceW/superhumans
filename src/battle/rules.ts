@@ -1227,7 +1227,7 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         const v = p.variant ?? 'suppress';
         if (v === 'mimic' && u.mimic) break;
         out.push({
-          id: `${v}:${p.id}`, kind: v, label: `${v[0].toUpperCase()}${v.slice(1)} ${p.rating}`, power: p, rating: p.rating,
+          id: `${v}:${p.id}`, kind: v, label: `${capital(v)} ${p.rating}`, power: p, rating: p.rating,
           element: p.element, range: S.trumpRange(p.rating), target: v === 'empower' ? 'ally' : v === 'mimic' ? 'other' : 'enemy',
           desc: `${TRUMP_VARIANT_DESC[v]} Range ${S.formatMeters(S.trumpRange(p.rating))}. Strength ${v === 'suppress' ? suppressAmount(p.rating) : v === 'empower' ? empowerAmount(p.rating) : p.rating}.`,
         });
@@ -1605,7 +1605,7 @@ function knockDown(b: Battle, u: Unit, ev: BattleEvent[]): void {
   }
 }
 
-const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
+export const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 /** Everyone in a wrecked vehicle is thrown out of it, hurt by the crash, and if it was going at speed, flung. */
 function wreck(b: Battle, v: Unit, ev: BattleEvent[]): void {

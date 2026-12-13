@@ -19,7 +19,7 @@ import { FieldLayer, fieldsMove } from '../render/fields';
 import { pulseArea } from '../render/pulse';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
-import { drawToken } from '../render/tokens';
+import { drawToken, outlinedText } from '../render/tokens';
 import { heroCard, powerChip } from './cards';
 import { openCaseboard } from './caseboard';
 import { clear, h, toast } from './dom';
@@ -183,11 +183,7 @@ export class HubScreen implements Scene {
       ctx.setLineDash([]);
       const ly = y - R - 4;
       if (R < 24 || ly < -20 || ly > cam.h + 20 || x < -200 || x > cam.w + 200) continue;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(f.name, x, ly);
-      ctx.fillStyle = color;
-      ctx.fillText(f.name, x, ly);
+      outlinedText(ctx, f.name, x, ly, color, 'rgba(0,0,0,0.75)');
     }
     ctx.restore();
   }

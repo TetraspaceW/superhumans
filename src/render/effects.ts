@@ -1,6 +1,7 @@
 // Short-lived visual effects anchored in world space (metres), drawn in CSS-pixel space.
 
 import type { Camera } from './camera';
+import { outlinedText } from './tokens';
 
 export interface Effect {
   start: number;
@@ -74,21 +75,6 @@ export function beam(a: WP, b: WP, color: string, width = 5, dur = 480): Effect 
   };
 }
 
-export function trail(a: WP, b: WP, color: string, dur = 900): Effect {
-  return {
-    start: now(), dur,
-    draw(ctx, cam, t) {
-      ctx.globalAlpha = 0.7 * (1 - t);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 8]);
-      line(ctx, cam.sx(a.x), cam.sy(a.y), cam.sx(b.x), cam.sy(b.y));
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-    },
-  };
-}
-
 export function trailPath(pts: WP[], color: string, dur = 900): Effect {
   return {
     start: now(), dur,
@@ -131,11 +117,7 @@ export function floatText(p: WP, text: string, color: string, size = 18, dur = 1
       ctx.font = `800 ${size}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.strokeText(text, x, y);
-      ctx.fillStyle = color;
-      ctx.fillText(text, x, y);
+      outlinedText(ctx, text, x, y, color, 'rgba(0,0,0,0.85)', 4);
       ctx.globalAlpha = 1;
     },
   };
