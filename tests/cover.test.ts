@@ -4,13 +4,13 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { hash2 } from '../src/core/rng';
 import {
-  BLOCK, COVER_HP, Cover, FIELD, Zone, bigPark, blockZone, buildingsInBlock, coverAt, forestAt, yardEdge,
+  BLOCK, COVER_HP, COVER_SOAK, Cover, FIELD, Zone, bigPark, blockZone, buildingsInBlock, coverAt, forestAt, yardEdge,
 } from '../src/world/city';
 import { COVER_COLOR, baseColor } from '../src/world/terrain';
-import { lineOfFire, lineOfSight } from '../src/battle/nav';
+import { concealing, lineOfFire, lineOfSight } from '../src/battle/nav';
 import { actionsFor, canSee, createBattle, doAction, targetError } from '../src/battle/rules';
 import type { CityState } from '../src/battle/structures';
-import type { Battle, Unit } from '../src/battle/types';
+import type { Battle, BattleEvent, Unit } from '../src/battle/types';
 
 const SEED = 1234;
 let n = 0;
@@ -69,6 +69,21 @@ const place = (u: Unit, x: number, y: number) => {
   u.x = x;
   u.y = y;
 };
+
+/** The hit `v` took in these events. */
+const hitOn = (ev: BattleEvent[], v: Unit) => ev.find((e): e is Extract<BattleEvent, { t: 'damage' }> => e.t === 'damage' && e.id === v.id)!;
+
+/** A Gunner 12 m west of the hedgerow shooting at a Lurker 12 m east of it, whom a Spotter can see, and who can't dodge. */
+function shootThrough(rating: number) {
+  const { b, units, x, y } = setup(H('Gunner', P('Blaster', rating)), H('Lurker', P('Striker', 2)), H('Spotter', P('Striker', 2)));
+  const [u, v, w] = ['Gunner', 'Lurker', 'Spotter'].map((name) => units.find((o) => o.name === name)!);
+  place(u, x - 12, y);
+  place(v, x + 12, y);
+  place(w, x + 12, y - 5);
+  v.statuses.push({ kind: 'stun', turns: 1, value: 0 });
+  const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
+  return { b, u, v, x, y, blast };
+}
 
 describe('cover on the map', () => {
   it('is drawn exactly where it hides people', () => {
@@ -188,5 +203,56 @@ describe('cover in battle', () => {
     b.city.addHit({ x: x + 0.5, y: y + 0.5, r: 3, square: true, dmg: COVER_HP[Cover.Hedge] / 2 });
     expect(lineOfSight(b.city, a, c)).toBe(true);
     expect(lineOfSight(b.city, { x: a.x, y: y - 6 }, { x: c.x, y: y - 6 })).toBe(false);
+  });
+
+  it('soaks up a share of a shot that goes through it, and takes that as damage', () => {
+    const { b, u, v, x, y, blast } = shootThrough(3);
+    const ev = doAction(b, u, blast, { unit: v });
+    // Each metre of the hedge, nearest the Gunner first, takes its share of what's left of the shot.
+    const share = COVER_SOAK[Cover.Hedge];
+    const took = [-2, -1, 0, 1].map((dx) => b.city.damageAt(x + dx, y));
+    for (let i = 1; i < 4; i++) expect(took[i]).toBeCloseTo(took[i - 1] * (1 - share));
+    const shot = took[0] / share;
+    const hit = hitOn(ev, v);
+    expect(hit.cover).toBeCloseTo(shot * (1 - (1 - share) ** 4));
+    expect(hit.amount).toBeCloseTo(shot * (1 - share) ** 4 * (hit.crit ? 1.75 : 1));
+    expect(b.log.some((l) => l.includes('Gunner hits Lurker') && l.includes('(the hedge in the way took'))).toBe(true);
+    // It's still there, hiding them.
+    for (let dx = -2; dx <= 1; dx++) expect(b.city.coverStanding(x + dx, y)).toBe(Cover.Hedge);
+    expect(lineOfSight(b.city, u, v)).toBe(false);
+  });
+
+  it('takes its share of a shot that misses, too', () => {
+    const { b, u, v, x, y, blast } = shootThrough(3);
+    b.rng.chance = () => true;
+    const ev = doAction(b, u, blast, { unit: v });
+    expect(hitOn(ev, v).dodged).toBe(true);
+    expect(b.city.damageAt(x - 2, y)).toBeCloseTo(COVER_SOAK[Cover.Hedge] * 10 ** 1.5 * blast.mult!);
+    expect(b.log.some((l) => l.includes("dodges Gunner's") && l.includes('(the hedge in the way took'))).toBe(true);
+  });
+
+  it('gives way to a shot with more behind it than it can take, opening the sight line', () => {
+    const { b, u, v, x, y, blast } = shootThrough(6);
+    expect(lineOfSight(b.city, u, v)).toBe(false);
+    const ev = doAction(b, u, blast, { unit: v });
+    expect(hitOn(ev, v).cover).toBeCloseTo(4 * COVER_HP[Cover.Hedge]);
+    for (let dx = -2; dx <= 1; dx++) {
+      expect(b.city.coverStanding(x + dx, y)).toBe(Cover.None);
+      // Just along the shot's line.
+      expect(b.city.coverStanding(x + dx, y - 1)).toBe(Cover.Hedge);
+    }
+    expect(lineOfSight(b.city, u, v)).toBe(true);
+  });
+
+  it("over the head of someone shooting at an aircraft, it's in the way of the shot as well as the sight line", () => {
+    const { b } = setup(H('Gunner', P('Blaster', 3)), H('Lurker', P('Striker', 2)));
+    const [bx, by] = findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Core && bigPark(...mid(bx, by), SEED));
+    let tree: { x: number; y: number } | null = null;
+    for (let y = by * BLOCK; y < by * BLOCK + BLOCK && !tree; y++) {
+      for (let x = bx * BLOCK; x < bx * BLOCK + BLOCK && !tree; x++) if (b.city.cover(x, y) === Cover.Tree) tree = { x, y };
+    }
+    const sky = { x: tree!.x + 40, y: tree!.y + 30 };
+    expect(concealing(b.city, tree!, sky, true)).toEqual([tree]);
+    expect(concealing(b.city, { x: tree!.x - 40, y: tree!.y }, sky, true)).toEqual([]);
   });
 });
