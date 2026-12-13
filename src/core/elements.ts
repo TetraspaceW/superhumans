@@ -118,5 +118,3 @@ export const ELEMENT_INFO: Record<Element, ElementInfo> = {
     },
   },
 };
-
-export const elementLabel = (e: Element): string => `${ELEMENT_INFO[e].trigram} ${e} ${ELEMENT_INFO[e].en}`;
