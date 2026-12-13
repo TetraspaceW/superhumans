@@ -7,6 +7,7 @@ import {
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, P, Unit } from '../battle/types';
 import type { MapView, PointerInfo } from '../render/mapview';
+import { strings } from '../i18n';
 
 /**
  * Walkers who can move further than this get no reach image (flooding it would
@@ -80,7 +81,7 @@ export class Previews {
     if (u.kind === 'vehicle') {
       // Only as far, and as sharply, as how it's going now allows; and it ends up going however fast it does.
       const drive = riders(this.b, u).length ? (routeTo(this.b, u, dest, this.arrival) as DriveRoute | null) : null;
-      const err = drive ? null : riders(this.b, u).length ? "Can't get there this round" : 'Nobody aboard to drive it';
+      const err = drive ? null : riders(this.b, u).length ? strings.hud.cantGetThere : strings.hud.nobodyAboard;
       this.moveCache = { key, dest: drive?.at ?? dest, route: drive, err, facing: drive?.end.h, speed: drive?.end.v };
       return this.moveCache;
     }
@@ -96,7 +97,7 @@ export class Previews {
     let route: PathResult | null = null;
     if (!err) {
       route = routeTo(this.b, u, dest);
-      if (!route) err = u.avoidWalls && canBreakWalls(u) ? 'No route around walls (press B to smash)' : 'No route this turn';
+      if (!route) err = u.avoidWalls && canBreakWalls(u) ? strings.hud.noRouteWalls : strings.hud.noRoute;
     }
     this.moveCache = { key, dest, route, err };
     return this.moveCache;
@@ -137,7 +138,7 @@ export class Previews {
     if (this.hintCache?.key !== key) {
       const options = attacksOn(this.b, u, t, true);
       const sheltered = sheltering(this.b, t);
-      this.hintCache = { key, text: options.length ? `Click: ${options.map((a) => a.label).join(' / ')}` : `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}` };
+      this.hintCache = { key, text: options.length ? strings.hud.attacks(options.map((a) => a.label)) : strings.hud.unreachable(sheltered) };
     }
     return this.hintCache.text;
   }

@@ -2,6 +2,7 @@
 // derived from a rating through these functions, which is why a Mover 2 and a
 // Mover 10 differ by four orders of magnitude and the map needs a zoomable grid.
 
+
 /** Geometric interpolation: rating 0 → at0, rating 10 → at10. */
 export const geo = (s: number, at0: number, at10: number): number => at0 * Math.pow(at10 / at0, s / 10);
 
@@ -30,38 +31,21 @@ export const craterRadius = (s: number): number => (s < 4 ? 0 : 0.4 * Math.pow(1
 
 export const REGION_HALF = 50_000; // the playable region is 100 km × 100 km
 
+/** A grid level. What it's called is strings.gridLevels[level]. */
 export interface GridLevel {
   level: number;
   size: number; // metres per cell
-  name: string;
 }
 
 export const GRID_LEVELS: GridLevel[] = [
-  { level: 0, size: 1, name: "Arm's reach" },
-  { level: 1, size: 10, name: 'Street' },
-  { level: 2, size: 100, name: 'Block' },
-  { level: 3, size: 1_000, name: 'District' },
-  { level: 4, size: 10_000, name: 'City' },
-  { level: 5, size: 100_000, name: 'Region' },
+  { level: 0, size: 1 },
+  { level: 1, size: 10 },
+  { level: 2, size: 100 },
+  { level: 3, size: 1_000 },
+  { level: 4, size: 10_000 },
+  { level: 5, size: 100_000 },
 ];
 
-export function formatMeters(m: number): string {
-  const a = Math.abs(m);
-  if (a >= 10_000) return `${Math.round(m / 1000)} km`;
-  if (a >= 1_000) return `${(m / 1000).toFixed(1).replace(/\.0$/, '')} km`;
-  if (a >= 10) return `${Math.round(m)} m`;
-  if (a >= 1) return `${m.toFixed(1).replace(/\.0$/, '')} m`;
-  return `${Math.round(m * 100)} cm`;
-}
-
-export function formatNum(n: number): string {
-  const a = Math.abs(n);
-  if (a >= 1e9) return `${(n / 1e9).toFixed(a >= 1e10 ? 0 : 1)}B`;
-  if (a >= 1e6) return `${(n / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
-  if (a >= 1e4) return `${Math.round(n / 1e3)}k`;
-  if (a >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
-  return `${Math.round(n)}`;
-}
 
 /** Chebyshev distance: the grid metric (diagonal steps cost the same as straight). */
 export const cheb = (ax: number, ay: number, bx: number, by: number): number =>

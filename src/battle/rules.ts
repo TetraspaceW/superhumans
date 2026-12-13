@@ -1,11 +1,13 @@
-import { CLASSES, CLASS_INFO, TRUMP_VARIANT_DESC, powerTitle, type Power, type PowerClass } from '../core/powers';
+import { CLASSES, CLASS_INFO, gearName, powerTitle, type Power, type PowerClass } from '../core/powers';
 import { ELEMENT_INFO, type Element } from '../core/elements';
 import { clamp, makeRng } from '../core/rng';
+import { formatMeters, formatNum } from '../core/format';
 import * as S from '../core/scale';
+import { strings } from '../i18n';
 import type { Hero } from '../core/generate';
 import { VEHICLES, vehicleSpeed, type VehicleKind, type VehicleModel } from '../core/vehicles';
 import { COAST, STOPPED, Terrain, pathTo, poseAt, reachOf, rideOn, slackAt, stoppingDistance, type Pose, type Reach } from './drive';
-import { COVER_HP, COVER_NAME, Part, buildingsInRect, onRing, onStreet, partAt, planOf, roomAt, type Building } from '../world/city';
+import { COVER_HP, Part, buildingsInRect, onRing, onStreet, partAt, planOf, roomAt, type Building } from '../world/city';
 import { FIELD_INFO, FIELD_OF, SHAKE_MULT, blockedAt, cragSize, fieldsAt, riftCracks, type Field } from './fields';
 import {
   castFlight, concealing, findPath, flood, lineClear, lineOfFire, lineOfSight, reachable, skyClear, walkPath, type Flood, type MoveProfile,
@@ -287,14 +289,14 @@ const vehicleAt = (p: P): Unit | null => ((p as Unit).kind === 'vehicle' ? (p as
  */
 function parkError(b: Battle, v: Unit, x: number, y: number, facing: number, speed = speedOf(v)): string | null {
   const k = vehicleKind(v);
-  if (k.air && Math.abs(speed) > STOPPED) return inBounds(x, y) ? null : 'Out of bounds';
+  if (k.air && Math.abs(speed) > STOPPED) return inBounds(x, y) ? null : strings.battle.outOfBounds;
   const cells = bodyCells(k, facing);
   for (const c of cells) {
     const cx = x + c.x;
     const cy = y + c.y;
-    if (!inBounds(cx, cy)) return 'Out of bounds';
-    if (b.city.cell(cx, cy).kind !== 'open') return `No room for ${theVehicle(v)}`;
-    if (!k.air && b.city.isWater(cx, cy)) return 'Water';
+    if (!inBounds(cx, cy)) return strings.battle.outOfBounds;
+    if (b.city.cell(cx, cy).kind !== 'open') return strings.battle.noRoom(theVehicle(v));
+    if (!k.air && b.city.isWater(cx, cy)) return strings.battle.water;
     const rough = b.city.ground.length ? blockedAt(b.city.ground, cx, cy) : null;
     if (rough) return rough;
   }
@@ -305,11 +307,11 @@ function parkError(b: Battle, v: Unit, x: number, y: number, facing: number, spe
     if (o === v || o.aboard) continue;
     if (o.kind === 'vehicle') {
       if (o.safe || S.cheb(x, y, o.x, o.y) > reach + bodyReach(o)) continue;
-      if (cells.some((c) => covers(o, x + c.x, y + c.y))) return 'Occupied';
+      if (cells.some((c) => covers(o, x + c.x, y + c.y))) return strings.battle.occupied;
     } else if (!o.down) {
       const dx = o.x - x;
       const dy = o.y - y;
-      if (Math.abs(dx * Math.cos(facing) + dy * Math.sin(facing)) <= hl && Math.abs(dy * Math.cos(facing) - dx * Math.sin(facing)) <= hw) return 'Occupied';
+      if (Math.abs(dx * Math.cos(facing) + dy * Math.sin(facing)) <= hl && Math.abs(dy * Math.cos(facing) - dx * Math.sin(facing)) <= hw) return strings.battle.occupied;
     }
   }
   return null;
@@ -329,7 +331,7 @@ function aloft(b: Battle, p: P): boolean {
   return !!v && airborne(v);
 }
 /** "54 km/h" */
-export const kmh = (v: number): string => `${Math.round(Math.abs(v) * 3.6)} km/h`;
+export const kmh = (v: number): string => strings.units.kmh(Math.round(Math.abs(v) * 3.6));
 /** Slower than this you can step into or out of a vehicle. Any faster and you'd have to jump. */
 export const SAFE_EXIT = 3;
 /** Damage per (m/s)² to anyone thrown from a vehicle, to a vehicle that runs into something, and to anyone strapped in it. */
@@ -632,7 +634,7 @@ function carryOn(b: Battle, v: Unit, ev: BattleEvent[]): void {
   v.speed = speed;
   v.moveLeft = 0;
   if (falls) {
-    log(b, ev, `With nobody flying it, ${theVehicle(v)} comes down.`, v.id);
+    log(b, ev, strings.battle.comesDown(theVehicle(v)), v.id);
     b.actor = undefined;
     structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: bodyReach(v), square: false, dmg: CRASH_HURT * k.mass * was * was });
     v.health = 0;
@@ -644,14 +646,14 @@ function carryOn(b: Battle, v: Unit, ev: BattleEvent[]): void {
     const ahead = { x: Math.floor(ride.pose.x + Math.cos(ride.pose.h) * 1.5), y: Math.floor(ride.pose.y + Math.sin(ride.pose.h) * 1.5) };
     crash(b, v, ride.hit, ev, ahead);
   } else if (!crew.length) {
-    log(b, ev, `${capital(theVehicle(v))} rolls on with nobody at the wheel.`, v.id);
+    log(b, ev, strings.battle.rollsOn(theVehicle(v)), v.id);
   }
 }
 
 /** It runs into something at `speed`: it and whatever it hit take the brunt, and everyone strapped in is shaken up. */
 function crash(b: Battle, v: Unit, speed: number, ev: BattleEvent[], at: P): void {
   const k = vehicleKind(v);
-  log(b, ev, `${capital(theVehicle(v))} crashes at ${kmh(speed)}!`, v.id);
+  log(b, ev, strings.battle.crashes(theVehicle(v), kmh(speed)), v.id);
   b.actor = sideOf(v);
   structural(b, ev, { x: at.x + 0.5, y: at.y + 0.5, r: 1.5, square: false, dmg: CRASH_HURT * k.mass * speed * speed });
   for (const r of riders(b, v)) applyDamage(b, r, BELTED_HURT * speed * speed, ev);
@@ -687,7 +689,7 @@ export const runningAt = (wear = 0): number => 1 - 0.6 * wear;
 /** Its top speed now, as a share of what it was new. */
 export const running = (v: Unit): number => runningAt(v.wear);
 /** "the car": what the battle log calls a vehicle. */
-export const theVehicle = (v: Unit): string => `the ${vehicleKind(v).noun}`;
+export const theVehicle = (v: Unit): string => strings.battle.theVehicle(vehicleKind(v).noun);
 /** Who's riding in `v`. */
 export const riders = (b: Battle, v: Unit): Unit[] => b.units.filter((u) => u.aboard === v.id && !u.down);
 const seatsLeft = (b: Battle, v: Unit): number => vehicleKind(v).seats - riders(b, v).length;
@@ -719,13 +721,13 @@ function setPos(b: Battle, u: Unit, p: P): void {
 
 /** Can `u` end a move at (x, y)? Returns an error message or null. */
 export function standError(b: Battle, u: Unit, x: number, y: number): string | null {
-  if (!inBounds(x, y)) return 'Out of bounds';
+  if (!inBounds(x, y)) return strings.battle.outOfBounds;
   if (u.kind === 'vehicle') return parkError(b, u, x, y, u.facing ?? 0, speedOf(u));
   const o = occupant(b, x, y);
-  if (o && o !== u) return 'Occupied';
+  if (o && o !== u) return strings.battle.occupied;
   const kind = b.city.cell(x, y).kind;
-  if (kind === 'wall') return 'Wall';
-  if (kind === 'open' && b.city.isWater(x, y) && !unitStats(u).aquatic) return 'Water — needs a Mover or a 水/澤 power';
+  if (kind === 'wall') return strings.battle.wall;
+  if (kind === 'open' && b.city.isWater(x, y) && !unitStats(u).aquatic) return strings.battle.waterNeedsPower;
   return b.city.ground.length ? blockedAt(b.city.ground, x, y) : null;
 }
 
@@ -1124,7 +1126,7 @@ export function updateSightings(b: Battle, ev?: BattleEvent[]): void {
 function raiseAlarm(b: Battle, ev?: BattleEvent[]): void {
   if (!b.scene || b.scene.alerted) return;
   b.scene.alerted = true;
-  const text = "The villains know you're here.";
+  const text = strings.battle.alarm;
   if (ev) log(b, ev, text);
   else b.log.push(text);
 }
@@ -1136,10 +1138,6 @@ export const onTheJob = (b: Battle, u: Unit): boolean => u.team === 1 && !!b.sce
 export const goesAfter = (b: Battle, a: Unit, o: Unit): boolean => isFoe(a, o) && (o.team === a.team || !onTheJob(b, a));
 
 // ------------------------------------------------------------------ actions
-
-const ATTACK_VERBS: Partial<Record<PowerClass, string>> = {
-  Brute: 'Smash', Striker: 'Strike', Blaster: 'Blast', Shaker: 'Shake',
-};
 
 export const minionCap = (rating: number): number => 1 + Math.floor(rating / 3);
 const turretCap = (rating: number): number => 1 + Math.floor(rating / 5);
@@ -1153,15 +1151,15 @@ const minionsOf = (b: Battle, u: Unit, p: Power): Unit[] => ownedBy(b, u, 'minio
 function turretFor(b: Battle, u: Unit, p: Power, at: P, probe = false): Unit {
   return newUnit(b, {
     id: probe ? 'probe' : undefined,
-    name: `${u.name}'s turret`, team: u.team, crew: u.crew, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
-    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: 'Automated gun platform.' }],
+    name: strings.battle.turret(u.name), team: u.team, crew: u.crew, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
+    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: strings.battle.turretPower }],
   });
 }
 
 /** Why `u` can't set a turret from Tinker power `p` down at (x, y), wherever they stand, or null if it can. */
 export function turretSpotError(b: Battle, u: Unit, p: Power, x: number, y: number): string | null {
   const err = standError(b, turretFor(b, u, p, { x, y }, true), x, y);
-  return err?.startsWith('Water') ? 'Water' : err;
+  return err === strings.battle.waterNeedsPower ? strings.battle.water : err;
 }
 
 /** The nearest spot to (x, y), within `maxR`, where `u` could set down a turret from Tinker power `p`. */
@@ -1169,7 +1167,7 @@ export const turretSpotNear = (b: Battle, u: Unit, p: Power, x: number, y: numbe
   findStandable(b, turretFor(b, u, p, { x, y }, true), x, y, maxR);
 
 const effectLine = (e: Element, chance: number): string =>
-  `${ELEMENT_INFO[e].effectName} (${Math.round(chance * 100)}%): ${ELEMENT_INFO[e].effectDesc}`;
+  strings.actions.effect(strings.elements[e].effectName, Math.round(chance * 100), strings.elements[e].effectDesc);
 
 export function actionsFor(b: Battle, u: Unit): ActionDef[] {
   if (u.kind === 'vehicle') return [];
@@ -1177,11 +1175,12 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
   const st = unitStats(u);
   const out: ActionDef[] = [];
   // Weapons go by their name; armour just hits harder.
-  const label = (p: Power): string => `${p.gear && p.cls !== 'Brute' ? p.gear : ATTACK_VERBS[p.cls]} ${p.rating}`;
+  const { actions } = strings;
+  const label = (p: Power): string => actions.label(p.gear && p.cls !== 'Brute' ? gearName(p.gear) : actions.verbs[p.cls]!, p.rating);
   const melee = (p: Power, mult: number, proc: number): ActionDef => ({
     id: `melee:${p.id}`, kind: 'melee', label: label(p), power: p, rating: p.rating,
     element: p.element, range: 1, mult, proc, target: 'enemy',
-    desc: `Melee hit for ~${S.formatNum(S.damageFor(p.rating) * mult)}. ${effectLine(p.element, proc)}`,
+    desc: actions.melee(formatNum(S.damageFor(p.rating) * mult), effectLine(p.element, proc)),
   });
   for (const p of ps) {
     switch (p.cls) {
@@ -1195,16 +1194,16 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         out.push({
           id: `ranged:${p.id}`, kind: 'ranged', label: label(p), power: p, rating: p.rating, element: p.element,
           range: S.blastRange(p.rating), mult: 0.8, proc: 0.35, target: 'enemy',
-          desc: `Ranged hit for ~${S.formatNum(S.damageFor(p.rating) * 0.8)} up to ${S.formatMeters(S.blastRange(p.rating))}. ${effectLine(p.element, 0.35)}`,
+          desc: actions.ranged(formatNum(S.damageFor(p.rating) * 0.8), formatMeters(S.blastRange(p.rating)), effectLine(p.element, 0.35)),
         });
         break;
       case 'Shaker': {
         const field = FIELD_INFO[FIELD_OF[p.element]];
-        const lasts = field.turns ? `for ${field.turns(p.rating)} turns` : 'for good';
+        const lasts = field.turns ? actions.forTurns(field.turns(p.rating)) : actions.forGood;
         out.push({
           id: `aoe:${p.id}`, kind: 'aoe', label: label(p), power: p, rating: p.rating, element: p.element,
           range: S.shakeRange(p.rating), radius: S.shakeRadius(p.rating), mult: SHAKE_MULT, proc: 0.25, target: 'point',
-          desc: `Hits everyone within ${S.formatMeters(S.shakeRadius(p.rating))} of a point up to ${S.formatMeters(S.shakeRange(p.rating))} away for ~${S.formatNum(S.damageFor(p.rating) * SHAKE_MULT)}, and changes the ground there ${lasts}. ${field.rules} ${effectLine(p.element, 0.25)}`,
+          desc: actions.shake(formatMeters(S.shakeRadius(p.rating)), formatMeters(S.shakeRange(p.rating)), formatNum(S.damageFor(p.rating) * SHAKE_MULT), lasts, field.rules, effectLine(p.element, 0.25)),
         });
         break;
       }
@@ -1212,13 +1211,11 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         const have = minionsOf(b, u, p).length;
         if (have < minionCap(p.rating)) {
           const n = minionCap(p.rating) - have;
-          const template = (p.sub ?? []).map(powerTitle).join(', ');
+          const template = strings.list((p.sub ?? []).map(powerTitle));
           out.push({
-            id: `summon:${p.id}`, kind: 'summon', label: p.gear ? label(p) : `Summon ${p.rating}`, power: p, rating: p.rating, element: p.element,
+            id: `summon:${p.id}`, kind: 'summon', label: p.gear ? label(p) : actions.label(actions.summon, p.rating), power: p, rating: p.rating, element: p.element,
             range: 0, target: 'self',
-            desc: p.gear
-              ? `Launch ${n} drone${n === 1 ? '' : 's'} with ${template}. They're machines: Trump powers can't touch them.`
-              : `Summon ${n} minion(s) with ${template}. Whenever you're suppressed, so are they.`,
+            desc: p.gear ? actions.drones(n, template) : actions.minions(n, template),
           });
         }
         break;
@@ -1227,9 +1224,9 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         const have = ownedBy(b, u, 'turret').length;
         if (have < turretCap(p.rating)) {
           out.push({
-            id: `turret:${p.id}`, kind: 'turret', label: `Turret ${p.rating}`, power: p, rating: p.rating, element: p.element,
+            id: `turret:${p.id}`, kind: 'turret', label: actions.label(actions.turret, p.rating), power: p, rating: p.rating, element: p.element,
             range: 1, target: 'point',
-            desc: `Walk over and set down a stationary turret with ${ELEMENT_INFO[p.element].adj} Blaster ${Math.max(1, p.rating - 1)} on the chosen spot.`,
+            desc: actions.turretDesc(powerTitle({ cls: 'Blaster', element: p.element, rating: Math.max(1, p.rating - 1) })),
           });
         }
         break;
@@ -1237,9 +1234,9 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
       case 'Thinker': {
         const area = blurOf(u);
         out.push({
-          id: `analyze:${p.id}`, kind: 'analyze', label: `Analyze ${p.rating}`, power: p, rating: p.rating, element: p.element,
+          id: `analyze:${p.id}`, kind: 'analyze', label: actions.label(actions.analyze, p.rating), power: p, rating: p.rating, element: p.element,
           range: Math.round(st.vision), radius: area, target: 'enemy',
-          desc: `Pin down everyone within ${S.formatMeters(area)} of a spot up to ${S.formatMeters(st.vision)} away until they next move, and map the buildings within ${S.formatMeters(layoutRange(u))} of it. Aimed at someone, it also reveals all their powers and exposes them: +${Math.round(analyzeBonus(p.rating) * 100)}% damage taken for 2 turns.`,
+          desc: actions.analyzeDesc(formatMeters(area), formatMeters(st.vision), formatMeters(layoutRange(u)), Math.round(analyzeBonus(p.rating) * 100)),
         });
         break;
       }
@@ -1247,33 +1244,33 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
         const v = p.variant ?? 'suppress';
         if (v === 'mimic' && u.mimic) break;
         out.push({
-          id: `${v}:${p.id}`, kind: v, label: `${capital(v)} ${p.rating}`, power: p, rating: p.rating,
+          id: `${v}:${p.id}`, kind: v, label: actions.label(actions[v], p.rating), power: p, rating: p.rating,
           element: p.element, range: S.trumpRange(p.rating), target: v === 'empower' ? 'ally' : v === 'mimic' ? 'other' : 'enemy',
-          desc: `${TRUMP_VARIANT_DESC[v]} Range ${S.formatMeters(S.trumpRange(p.rating))}. Strength ${v === 'suppress' ? suppressAmount(p.rating) : v === 'empower' ? empowerAmount(p.rating) : p.rating}.`,
+          desc: actions.trump(strings.powers.trumpRules[v], formatMeters(S.trumpRange(p.rating)), v === 'suppress' ? suppressAmount(p.rating) : v === 'empower' ? empowerAmount(p.rating) : p.rating),
         });
         break;
       }
       case 'Stranger':
         if (!u.hidden) {
           out.push({
-            id: `vanish:${p.id}`, kind: 'vanish', label: `Vanish ${p.rating}`, power: p, rating: p.rating, element: p.element,
-            range: 0, target: 'self', desc: 'Hide. Enemies must get much closer to notice you. Your next attack from hiding deals double damage.',
+            id: `vanish:${p.id}`, kind: 'vanish', label: actions.label(actions.vanish, p.rating), power: p, rating: p.rating, element: p.element,
+            range: 0, target: 'self', desc: actions.vanishDesc,
           });
         }
         break;
       case 'Breaker':
         if (!u.breaker) {
           out.push({
-            id: `breaker:${p.id}`, kind: 'breaker', label: `Break ${p.rating}`, power: p, rating: p.rating, element: p.element,
-            range: 0, target: 'self', desc: `Enter breaker state, gaining ${(p.sub ?? []).map(powerTitle).join(', ')}.`,
+            id: `breaker:${p.id}`, kind: 'breaker', label: actions.label(actions.break, p.rating), power: p, rating: p.rating, element: p.element,
+            range: 0, target: 'self', desc: actions.breaker(strings.list((p.sub ?? []).map(powerTitle))),
           });
         }
         break;
       case 'Changer':
         if (!u.changed) {
           out.push({
-            id: `changer:${p.id}`, kind: 'changer', label: `Transform ${p.rating}`, power: p, rating: p.rating, element: p.element,
-            range: 0, target: 'self', desc: `Change form, gaining ${(p.sub ?? []).map(powerTitle).join(', ')}.`,
+            id: `changer:${p.id}`, kind: 'changer', label: actions.label(actions.transform, p.rating), power: p, rating: p.rating, element: p.element,
+            range: 0, target: 'self', desc: actions.changer(strings.list((p.sub ?? []).map(powerTitle))),
           });
         }
         break;
@@ -1284,8 +1281,8 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
   // Turrets and drones are machines, with no fists to punch with.
   if (u.kind !== 'turret' && !isDrone(u) && !out.some((a) => a.kind === 'melee')) {
     out.unshift({
-      id: 'melee:punch', kind: 'melee', label: 'Punch', rating: 2, range: 1, mult: 1, proc: 0, target: 'enemy',
-      desc: `An ordinary punch for ~${S.formatNum(S.damageFor(2))}.`,
+      id: 'melee:punch', kind: 'melee', label: actions.punch, rating: 2, range: 1, mult: 1, proc: 0, target: 'enemy',
+      desc: actions.punchDesc(formatNum(S.damageFor(2))),
     });
   }
   return out;
@@ -1297,33 +1294,33 @@ export const empowerAmount = (r: number): number => Math.ceil(r / 4);
 
 /** Why `u` can't do `a` to `t` from where it stands, or null if it can. */
 export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string | null {
-  if (u.acted) return 'Already acted this turn';
-  if (u.aboard) return `Get out of ${theVehicle(vehicleOf(b, u) ?? u)} first`;
+  if (u.acted) return strings.battle.acted;
+  if (u.aboard) return strings.battle.getOutFirst(theVehicle(vehicleOf(b, u) ?? u));
   if (a.target === 'self') return null;
   const attack = a.kind === 'melee' || a.kind === 'ranged';
   // An attack with nobody to aim at hits a wall; an Analyze with nobody to aim at looks around a spot.
   if (a.target === 'point' || ((attack || a.kind === 'analyze') && !t.unit)) {
-    if (t.x === undefined || t.y === undefined) return 'Pick a point';
-    if (S.cheb(u.x, u.y, t.x, t.y) > a.range) return 'Out of range';
+    if (t.x === undefined || t.y === undefined) return strings.battle.pickPoint;
+    if (S.cheb(u.x, u.y, t.x, t.y) > a.range) return strings.battle.outOfRange;
     if (attack) {
       const kind = b.city.cell(t.x, t.y).kind;
-      if (kind !== 'wall' && kind !== 'door' && !b.city.coverStanding(t.x, t.y)) return 'Pick an enemy, a wall or cover';
+      if (kind !== 'wall' && kind !== 'door' && !b.city.coverStanding(t.x, t.y)) return strings.battle.pickWall;
       if (a.kind === 'ranged') return shotError(b, u, { x: t.x, y: t.y });
     }
     return a.kind === 'turret' ? turretSpotError(b, u, a.power!, t.x, t.y) : null;
   }
   const v = t.unit;
-  if (!v || v.down) return 'Pick a target';
-  if (v.aboard) return `${v.name} is inside ${theVehicle(vehicleOf(b, v) ?? v)}`;
-  if (v.kind === 'vehicle' && !attack) return 'Pick a person, not a vehicle';
-  if (a.target === 'enemy' && isAlly(u, v)) return 'Pick an enemy';
-  if (a.target === 'ally' && !isAlly(u, v)) return 'Pick an ally';
-  if (a.target === 'other' && v === u) return 'Pick someone else';
+  if (!v || v.down) return strings.battle.pickTarget;
+  if (v.aboard) return strings.battle.inside(v.name, theVehicle(vehicleOf(b, v) ?? v));
+  if (v.kind === 'vehicle' && !attack) return strings.battle.pickPerson;
+  if (a.target === 'enemy' && isAlly(u, v)) return strings.battle.pickEnemy;
+  if (a.target === 'ally' && !isAlly(u, v)) return strings.battle.pickAlly;
+  if (a.target === 'other' && v === u) return strings.battle.pickOther;
   if ((a.kind === 'suppress' || a.kind === 'empower' || a.kind === 'mimic') && !trumpAffected(v)) {
-    return 'Unaffected by Trump powers';
+    return strings.battle.unaffected;
   }
-  if (v.team !== u.team && !visibleTo(b, u.team, v)) return 'Cannot see target';
-  if (reachDist(u, v) > a.range) return 'Out of range';
+  if (v.team !== u.team && !visibleTo(b, u.team, v)) return strings.battle.cantSee;
+  if (reachDist(u, v) > a.range) return strings.battle.outOfRange;
   return a.kind === 'ranged' ? shotError(b, u, v) : null;
 }
 
@@ -1333,8 +1330,8 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
  */
 function shotError(b: Battle, from: P, to: P): string | null {
   const up = aloft(b, to);
-  if (!(up ? skyClear(b.city, from, to, true) : lineClear(b.city, from, to))) return 'No line of fire';
-  if (!lineOfFire(b.city, from, to, up)) return 'The gale would blow the shot off course';
+  if (!(up ? skyClear(b.city, from, to, true) : lineClear(b.city, from, to))) return strings.battle.noLineOfFire;
+  if (!lineOfFire(b.city, from, to, up)) return strings.battle.gale;
   return null;
 }
 
@@ -1479,18 +1476,18 @@ export function routeTo(b: Battle, u: Unit, to: P, prefer: Arrival = 'slow'): Pa
 /** Move `u` to `to`. A vehicle takes its riders with it; a rider moving gets out of their vehicle. */
 export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): BattleEvent[] {
   if (u.kind === 'vehicle') {
-    if (!riders(b, u).length) throw new Error(`Nobody is in ${theVehicle(u)} to drive it`);
-    if (u.moveLeft < 1) throw new Error(`${capital(theVehicle(u))} has already moved this round`);
+    if (!riders(b, u).length) throw new Error(strings.battle.nobodyToDrive(theVehicle(u)));
+    if (u.moveLeft < 1) throw new Error(strings.battle.alreadyMoved(theVehicle(u)));
     const r = route && 'end' in route ? (route as DriveRoute) : driveRoute(b, u, to);
-    if (!r) throw new Error(`${capital(theVehicle(u))} can't get there this round`);
+    if (!r) throw new Error(strings.battle.cantGetThere(theVehicle(u)));
     return driveAlong(b, u, r);
   }
   const ride = vehicleOf(b, u);
-  if (ride && Math.abs(speedOf(ride)) > SAFE_EXIT) throw new Error(`${capital(theVehicle(ride))} is going too fast to step out of: jump instead`);
+  if (ride && Math.abs(speedOf(ride)) > SAFE_EXIT) throw new Error(strings.battle.tooFastToStepOut(theVehicle(ride)));
   const err = standError(b, u, to.x, to.y);
   if (err) throw new Error(err);
   const r = route ?? routeTo(b, u, to);
-  if (!r) throw new Error(dist(u, to) > moveBudget(b, u) ? 'Too far this turn' : 'No way through');
+  if (!r) throw new Error(dist(u, to) > moveBudget(b, u) ? strings.battle.tooFar : strings.battle.noWay);
   const from = { x: u.x, y: u.y };
   const path = r.path.length > 2 ? r.path.map((p) => ({ x: p.x, y: p.y })) : undefined;
   const v = vehicleOf(b, u);
@@ -1501,7 +1498,7 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
   u.moveLeft = Math.max(0, u.moveLeft - Math.max(0, r.cost - (v ? bodyReach(v) : 0)));
   if (v) {
     u.aboard = undefined;
-    log(b, ev, `${u.name} gets out of ${theVehicle(v)}.`, u.id);
+    log(b, ev, strings.battle.getsOut(u.name, theVehicle(v)), u.id);
   }
   if (u.team !== NEUTRAL) for (const c of roomsOnTheWay(b, u, r.path, to)) seeFrom(b, u.team, c.x, c.y);
   setPos(b, u, to);
@@ -1510,7 +1507,7 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
     b.actor = sideOf(u);
     for (const c of r.breaks) structural(b, ev, { x: c.x + 0.5, y: c.y + 0.5, r: 1, square: true, dmg: power });
     b.actor = undefined;
-    log(b, ev, `${u.name} smashes through ${r.breaks.length === 1 ? 'a wall' : `${r.breaks.length} walls`}.`, u.id);
+    log(b, ev, strings.battle.smashesThrough(u.name, r.breaks.length), u.id);
   }
   b.version++;
   updateSightings(b, ev);
@@ -1585,12 +1582,12 @@ function structural(b: Battle, ev: BattleEvent[], hit: StructHit): void {
   b.toppled += fell;
   if (fell) {
     const wide = hit.r > NEAR_HIT;
-    log(b, ev, fell === 1 && !wide ? 'A building collapses.' : `${fell}${wide ? '+' : ''} buildings collapse${wide ? ` across ${S.formatMeters(2 * hit.r)}` : ''}.`);
+    log(b, ev, fell === 1 && !wide ? strings.battle.collapses : strings.battle.manyCollapse(fell, wide ? formatMeters(2 * hit.r) : null));
   }
   for (const { u, bd } of sheltering) {
     if (u.down || !city.collapsed(bd!)) continue;
     const crush = S.damageFor(4 + bd!.height / 15);
-    log(b, ev, `${u.name} is caught in the collapse!`, u.id);
+    log(b, ev, strings.battle.caughtInCollapse(u.name), u.id);
     applyDamage(b, u, crush, ev);
   }
 }
@@ -1611,11 +1608,11 @@ function knockDown(b: Battle, u: Unit, ev: BattleEvent[]): void {
   ev.push({ t: 'down', id: u.id });
   if (u.kind === 'vehicle') {
     const broken = u.id === b.scene?.prize && b.actor === 1;
-    log(b, ev, broken ? `The villains have broken into ${theVehicle(u)}!` : `${capital(theVehicle(u))} is wrecked!`, u.id);
+    log(b, ev, broken ? strings.battle.brokenInto(theVehicle(u)) : strings.battle.wrecked(theVehicle(u)), u.id);
     wreck(b, u, ev);
     return;
   }
-  log(b, ev, `${u.name} is ${u.kind === 'minion' || u.kind === 'turret' ? 'destroyed' : u.kind === 'civilian' ? 'badly hurt' : 'down'}!`, u.id);
+  log(b, ev, (u.kind === 'minion' || u.kind === 'turret' ? strings.battle.destroyed : u.kind === 'civilian' ? strings.battle.badlyHurt : strings.battle.down)(u.name), u.id);
   for (const m of b.units) {
     if (m.ownerId === u.id && !m.down) {
       m.down = true;
@@ -1631,7 +1628,7 @@ function wreck(b: Battle, v: Unit, ev: BattleEvent[]): void {
   const hurt = vehicleKind(v).crash;
   const fast = Math.abs(speedOf(v)) > SAFE_EXIT;
   for (const r of riders(b, v)) {
-    log(b, ev, `${r.name} is thrown from the wreck.`, r.id);
+    log(b, ev, strings.battle.thrownFromWreck(r.name), r.id);
     if (fast) {
       fling(b, r, v, ev);
     } else {
@@ -1684,8 +1681,8 @@ function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extr
   else if (u.kind === 'vehicle' && Math.floor((1 - running(u)) * 10) > Math.floor((1 - was) * 10)) {
     // Every ten points off its top speed.
     const pct = Math.round(running(u) * 100);
-    ev.push({ t: 'status', id: u.id, text: `Running at ${pct}%`, color: '#ffb27f' });
-    log(b, ev, `${capital(theVehicle(u))} is down to ${pct}% of its top speed.`, u.id);
+    ev.push({ t: 'status', id: u.id, text: strings.statuses.runningAt(pct), color: '#ffb27f' });
+    log(b, ev, strings.battle.slowed(theVehicle(u), pct), u.id);
   }
 }
 
@@ -1725,8 +1722,8 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   if (rng.chance(evade ? 1 - (1 - dodge) * (1 - evade) : dodge)) {
     const note = through ? coverNote(throughCover(b, att, tgt, base, ev)) : '';
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
-    if (evade) log(b, ev, `${att.name}'s ${a.label} misses ${theVehicle(tgt)}, doing ${kmh(speedOf(tgt))}${note}.`, att.id, tgt.id);
-    else log(b, ev, `${tgt.name} dodges ${att.name}'s ${a.label}${note}.`, att.id, tgt.id);
+    if (evade) log(b, ev, strings.battle.misses(att.name, a.label, theVehicle(tgt), kmh(speedOf(tgt)), note), att.id, tgt.id);
+    else log(b, ev, strings.battle.dodges(tgt.name, att.name, a.label, note), att.id, tgt.id);
     return;
   }
   let dmg = base * (0.85 + 0.3 * rng.next());
@@ -1742,9 +1739,8 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   if (exposed) dmg *= 1 + exposed.value;
   const proc = !splash && !!el && rng.chance(a.proc ?? 0);
   if (proc && el === '天') dmg *= 1.5;
-  const verb = crit ? 'critically hits' : 'hits';
   const note = soaked ? coverNote(soaked) : '';
-  if (!splash) log(b, ev, `${att.name}${ambush ? ' (from hiding)' : ''} ${verb} ${tgt.name} with ${a.label} for ${S.formatNum(dmg)}${note}.`, att.id, tgt.id);
+  if (!splash) log(b, ev, strings.battle.hits(att.name, ambush, crit, tgt.name, a.label, formatNum(dmg), note), att.id, tgt.id);
   applyDamage(b, tgt, dmg, ev, { crit, ambush, element: el, proc, cover: note ? soaked!.took : undefined });
 
   if (proc && el) applyElement(b, att, tgt, a, dmg, ev);
@@ -1785,9 +1781,7 @@ function throughCover(b: Battle, att: Unit, tgt: Unit, dmg: number, ev: BattleEv
 /** " (the tree and the fence in the way took 12)", for the log, or nothing if they took next to nothing. */
 function coverNote({ took, names }: { took: number; names: string[] }): string {
   if (took < 0.5) return '';
-  const all = names.map((n) => `the ${n}`);
-  const what = all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0];
-  return ` (${what} in the way took ${S.formatNum(took)})`;
+  return strings.battle.inTheWay(names, formatNum(took));
 }
 
 /** A melee or ranged attack aimed at a wall, or at a tree, hedge or fence. */
@@ -1797,13 +1791,14 @@ function hitWall(b: Battle, u: Unit, a: ActionDef, x: number, y: number, ev: Bat
   const bd = b.city.cell(x, y).building;
   const cover = bd ? 0 : b.city.coverStanding(x, y);
   if (cover) {
-    const name = COVER_NAME[cover];
+    const name = strings.terrain.covers[cover];
     const left = COVER_HP[cover] - (b.city.hits.length ? b.city.damageAt(x, y) : 0);
-    log(b, ev, dmg >= left ? `${u.name} tears through the ${name} with ${a.label}.` : `${u.name} hits the ${name} with ${a.label} for ${S.formatNum(dmg)} (${name} ${COVER_HP[cover]}).`, u.id);
+    log(b, ev, dmg >= left ? strings.battle.tearsThrough(u.name, name, a.label) : strings.battle.hitsCover(u.name, name, a.label, formatNum(dmg), COVER_HP[cover]), u.id);
   } else {
     const c = b.city.cell(x, y);
-    const what = c.kind === 'door' ? 'door' : c.partition ? 'partition' : 'wall';
-    log(b, ev, `${u.name} hits a ${what} with ${a.label} for ${S.formatNum(dmg)}${bd ? ` (${what} ${S.formatNum(b.city.wallHpAt(bd, x, y))})` : ''}.`, u.id);
+    const { terrain } = strings;
+    const what = c.kind === 'door' ? terrain.door : c.partition ? terrain.partition : terrain.wall;
+    log(b, ev, strings.battle.hitsWall(u.name, what, a.label, formatNum(dmg), bd ? formatNum(b.city.wallHpAt(bd, x, y)) : null), u.id);
   }
   if (r > 0.25 && S.craterRadius(a.rating) > 0.25) {
     const crater = { x: x + 0.5, y: y + 0.5, r: S.craterRadius(a.rating), element: a.element };
@@ -1819,24 +1814,24 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
   const say = (u: Unit, text: string) => ev.push({ t: 'status', id: u.id, text, color: info.color });
   switch (info.effect) {
     case 'exalt':
-      say(tgt, 'Exalted!');
+      say(tgt, strings.statuses.exalted);
       break;
     case 'mire':
       if (!tgt.down) {
         addStatus(tgt, { kind: 'mire', turns: 1, value: 0.25 });
-        say(tgt, 'Mired');
+        say(tgt, strings.statuses.mired);
       }
       break;
     case 'burn':
       if (!tgt.down) {
         addStatus(tgt, { kind: 'burn', turns: 2, value: dmg * 0.25, by: b.actor });
-        say(tgt, 'Burning');
+        say(tgt, strings.statuses.burning);
       }
       break;
     case 'shock':
       if (!tgt.down) {
         addStatus(tgt, { kind: 'stun', turns: 1, value: 0 });
-        say(tgt, 'Shocked');
+        say(tgt, strings.statuses.shocked);
       }
       break;
     case 'gust':
@@ -1851,11 +1846,11 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
     }
     case 'bulwark':
       addStatus(att, { kind: 'shield', turns: 1, value: dmg * 0.4 });
-      say(att, `Shield ${S.formatNum(dmg * 0.4)}`);
+      say(att, strings.statuses.shield(formatNum(dmg * 0.4)));
       break;
     case 'quake': {
       const radius = Math.max(2, S.craterRadius(a.rating) * 3);
-      say(tgt, 'Quake!');
+      say(tgt, strings.statuses.quake);
       for (const o of alive(b)) {
         if (o === att || o === tgt) continue;
         if (reachDist(tgt, o) <= radius) strike(b, att, o, a, ev, { mult: (a.mult ?? 1) * 0.3, splash: true });
@@ -1880,7 +1875,7 @@ const standsFirm = (u: Unit): boolean => u.breaker && effectivePowers(u).some((p
  */
 function knockBack(b: Battle, u: Unit, dx: number, dy: number, kb: number, force: number, color: string, ev: BattleEvent[]): void {
   if (standsFirm(u)) {
-    ev.push({ t: 'status', id: u.id, text: 'Stands firm', color });
+    ev.push({ t: 'status', id: u.id, text: strings.statuses.standsFirm, color });
     return;
   }
   hurl(b, u, dx, dy, (kb * PERSON_MASS) / massOf(u), force, color, ev);
@@ -1915,15 +1910,13 @@ function hurl(b: Battle, u: Unit, dx: number, dy: number, kb: number, force: num
   setPos(b, u, to);
   const walls = broke.length;
   const stop = flight.hits.find((h) => !h.broke);
-  const what = [
-    walls ? `through ${walls} wall${walls === 1 ? '' : 's'}` : '',
-    stop ? `into ${b.city.cell(stop.at.x, stop.at.y).kind !== 'wall' ? 'rock' : walls ? 'another wall' : 'a wall'}` : '',
-  ].filter(Boolean).join(' and ');
+  const say = strings.battle;
+  const what = say.flungPath(walls, stop ? (b.city.cell(stop.at.x, stop.at.y).kind !== 'wall' ? say.rock : walls ? say.anotherWall : say.aWall) : null);
   const moved = dist(from, to);
-  ev.push({ t: 'status', id: u.id, text: moved ? `Hurled ${S.formatMeters(moved)}${what ? ` ${what}` : ''}` : what ? `Slammed ${what}` : 'Barely budges', color });
+  ev.push({ t: 'status', id: u.id, text: moved ? strings.statuses.hurled(formatMeters(moved), what) : what ? strings.statuses.slammed(what) : strings.statuses.barelyBudges, color });
   const hurt = WALL_HURT * flight.hits.reduce((sum, h) => sum + h.force, 0);
   if (hurt > 0) {
-    log(b, ev, `${u.kind === 'vehicle' ? capital(theVehicle(u)) : u.name} is flung ${what} for ${S.formatNum(hurt)}.`, u.id);
+    log(b, ev, strings.battle.flung(u.kind === 'vehicle' ? capital(theVehicle(u)) : u.name, what, formatNum(hurt)), u.id);
     applyDamage(b, u, hurt, ev);
   }
 }
@@ -1969,7 +1962,7 @@ function raiseField(b: Battle, u: Unit, a: ActionDef, at: P, ev: BattleEvent[]):
     for (const g of b.city.ground) {
       if (g.kind === 'fire' && S.cheb(g.x, g.y, f.x, f.y) <= g.r + f.r) {
         b.city.endField(g);
-        log(b, ev, 'The water puts the fire out.');
+        log(b, ev, strings.battle.firePutOut);
       }
     }
   }
@@ -1982,7 +1975,7 @@ function raiseField(b: Battle, u: Unit, a: ActionDef, at: P, ev: BattleEvent[]):
     const stuck = o.kind === 'vehicle' ? bodyOf(o).some((c) => blockedAt([f], c.x, c.y)) : blockedAt([f], o.x, o.y);
     if (reach && stuck) {
       if (kind === 'rift') {
-        log(b, ev, `${o.name} falls into the rift.`, o.id);
+        log(b, ev, strings.battle.fallsIntoRift(o.name), o.id);
         applyDamage(b, o, S.damageFor(a.rating) * SHAKE_MULT * 0.4 * (0.85 + 0.3 * b.rng.next()), ev, { element: a.element });
         if (o.down) continue;
       }
@@ -1992,12 +1985,12 @@ function raiseField(b: Battle, u: Unit, a: ActionDef, at: P, ev: BattleEvent[]):
         ev.push({ t: 'knockback', id: o.id, from, to });
         setPos(b, o, to);
         if (o.kind === 'vehicle') o.speed = 0;
-        ev.push({ t: 'status', id: o.id, text: kind === 'rift' ? 'Climbs out' : 'Thrown clear', color: ELEMENT_INFO[f.element].color });
+        ev.push({ t: 'status', id: o.id, text: kind === 'rift' ? strings.statuses.climbsOut : strings.statuses.thrownClear, color: ELEMENT_INFO[f.element].color });
       }
     }
     if (info.exposes && o.hidden && inGlare(b, o.x, o.y)) {
       o.hidden = false;
-      ev.push({ t: 'state', id: o.id, text: 'Revealed', hidden: false });
+      ev.push({ t: 'state', id: o.id, text: strings.statuses.revealed, hidden: false });
     }
   }
 }
@@ -2027,22 +2020,22 @@ function groundTurn(b: Battle, u: Unit, ev: BattleEvent[]): void {
     const color = ELEMENT_INFO[f.element].color;
     if (info.hazard) {
       const dmg = S.damageFor(f.rating) * SHAKE_MULT * info.hazard * (0.85 + 0.3 * b.rng.next());
-      log(b, ev, `${u.name} ${f.kind === 'fire' ? 'is caught in the fire' : 'is struck by lightning'} for ${S.formatNum(dmg)}.`, u.id);
+      log(b, ev, (f.kind === 'fire' ? strings.battle.caughtInFire : strings.battle.struckByLightning)(u.name, formatNum(dmg)), u.id);
       applyDamage(b, u, dmg, ev, { element: f.element });
       if (info.stun && !u.down && b.rng.chance(info.stun)) {
         addStatus(u, { kind: 'stun', turns: 1, value: 0 });
-        ev.push({ t: 'status', id: u.id, text: 'Shocked', color });
+        ev.push({ t: 'status', id: u.id, text: strings.statuses.shocked, color });
       }
     }
     if (info.blows && !u.down) {
       // Out from the eye and round with the wind.
       const ang = u.x === f.x && u.y === f.y ? b.rng.next() * Math.PI * 2 : Math.atan2(u.y - f.y, u.x - f.x) + 0.9;
-      log(b, ev, standsFirm(u) ? `${u.name} stands firm in the gale.` : `The gale throws ${u.name} about.`, u.id);
+      log(b, ev, standsFirm(u) ? strings.battle.standsFirmInGale(u.name) : strings.battle.galeThrows(u.name), u.id);
       knockBack(b, u, Math.cos(ang), Math.sin(ang), Math.max(2, f.r * 0.5), S.damageFor(f.rating) * SHAKE_MULT, color, ev);
     }
     if (info.exposes && u.hidden) {
       u.hidden = false;
-      ev.push({ t: 'state', id: u.id, text: 'Revealed', hidden: false });
+      ev.push({ t: 'state', id: u.id, text: strings.statuses.revealed, hidden: false });
     }
   }
   b.actor = undefined;
@@ -2074,7 +2067,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       else hitWall(b, u, a, at.x, at.y, ev);
       break;
     case 'aoe': {
-      log(b, ev, `${u.name} unleashes ${a.label}.`, u.id);
+      log(b, ev, strings.battle.unleashes(u.name, a.label), u.id);
       const r = a.radius ?? 1;
       for (const o of alive(b)) {
         if (o === u) continue;
@@ -2087,12 +2080,12 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     case 'summon': {
       const p = a.power!;
       const n = minionCap(p.rating) - minionsOf(b, u, p).length;
-      const names = ELEMENT_INFO[p.element].lex.minion;
+      const names = strings.elements[p.element].lex.minion;
       // Minions called up by a suppressed Master are suppressed along with them, until it wears off.
       const smothered = hasStatus(u, 'suppress');
       for (let i = 0; i < n; i++) {
         const m = newUnit(b, {
-          name: p.gear ?? b.rng.pick(names), team: u.team, crew: u.crew, kind: 'minion', ownerId: u.id, fromPower: p.id, x: u.x, y: u.y,
+          name: p.gear ? gearName(p.gear) : b.rng.pick(names), team: u.team, crew: u.crew, kind: 'minion', ownerId: u.id, fromPower: p.id, x: u.x, y: u.y,
           powers: (p.sub ?? []).map((s) => ({ ...s, id: `${s.id}-${b.nextId}` })),
         });
         if (smothered && trumpAffected(m)) m.statuses.push({ ...smothered });
@@ -2100,15 +2093,14 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         b.units.push(m);
         ev.push({ t: 'spawn', id: m.id });
       }
-      const what = p.gear ? `${p.gear.toLowerCase()}${n === 1 ? '' : 's'}` : `minion${n === 1 ? '' : 's'}`;
-      log(b, ev, `${u.name} ${p.gear ? 'launches' : 'summons'} ${n} ${what}.`, u.id);
+      log(b, ev, p.gear ? strings.battle.launches(u.name, n, gearName(p.gear)) : strings.battle.summons(u.name, n), u.id);
       break;
     }
     case 'turret': {
       const m = turretFor(b, u, a.power!, at);
       b.units.push(m);
       ev.push({ t: 'spawn', id: m.id });
-      log(b, ev, `${u.name} deploys a turret.`, u.id);
+      log(b, ev, strings.battle.deploysTurret(u.name), u.id);
       break;
     }
     case 'analyze': {
@@ -2117,20 +2109,20 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         v.analyzed = true;
         for (const p of v.powers) v.known.add(p.id);
         addStatus(v, { kind: 'exposed', turns: 2, value: analyzeBonus(a.rating) });
-        ev.push({ t: 'status', id: v.id, text: 'Analyzed', color: '#ffd76a' });
-        const list = v.powers.length ? v.powers.map(powerTitle).join(', ') : 'no powers';
-        log(b, ev, `${u.name} analyzes ${v.name}: ${list}.`, u.id, v.id);
+        ev.push({ t: 'status', id: v.id, text: strings.statuses.analyzed, color: '#ffd76a' });
+        const list = v.powers.length ? strings.list(v.powers.map(powerTitle)) : strings.battle.noPowers;
+        log(b, ev, strings.battle.analyzes(u.name, v.name, list), u.id, v.id);
       }
       const pinned = pinDown(b, u, at);
       const found = pinned.found.filter((o) => o !== v);
-      for (const o of found) ev.push({ t: 'status', id: o.id, text: 'Located', color: '#ffd76a' });
+      for (const o of found) ev.push({ t: 'status', id: o.id, text: strings.statuses.located, color: '#ffd76a' });
       const plans = pinned.plans + mapAround(b, u.team as Team, at, Math.floor(layoutRange(u)));
       const people = found.reduce((n, o) => n + (o.kind === 'vehicle' ? riders(b, o).length : 1), 0);
-      const who = people ? `${people} ${people === 1 ? 'person' : 'people'}` : 'nobody';
-      const maps = plans ? `maps ${plans} building${plans === 1 ? '' : 's'}` : '';
-      if (!v) log(b, ev, `${u.name} analyzes the area: finds ${who}${maps && ` and ${maps}`}.`, u.id);
-      else if (people) log(b, ev, `${u.name} also finds ${who} nearby${maps && ` and ${maps}`}.`, u.id);
-      else if (plans) log(b, ev, `${u.name} also ${maps}.`, u.id);
+      const who = strings.battle.people(people);
+      const maps = plans ? strings.battle.maps(plans) : '';
+      if (!v) log(b, ev, strings.battle.analyzesArea(u.name, who, maps), u.id);
+      else if (people) log(b, ev, strings.battle.alsoFinds(u.name, who, maps), u.id);
+      else if (plans) log(b, ev, strings.battle.alsoMaps(u.name, maps), u.id);
       break;
     }
     case 'suppress': {
@@ -2140,17 +2132,16 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
       const minions = ownedBy(b, v, 'minion').filter(trumpAffected);
       for (const o of [v, ...minions]) {
         addStatus(o, { kind: 'suppress', turns: 2, value: amount });
-        ev.push({ t: 'status', id: o.id, text: `Suppressed −${amount}`, color: '#ff8aa0' });
+        ev.push({ t: 'status', id: o.id, text: strings.statuses.suppressed(amount), color: '#ff8aa0' });
       }
-      const theirs = minions.length === 0 ? '' : minions.length === 1 ? ', and their minion with them' : `, and their ${minions.length} minions with them`;
-      log(b, ev, `${u.name} suppresses ${v.name}'s powers${theirs}.`, u.id, v.id);
+      log(b, ev, strings.battle.suppresses(u.name, v.name, minions.length), u.id, v.id);
       break;
     }
     case 'empower': {
       const v = t.unit!;
       addStatus(v, { kind: 'empower', turns: 2, value: empowerAmount(a.rating) });
-      ev.push({ t: 'status', id: v.id, text: `Empowered +${empowerAmount(a.rating)}`, color: '#8affc1' });
-      log(b, ev, `${u.name} empowers ${v.name}.`, u.id, v.id);
+      ev.push({ t: 'status', id: v.id, text: strings.statuses.empowered(empowerAmount(a.rating)), color: '#8affc1' });
+      log(b, ev, strings.battle.empowers(u.name, v.name), u.id, v.id);
       break;
     }
     case 'mimic': {
@@ -2163,27 +2154,28 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         const sub = src.sub?.map((s) => ({ ...s, rating: clamp(s.rating + rating - base, 1, 10) }));
         u.mimic = { ...src, id: `mimic-${b.nextId++}`, rating, sub, element: a.element ?? src.element };
         v.known.add(src.id);
-        ev.push({ t: 'status', id: u.id, text: `Mimics ${src.cls}`, color: '#c9a6ff' });
-        log(b, ev, `${u.name} copies ${v.name}'s ${src.cls} power as ${powerTitle(u.mimic)}.`, u.id, v.id);
+        const cls = strings.classes[src.cls].name;
+        ev.push({ t: 'status', id: u.id, text: strings.statuses.mimics(cls), color: '#c9a6ff' });
+        log(b, ev, strings.battle.copies(u.name, v.name, cls, powerTitle(u.mimic)), u.id, v.id);
       } else {
-        log(b, ev, `${u.name} finds no powers to copy from ${v.name}.`, u.id, v.id);
+        log(b, ev, strings.battle.nothingToCopy(u.name, v.name), u.id, v.id);
       }
       break;
     }
     case 'vanish':
       u.hidden = true;
-      ev.push({ t: 'state', id: u.id, text: 'Vanished', hidden: true });
-      log(b, ev, `${u.name} vanishes.`, u.id);
+      ev.push({ t: 'state', id: u.id, text: strings.statuses.vanished, hidden: true });
+      log(b, ev, strings.battle.vanishes(u.name), u.id);
       break;
     case 'breaker':
     case 'changer': {
       const before = u.health * unitStats(u).maxHp;
       if (a.kind === 'breaker') u.breaker = true;
       else u.changed = true;
-      ev.push({ t: 'state', id: u.id, text: a.kind === 'breaker' ? 'Breaker state' : 'Transformed' });
+      ev.push({ t: 'state', id: u.id, text: a.kind === 'breaker' ? strings.statuses.breakerState : strings.statuses.transformed });
       const after = hpOf(u);
-      const hp = Math.round(after) !== Math.round(before) ? ` (HP ${S.formatNum(before)} → ${S.formatNum(after)})` : '';
-      log(b, ev, `${u.name} ${a.kind === 'breaker' ? 'enters breaker state' : 'transforms'}${hp}.`, u.id);
+      const hp: [string, string] | null = Math.round(after) !== Math.round(before) ? [formatNum(before), formatNum(after)] : null;
+      log(b, ev, (a.kind === 'breaker' ? strings.battle.entersBreaker : strings.battle.transforms)(u.name, hp), u.id);
       break;
     }
   }
@@ -2191,7 +2183,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
   u.acted = true;
   if (wasHidden && (a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe')) {
     u.hidden = false;
-    ev.push({ t: 'state', id: u.id, text: 'Revealed', hidden: false });
+    ev.push({ t: 'state', id: u.id, text: strings.statuses.revealed, hidden: false });
   }
   if (a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe' || a.kind === 'suppress') {
     u.revealed = 1;
@@ -2214,7 +2206,7 @@ export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target, orde
   if (spot) throw new Error(spot);
   if (tp && a.target !== 'self') {
     const at = approachFor(b, u, a, tp, orders);
-    if (!at) throw new Error(a.kind === 'ranged' ? 'No line of fire within reach this turn' : 'Out of reach this turn');
+    if (!at) throw new Error(a.kind === 'ranged' ? strings.battle.noLineInReach : strings.battle.outOfReach);
     if (at.path) ev.push(...moveUnit(b, u, at, at.path));
   } else if (u.aboard) {
     ev.push(...getOut(b, u));
@@ -2224,19 +2216,19 @@ export function approachAndAct(b: Battle, u: Unit, a: ActionDef, t: Target, orde
 }
 
 /** Getting into a vehicle works like a punch: walk up to it, if it's in reach. */
-const BOARD: ActionDef = { id: 'board', kind: 'melee', label: 'Get in', desc: '', rating: 0, range: 1, target: 'other' };
+const BOARD: ActionDef = { id: 'board', kind: 'melee', label: strings.actions.getIn, desc: '', rating: 0, range: 1, target: 'other' };
 
 /** Why `u` can't get into `v`, wherever they're standing, or null if it can. */
 export function boardError(b: Battle, u: Unit, v: Unit): string | null {
-  if (v.kind !== 'vehicle' || v.down) return 'Not a vehicle';
-  if (u.kind === 'vehicle' || u.kind === 'turret' || u.kind === 'civilian') return `${u.name} can't ride in ${theVehicle(v)}`;
-  if (u.aboard === v.id) return `Already in ${theVehicle(v)}`;
-  if (Math.abs(speedOf(v)) > SAFE_EXIT) return `${capital(theVehicle(v))} is going too fast to get into`;
+  if (v.kind !== 'vehicle' || v.down) return strings.battle.notAVehicle;
+  if (u.kind === 'vehicle' || u.kind === 'turret' || u.kind === 'civilian') return strings.battle.cantRide(u.name, theVehicle(v));
+  if (u.aboard === v.id) return strings.battle.alreadyIn(theVehicle(v));
+  if (Math.abs(speedOf(v)) > SAFE_EXIT) return strings.battle.tooFastToGetInto(theVehicle(v));
   const crew = riders(b, v);
-  if (crew.some((r) => !isAlly(r, u))) return `Somebody else is in ${theVehicle(v)}`;
-  if (crew.length >= vehicleKind(v).seats) return `${capital(theVehicle(v))} is full`;
+  if (crew.some((r) => !isAlly(r, u))) return strings.battle.somebodyElse(theVehicle(v));
+  if (crew.length >= vehicleKind(v).seats) return strings.battle.full(theVehicle(v));
   // No stepping out to shoot and ducking back in: a parked car is no bunker.
-  if (u.acted) return `Can't get into ${theVehicle(v)} after acting this turn`;
+  if (u.acted) return strings.battle.actedCantGetIn(theVehicle(v));
   return null;
 }
 
@@ -2251,7 +2243,7 @@ export function board(b: Battle, u: Unit, v: Unit): BattleEvent[] {
   const err = boardError(b, u, v);
   if (err) throw new Error(err);
   const at = boardingSpot(b, u, v);
-  if (!at) throw new Error(`Can't get to ${theVehicle(v)} this turn`);
+  if (!at) throw new Error(strings.battle.cantGetTo(theVehicle(v)));
   const ev = at.path ? moveUnit(b, u, at, at.path) : [];
   u.aboard = v.id;
   u.x = v.x;
@@ -2260,7 +2252,7 @@ export function board(b: Battle, u: Unit, v: Unit): BattleEvent[] {
   v.team = u.team;
   v.crew = u.crew;
   ev.push({ t: 'board', id: u.id, vehicleId: v.id });
-  log(b, ev, `${u.name} gets into ${theVehicle(v)}.`, u.id);
+  log(b, ev, strings.battle.getsInto(u.name, theVehicle(v)), u.id);
   b.version++;
   updateSightings(b, ev);
   return ev;
@@ -2276,10 +2268,10 @@ function exitSpot(b: Battle, u: Unit): P | null {
 /** Step out of the vehicle onto the nearest free spot. Going at any speed, you'd have to jump. */
 export function getOut(b: Battle, u: Unit): BattleEvent[] {
   const v = vehicleOf(b, u);
-  if (!v) throw new Error(`${u.name} isn't in a vehicle`);
-  if (Math.abs(speedOf(v)) > SAFE_EXIT) throw new Error(`${capital(theVehicle(v))} is going too fast to step out of: jump instead`);
+  if (!v) throw new Error(strings.battle.notInVehicle(u.name));
+  if (Math.abs(speedOf(v)) > SAFE_EXIT) throw new Error(strings.battle.tooFastToStepOut(theVehicle(v)));
   const spot = exitSpot(b, u);
-  if (!spot) throw new Error(`Nowhere to get out of ${theVehicle(v)} here`);
+  if (!spot) throw new Error(strings.battle.nowhereToGetOut(theVehicle(v)));
   return moveUnit(b, u, spot);
 }
 
@@ -2289,9 +2281,9 @@ export function getOut(b: Battle, u: Unit): BattleEvent[] {
  */
 export function jumpOut(b: Battle, u: Unit): BattleEvent[] {
   const v = vehicleOf(b, u);
-  if (!v) throw new Error(`${u.name} isn't in a vehicle`);
+  if (!v) throw new Error(strings.battle.notInVehicle(u.name));
   const ev: BattleEvent[] = [];
-  log(b, ev, `${u.name} jumps from ${theVehicle(v)} at ${kmh(speedOf(v))}.`, u.id);
+  log(b, ev, strings.battle.jumps(u.name, theVehicle(v), kmh(speedOf(v))), u.id);
   fling(b, u, v, ev);
   u.moveLeft = 0;
   b.version++;
@@ -2307,7 +2299,7 @@ export function checkWinner(b: Battle, ev?: BattleEvent[]): Team | null {
     if (!standing) {
       b.winner = (1 - team) as Team;
       for (const u of b.units) if (u.team === team && !u.down) u.down = true;
-      if (ev) log(b, ev, team === 0 ? 'Your team has fallen.' : 'Victory! The enemy is defeated.');
+      if (ev) log(b, ev, team === 0 ? strings.battle.teamFallen : strings.battle.victory);
       return b.winner;
     }
   }
@@ -2336,7 +2328,7 @@ export function beginTurn(b: Battle, team: Team): BattleEvent[] {
         b.actor = s.by;
         applyDamage(b, u, s.value, ev, { element: '火' });
         b.actor = undefined;
-        log(b, ev, `${u.name} burns for ${S.formatNum(s.value)}.`, u.id);
+        log(b, ev, strings.battle.burns(u.name, formatNum(s.value)), u.id);
       }
     }
     // Riders are inside: whatever the ground does, it does to the vehicle.
@@ -2345,7 +2337,7 @@ export function beginTurn(b: Battle, team: Team): BattleEvent[] {
     const st = unitStats(u);
     u.moveLeft = st.move * (hasStatus(u, 'mire') ? 0.25 : 1);
     u.acted = !!hasStatus(u, 'stun');
-    if (u.acted) log(b, ev, `${u.name} is stunned.`, u.id);
+    if (u.acted) log(b, ev, strings.battle.stunned(u.name), u.id);
     for (const s of u.statuses) s.turns--;
     u.statuses = u.statuses.filter((s) => s.turns > 0);
   }
@@ -2389,7 +2381,7 @@ function civiliansRound(b: Battle, ev: BattleEvent[]): void {
       ev.push({ t: 'down', id: o.id, safe: true });
     }
     // The police at the cordon let you know, whether or not you saw it.
-    log(b, ev, u.kind === 'vehicle' ? `${capital(theVehicle(u))} gets clear with ${crew.map((o) => o.name.toLowerCase()).join(' and ')} inside.` : `${u.name} gets clear.`);
+    log(b, ev, u.kind === 'vehicle' ? strings.battle.getsClearWith(theVehicle(u), crew.map((o) => o.name)) : strings.battle.getsClear(u.name));
   }
 }
 

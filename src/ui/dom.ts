@@ -1,3 +1,5 @@
+import { strings } from '../i18n';
+
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, unknown> | null;
 
@@ -48,7 +50,7 @@ export function modal(content: HTMLElement, opts: { wide?: boolean; dismissable?
   if (opts.dismissable === false) back.dataset.locked = '1';
   else {
     // There's no Esc on a phone: a close button, shown on small screens (see .modal-x).
-    box.prepend(h('button', { class: 'modal-x ghost', title: 'Close', onclick: close }, '×'));
+    box.prepend(h('button', { class: 'modal-x ghost', title: strings.dialogs.close, onclick: close }, '×'));
     back.addEventListener('pointerdown', (e) => {
       if (e.target === back) close();
     });
@@ -70,7 +72,7 @@ export function ask(title: string, text: string, yes: string, act: () => void): 
       null,
       h('h2', null, title),
       h('p', null, text),
-      h('div', { class: 'card-foot' }, h('button', { class: 'primary', onclick: () => { dlg.close(); act(); } }, yes), h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel')),
+      h('div', { class: 'card-foot' }, h('button', { class: 'primary', onclick: () => { dlg.close(); act(); } }, yes), h('button', { class: 'ghost', onclick: () => dlg.close() }, strings.dialogs.cancel)),
     ),
   );
 }

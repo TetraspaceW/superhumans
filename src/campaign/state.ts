@@ -4,6 +4,7 @@ import {
 } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { signatureRange } from '../core/scale';
+import { strings } from '../i18n';
 import type { Power } from '../core/powers';
 import { VEHICLES, type VehicleModel } from '../core/vehicles';
 import type { Ride } from '../battle/rules';
@@ -287,7 +288,7 @@ function drainUpkeep(c: Campaign, rng: Rng): void {
     if (c.renown < 25) {
       const grant = Math.min(15, 25 - c.renown);
       c.renown += grant;
-      news(c, `Local backers scraped together ◆ ${grant} renown to help you put a small outfit back on the streets.`, 'info');
+      news(c, strings.news.backers(grant), 'info');
     }
     return;
   }
@@ -300,14 +301,14 @@ function drainUpkeep(c: Campaign, rng: Rng): void {
   c.renown = 0;
   c.upkeepMissed = (c.upkeepMissed ?? 0) + 1;
   if (c.upkeepMissed === 1) {
-    news(c, 'Reputation is running dry — without new wins soon, team members will start walking out.', 'bad');
+    news(c, strings.news.runningDry, 'bad');
     return;
   }
   // Highest-upkeep member walks out first and returns to the city.
   const leaver = c.roster.reduce((a, b) => (dailyUpkeep(b) > dailyUpkeep(a) ? b : a));
   returnToCity(c, rng, leaver);
   c.upkeepMissed = 1;
-  news(c, `${leaver.name} walked out over slipping reputation and returned to the city.`, 'bad');
+  news(c, strings.news.walkedOut(leaver.name), 'bad');
 }
 
 /** Everyone heals a little each day; superhumans who went down are back on their feet once their time is up. The garage patches up the vehicles. */
@@ -339,7 +340,7 @@ export function advanceDay(c: Campaign): CitySighting[] {
   for (const s of c.sightings) {
     if (s.kind === 'threat' && s.expires < c.day) {
       if (s.missionKind) {
-        news(c, `Your trail on ${s.threat.name} went cold — they relocated before you hit them.`, 'info', s);
+        news(c, strings.news.trailCold(s.threat.name), 'info', s);
       } else {
         jobSucceeded(c, rng, s);
       }

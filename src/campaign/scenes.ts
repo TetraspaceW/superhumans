@@ -4,6 +4,7 @@
 import type { SceneSetup } from '../battle/rules';
 import { CRIMES, type Crime, type Hero, type Venue } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
+import { strings } from '../i18n';
 import { BLOCK, buildingAt, buildingsInBlock, isWater, type Building } from '../world/city';
 import type { Spot } from './places';
 import type { ThreatSighting } from './state';
@@ -130,7 +131,7 @@ export function planCrime(seed: number, rng: Rng, near: Spot, only?: string): Cr
 /** " (4 hostages)", to follow what they're doing. */
 export function civilianNote(crime: Crime, n: number): string {
   if (!n) return '';
-  return ` (${n} ${crime.held ? 'hostage' : 'bystander'}${n === 1 ? '' : 's'}${crime.held ? '' : ' caught up in it'})`;
+  return strings.scenes.civilians(crime.held, n);
 }
 
 /** At a turf war, which crew `h` fights for: 0 for the one that pulled the job, 1 for their rivals. */
@@ -147,15 +148,14 @@ export function battleScene(s: ThreatSighting, crews?: string[]): SceneSetup | u
   const n = s.civilians ?? 0;
   const [first, ...rest] = crime.civilians;
   const civilians = Array.from({ length: n }, (_, i) => (i === 0 || !rest.length ? first : rng.pick(rest)));
-  const who = [...new Set(civilians.map((x) => x.toLowerCase()))].join(' and ');
   const named = crews?.length === 2 && crews.every(Boolean);
-  const locked = crime.vehicle && n ? ` The ${who} ${n === 1 ? 'has' : 'have'} locked themselves inside ${crime.place} while the villains try to break in.` : '';
+  const locked = crime.vehicle && n ? strings.scenes.locked(civilians, n, crime.place) : '';
   return {
     indoors: crime.venue !== 'open' && crime.venue !== 'shore',
     label: crime.place,
     civilians,
     held: crime.held,
-    brief: `Caught in the act: ${named ? `the ${crews![0]} and the ${crews![1]} ` : ''}${crime.text}${civilianNote(crime, n)}.${locked} They haven't seen you yet.`,
+    brief: strings.scenes.brief(named ? crews! : null, crime.text, civilianNote(crime, n), locked),
     vehicle: crime.vehicle,
     crews,
   };

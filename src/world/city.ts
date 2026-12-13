@@ -544,7 +544,7 @@ export const Cover = { None: 0, Tree: 1, Hedge: 2, Fence: 3 } as const;
 export type Cover = (typeof Cover)[keyof typeof Cover];
 /** Damage that clears a cell of each: a tree's branches shot away, a hedge torn through, a fence panel kicked in. */
 export const COVER_HP: readonly number[] = [0, 80, 40, 20];
-export const COVER_NAME: readonly string[] = ['', 'tree', 'hedge', 'fence'];
+// What each is called is in strings.terrain.covers.
 /**
  * The share of what's left of a shot that each metre of it soaks up as the shot goes through, taking that much damage
  * itself, up to what it has left. A tree's canopy is several metres across, so it soaks less a metre.

@@ -9,6 +9,7 @@ import type { CityState } from '../battle/structures';
 import { hash2 } from '../core/rng';
 import { BLOCK, buildingsInRect } from '../world/city';
 import type { Camera } from './camera';
+import { strings } from '../i18n';
 
 /** Texture size, in texels. */
 const TEX = 128;
@@ -518,6 +519,5 @@ function texture(kind: Tex): HTMLCanvasElement {
 /** One line naming a field and its rules, for tooltips. */
 export function fieldTip(f: Field, turn: number): string {
   const info = FIELD_INFO[f.kind];
-  const left = f.until !== undefined ? ` ${f.until - turn} turn${f.until - turn === 1 ? '' : 's'} left.` : '';
-  return `${info.rules}${left}`;
+  return strings.hud.field(info.rules, f.until !== undefined ? f.until - turn : null);
 }

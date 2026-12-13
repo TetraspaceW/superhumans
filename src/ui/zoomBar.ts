@@ -1,7 +1,9 @@
 // The zoom bar over the map, in the city and in battle: a button for each grid level, the one in view lit up.
-import { GRID_LEVELS, formatMeters } from '../core/scale';
+import { formatMeters } from '../core/format';
+import { GRID_LEVELS } from '../core/scale';
 import type { MapView } from '../render/mapview';
 import { h } from './dom';
+import { strings } from '../i18n';
 
 export class ZoomBar {
   readonly el: HTMLElement;
@@ -13,7 +15,7 @@ export class ZoomBar {
     this.el = h(
       'div',
       { class: 'zoombar' },
-      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} grid (key ${g.level + 1})`, onclick: () => void view.zoomToLevel(g.level) }, formatMeters(g.size))),
+      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: strings.map.zoomTo(strings.gridLevels[g.level], g.level + 1), onclick: () => void view.zoomToLevel(g.level) }, formatMeters(g.size))),
       ...extra,
     );
   }

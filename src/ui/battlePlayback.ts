@@ -1,5 +1,5 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { formatMeters, formatNum } from '../core/scale';
+import { formatMeters, formatNum } from '../core/format';
 import { FIELD_INFO, type Field } from '../battle/fields';
 import { blips, unitById, visibleTo } from '../battle/rules';
 import type { Blip } from '../battle/rules';
@@ -9,6 +9,7 @@ import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects
 import type { FieldDrawOpts } from '../render/fields';
 import type { MapView } from '../render/mapview';
 import { center, sideColor, unitColor } from './battleBoard';
+import { strings } from '../i18n';
 
 /** How a unit is drawn: as it is, or during playback, as far as the animation has got. */
 export interface Display {
@@ -210,7 +211,7 @@ export class Playback {
     const units = ids.map((id) => unitById(this.b, id)).filter((u): u is Unit => !!u);
     const visible = units.map((u) => this.seen(u, snap.get(u.id)));
     if (!visible.some(Boolean)) return null;
-    if (!visible[0] && units[0]) return text.replace(units[0].name, 'Something unseen');
+    if (!visible[0] && units[0]) return text.replace(units[0].name, strings.hud.unseen);
     return text;
   }
 
@@ -234,7 +235,7 @@ export class Playback {
           const v = unitById(this.b, e.vehicleId);
           if (!d || !v) break;
           d.aboard = true;
-          if (this.seen(v, snap.get(v.id))) this.view.addEffect(floatText(center(v), 'In', '#cfe6ff', 13, 900, 20));
+          if (this.seen(v, snap.get(v.id))) this.view.addEffect(floatText(center(v), strings.statuses.in, '#cfe6ff', 13, 900, 20));
           break;
         }
         case 'move':
@@ -354,12 +355,11 @@ export class Playback {
           if (!this.seen(u, d)) break;
           const p = center(d);
           if (e.dodged) {
-            this.view.addEffect(floatText(p, u.kind === 'vehicle' ? 'MISS' : 'DODGE', '#cfe3ff', 16));
+            this.view.addEffect(floatText(p, u.kind === 'vehicle' ? strings.statuses.miss : strings.statuses.dodge, '#cfe3ff', 16));
           } else {
-            const tag = `${e.ambush ? 'AMBUSH ' : ''}${e.crit ? 'CRIT ' : ''}`;
-            this.view.addEffect(floatText(p, `${tag}${formatNum(e.amount)}`, e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
-            if (e.absorbed) this.view.addEffect(floatText(p, `shield −${formatNum(e.absorbed)}`, '#b0c4ff', 13, 1300, 24));
-            if (e.cover) this.view.addEffect(floatText(p, `cover −${formatNum(e.cover)}`, '#a6d98c', 13, 1300, e.absorbed ? 40 : 24));
+            this.view.addEffect(floatText(p, strings.statuses.hit(formatNum(e.amount), !!e.ambush, !!e.crit), e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
+            if (e.absorbed) this.view.addEffect(floatText(p, strings.statuses.shieldTook(formatNum(e.absorbed)), '#b0c4ff', 13, 1300, 24));
+            if (e.cover) this.view.addEffect(floatText(p, strings.statuses.coverTook(formatNum(e.cover)), '#a6d98c', 13, 1300, e.absorbed ? 40 : 24));
             this.view.shake(Math.max(0, Math.min(16, (rating - 3) * 2.2)));
           }
           await this.wait(150);
@@ -383,7 +383,7 @@ export class Playback {
         case 'breach': {
           const p = { x: e.x + 0.5, y: e.y + 0.5 };
           this.view.addEffect(flash(p, '#d8c8b0', 30, 400));
-          this.view.addEffect(floatText(p, 'Breach!', '#e6d5bd', 13, 1100, 10));
+          this.view.addEffect(floatText(p, strings.statuses.breach, '#e6d5bd', 13, 1100, 10));
           break;
         }
         case 'field': {
@@ -409,7 +409,7 @@ export class Playback {
             this.view.addEffect(ring(c, c.r * 1.15, '#ffd9a0', 1800));
             await this.wait(350);
             await this.view.flyTo({ x: c.x, y: c.y, mpp: (c.r * 3.4) / Math.min(cam.w, cam.h) }, { maxMs: 1700 });
-            this.view.addEffect(floatText(c, `${formatMeters(c.r * 2)} crater`, '#ffd9a0', 16, 1600, 40));
+            this.view.addEffect(floatText(c, strings.statuses.crater(formatMeters(c.r * 2)), '#ffd9a0', 16, 1600, 40));
             await this.wait(600);
           }
           break;
@@ -428,10 +428,10 @@ export class Playback {
           d.down = true;
           if (show && e.safe) {
             this.view.addEffect(ring(p, 1.5, sideColor(u), 900));
-            this.view.addEffect(floatText(p, 'SAFE', '#8affb0', 15, 1400, 44));
+            this.view.addEffect(floatText(p, strings.statuses.safe, '#8affb0', 15, 1400, 44));
             await this.wait(250);
           } else if (show) {
-            const what = u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : u.kind === 'vehicle' ? 'WRECKED' : u.kind === 'civilian' ? 'HURT' : 'DOWN';
+            const what = u.kind === 'minion' || u.kind === 'turret' ? strings.statuses.destroyed : u.kind === 'vehicle' ? strings.statuses.wrecked : u.kind === 'civilian' ? strings.statuses.hurt : strings.statuses.down;
             this.view.addEffect(ring(p, 1.5, sideColor(u), 900));
             this.view.addEffect(floatText(p, what, '#ff9a9a', 15, 1400, 44));
             await this.wait(250);

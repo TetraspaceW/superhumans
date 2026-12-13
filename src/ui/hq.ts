@@ -1,8 +1,9 @@
 // HQ's dialogs: the roster, hiring, the armoury, the garage, and picking a squad to deploy. Each takes `changed`,
 // called whenever it changes anything at HQ (the roster, the kit, the renown), so the screen behind can catch up.
-import { RATING_LABELS, type Power } from '../core/powers';
+import type { Power } from '../core/powers';
 import { GEAR, GEAR_TYPES, gearCost, gearKind, gearPower, heroTier, type Hero } from '../core/generate';
-import { ROUND_SECONDS, formatMeters, moveRange } from '../core/scale';
+import { formatMeters } from '../core/format';
+import { ROUND_SECONDS, moveRange } from '../core/scale';
 import { FOR_SALE, VEHICLES, vehicleSpeed, type VehicleKind } from '../core/vehicles';
 import { runningAt } from '../battle/rules';
 import { assignedLead } from '../campaign/arcs';
@@ -12,33 +13,33 @@ import {
   fitToFight, gearCountsByName, gearCountsByType, hireHuman, kitFor, save, seatsIn, totalUpkeep, unequippedKit,
   type Campaign, type GearCount, type Hire, type KitRef, type OwnedVehicle, type ThreatSighting,
 } from '../campaign/state';
+import { strings } from '../i18n';
 import { heroCard, powerChip } from './cards';
 import { clear, h, modal, toast } from './dom';
 
+const { hq } = strings;
+
 /** A superhuman's condition, or null if they're fighting fit and unhurt. */
 function condition(c: Campaign, hero: Hero): HTMLElement | null {
-  if ((hero.outUntil ?? 0) > c.day) return h('span', { class: 'cond out' }, `laid up until day ${hero.outUntil}`);
+  if ((hero.outUntil ?? 0) > c.day) return h('span', { class: 'cond out' }, hq.laidUp(hero.outUntil!));
   const lead = assignedLead(c, hero.id);
-  if (lead) return h('span', { class: 'cond work', title: `Analysing "${lead.title}" — off combat duty` }, 'analysing lead');
-  if (hero.health !== undefined) return h('span', { class: 'cond hurt' }, `wounded · ${Math.round(hero.health * 100)}% HP`);
+  if (lead) return h('span', { class: 'cond work', title: hq.analysingTip(lead.title) }, hq.analysing);
+  if (hero.health !== undefined) return h('span', { class: 'cond hurt' }, hq.wounded(Math.round(hero.health * 100)));
   return null;
 }
 
 /** "100 m a round (90 km/h) · 4 seats · armour 3" */
-const vehicleStats = (k: VehicleKind): string =>
-  `${formatMeters(vehicleSpeed(k))} a round (${k.kmh} km/h) · ${k.seats} seats · armour ${k.armour}${k.air ? ' · flies' : ''}`;
+const vehicleStats = (k: VehicleKind): string => hq.vehicleStats(formatMeters(vehicleSpeed(k)), k.kmh, k.seats, k.armour, k.air);
 
 /** A vehicle's condition, or null if it's good as new. */
 const dents = (v: OwnedVehicle): HTMLElement | null => {
-  const notes = [v.health !== undefined ? `damaged · ${Math.round(v.health * 100)}%` : '', v.wear ? `running at ${Math.round(runningAt(v.wear) * 100)}%` : ''];
-  return v.health === undefined && !v.wear ? null : h('span', { class: 'cond hurt' }, notes.filter(Boolean).join(' · '));
+  const notes = hq.dents(v.health !== undefined ? Math.round(v.health * 100) : null, v.wear ? Math.round(runningAt(v.wear) * 100) : null);
+  return v.health === undefined && !v.wear ? null : h('span', { class: 'cond hurt' }, notes);
 };
 
-const formatTypeCount = (n: GearCount): string =>
-  n.total === 0 ? '0 owned' : n.unequipped ? `${n.total} owned · ${n.unequipped} unequipped` : `${n.total} owned · all equipped`;
+const formatTypeCount = (n: GearCount): string => hq.typeCount(n.total, n.unequipped);
 
-const formatItemCount = (n: GearCount): string =>
-  n.total === 0 ? '0 owned' : n.unequipped ? `${n.total} owned (${n.unequipped} unequipped)` : `${n.total} owned`;
+const formatItemCount = (n: GearCount): string => hq.itemCount(n.total, n.unequipped);
 
 /** Group kit items by equipment type (Firearms, Melee, Grenades, Armour, Thermal goggles, Drones), with Tinker gadgets last. */
 function groupKit(items: KitRef[]): [string, KitRef[]][] {
@@ -48,7 +49,7 @@ function groupKit(items: KitRef[]): [string, KitRef[]][] {
     if (matched.length) groups.push([t.label, matched]);
   }
   const gadgets = items.filter((k) => k.tinker);
-  if (gadgets.length) groups.push(['Gadgets', gadgets]);
+  if (gadgets.length) groups.push([hq.gadgets, gadgets]);
   return groups;
 }
 
@@ -67,8 +68,8 @@ function unequippedTray(c: Campaign, kit: KitRef[], moved: () => void): HTMLElem
     h(
       'div',
       { class: 'unequipped-head' },
-      h('span', { class: 'unequipped-title' }, idle.length ? `Unequipped equipment (${idle.length})` : 'Unequipped equipment'),
-      h('span', { class: 'muted small' }, kit.length ? 'Drag and drop to equip.' : 'Buy equipment in the Armoury.'),
+      h('span', { class: 'unequipped-title' }, hq.unequipped(idle.length)),
+      h('span', { class: 'muted small' }, kit.length ? hq.dragToEquip : hq.buyInArmoury),
     ),
     groups.length
       ? groups.map(([label, items]) =>
@@ -79,7 +80,7 @@ function unequippedTray(c: Campaign, kit: KitRef[], moved: () => void): HTMLElem
             h('div', { class: 'chips' }, items.map((k) => carryable(powerChip(k.item), k.item))),
           ),
         )
-      : h('div', { class: 'muted small' }, kit.length ? 'All equipment is currently equipped to heroes.' : 'None yet.'),
+      : h('div', { class: 'muted small' }, kit.length ? hq.allEquipped : hq.noneYet),
   );
   return dropZone(c, tray, ARMOURY, moved);
 }
@@ -150,11 +151,11 @@ function holderSelect(c: Campaign, k: KitRef, kit: KitRef[], moved: () => void):
   const counselled = c.tutorial?.step === 'gear' && k.item.gear === GOGGLES ? gogglesFor(c)?.id : undefined;
   return h(
     'select',
-    { class: 'equip', 'data-tut': k.item.gear === GOGGLES ? 'goggles' : undefined, title: 'Who carries this', onchange: choose },
-    h('option', { value: ARMOURY, selected: k.holderId === null, disabled: !!counselled }, 'In the armoury'),
+    { class: 'equip', 'data-tut': k.item.gear === GOGGLES ? 'goggles' : undefined, title: hq.whoCarries, onchange: choose },
+    h('option', { value: ARMOURY, selected: k.holderId === null, disabled: !!counselled }, hq.inArmoury),
     c.roster.map((r) => {
       const fits = canCarry(c, r.id, k.item, kit);
-      return h('option', { value: r.id, selected: r.id === k.holderId, disabled: !fits || (!!counselled && r.id !== counselled) }, `→ ${r.name}${fits ? '' : ' (hands full)'}`);
+      return h('option', { value: r.id, selected: r.id === k.holderId, disabled: !fits || (!!counselled && r.id !== counselled) }, hq.carrier(r.name, !fits));
     }),
   );
 }
@@ -187,14 +188,8 @@ export function chooseSquad(c: Campaign, s: ThreatSighting, deploy: (squad: Hero
     const seats = seatsIn(taking);
     const kit = allKit(c);
     clear(body).append(
-      h('h2', null, `Deploy against ${s.threat.name}`),
-      h(
-        'div',
-        { class: 'muted' },
-        fit.length
-          ? `Threat ${s.threat.tier} — ${RATING_LABELS[s.threat.tier]}. Pick up to ${MAX_SQUAD} heroes. Equip gadgets and equipment by dragging and dropping.`
-          : 'Nobody is available to deploy (everyone is laid up or analysing leads).',
-      ),
+      h('h2', null, hq.deployAgainst(s.threat.name)),
+      h('div', { class: 'muted' }, fit.length ? hq.deployIntro(s.threat.tier, strings.ratings[s.threat.tier], MAX_SQUAD) : hq.nobodyFit),
       h(
         'div',
         { class: 'squad-pick' },
@@ -218,8 +213,8 @@ export function chooseSquad(c: Campaign, s: ThreatSighting, deploy: (squad: Hero
         }),
       ),
       unequippedTray(c, kit, moved),
-      h('div', { class: 'list-head' }, 'Vehicles'),
-      h('div', { class: `small${picked.size > seats ? ' bad' : ' muted'}` }, `${seats} seat${seats === 1 ? '' : 's'} for ${picked.size}.${picked.size > seats ? ` ${picked.size - seats} will go on foot: ${formatMeters(moveRange(0))} a round, unless they have powers.` : ''}`),
+      h('div', { class: 'list-head' }, hq.vehicles),
+      h('div', { class: `small${picked.size > seats ? ' bad' : ' muted'}` }, hq.seats(seats, picked.size, formatMeters(moveRange(0)))),
       c.vehicles.length
         ? h(
             'div',
@@ -242,12 +237,12 @@ export function chooseSquad(c: Campaign, s: ThreatSighting, deploy: (squad: Hero
               );
             }),
           )
-        : h('div', { class: 'hint' }, 'No vehicles: everyone goes on foot. Buy one in the Garage.'),
+        : h('div', { class: 'hint' }, hq.noVehicles),
       h(
         'div',
         { class: 'card-foot' },
-        h('button', { class: 'primary', 'data-tut': s.id === c.tutorial?.jobId ? 'deploy' : undefined, disabled: picked.size === 0, onclick: () => { close(); deploy(c.roster.filter((x) => picked.has(x.id)), taking); } }, `Deploy ${picked.size}`),
-        h('button', { class: 'ghost', 'data-tut': 'close', onclick: () => close() }, 'Cancel'),
+        h('button', { class: 'primary', 'data-tut': s.id === c.tutorial?.jobId ? 'deploy' : undefined, disabled: picked.size === 0, onclick: () => { close(); deploy(c.roster.filter((x) => picked.has(x.id)), taking); } }, hq.deploy(picked.size)),
+        h('button', { class: 'ghost', 'data-tut': 'close', onclick: () => close() }, hq.cancel),
       ),
     );
   });
@@ -266,8 +261,8 @@ export function openRoster(c: Campaign, changed: () => void): void {
       h(
         'div',
         { class: 'armoury-top' },
-        h('h2', null, `Roster (${c.roster.length}/${MAX_ROSTER})`),
-        h('span', { class: 'renown' }, `Total Upkeep: ◆ ${upkeep}/day`),
+        h('h2', null, hq.roster(c.roster.length, MAX_ROSTER)),
+        h('span', { class: 'renown' }, hq.totalUpkeep(upkeep)),
       ),
       h('div', { class: 'muted small' }),
       unequippedTray(c, kit, moved),
@@ -282,20 +277,20 @@ export function openRoster(c: Campaign, changed: () => void): void {
               const ref = kit.find((k) => k.item.id === g.id);
               if (!ref || ref.holderId === hero.id) return null;
               const holder = ref.holderId ? c.roster.find((r) => r.id === ref.holderId)?.name : null;
-              return h('span', { class: 'muted small' }, holder ? `carried by ${holder}` : 'in the armoury');
+              return h('span', { class: 'muted small' }, holder ? hq.carriedBy(holder) : hq.inTheArmoury);
             },
             footer: [
-              h('span', { class: 'muted small' }, `Upkeep: ◆ ${dailyUpkeep(hero)}/day`),
+              h('span', { class: 'muted small' }, hq.upkeep(dailyUpkeep(hero))),
               condition(c, hero),
               c.roster.length > 1
-                ? h('button', { class: 'ghost small', onclick: () => { dismissMember(c, hero); save(c); draw(); changed(); } }, 'Dismiss')
+                ? h('button', { class: 'ghost small', onclick: () => { dismissMember(c, hero); save(c); draw(); changed(); } }, hq.dismiss)
                 : null,
             ],
           });
           return dropZone(c, card, hero.id, moved);
         }),
       ),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, hq.close)),
     );
   });
 }
@@ -315,13 +310,13 @@ export function openArmoury(c: Campaign, changed: () => void): void {
       h(
         'div',
         { class: 'armoury-top' },
-        h('h2', null, 'Armoury'),
-        h('span', { class: 'renown' }, `◆ ${c.renown} renown`),
+        h('h2', null, hq.armoury),
+        h('span', { class: 'renown' }, hq.renown(c.renown)),
       ),
       h(
         'div',
         { class: 'muted' },
-        `Equipment is bought, not built, so anyone can carry it, superhumans included. Everyone can carry ${MAX_KIT} pieces of kit (equipment, or someone else's gadgets), or all of their own gadgets if they're a Tinker with more than that.`,
+        hq.armouryIntro(MAX_KIT),
       ),
       h(
         'div',
@@ -344,7 +339,7 @@ export function openArmoury(c: Campaign, changed: () => void): void {
               const buy = () => {
                 if (!buyGear(c, g.name)) return;
                 save(c);
-                toast(`Bought: ${g.name}`, 'good');
+                toast(hq.bought(strings.gear[g.name].name), 'good');
                 changed();
                 draw();
               };
@@ -352,9 +347,9 @@ export function openArmoury(c: Campaign, changed: () => void): void {
                 'div',
                 { class: `subrow armoury-row${c.tutorial?.step === 'gear' && g.name === GOGGLES ? ' recommended' : ''}` },
                 powerChip(gearPower(g, g.name)),
-                h('span', { class: 'muted small' }, g.desc),
+                h('span', { class: 'muted small' }, strings.gear[g.name].desc),
                 h('span', { class: `gear-count small${ic.total ? '' : ' muted'}` }, formatItemCount(ic)),
-                h('button', { class: 'small', 'data-tut': g.name === GOGGLES ? 'buy-goggles' : undefined, disabled: c.renown < cost, onclick: buy }, `Buy · ◆ ${cost}`),
+                h('button', { class: 'small', 'data-tut': g.name === GOGGLES ? 'buy-goggles' : undefined, disabled: c.renown < cost, onclick: buy }, hq.buy(cost)),
               );
             }),
           );
@@ -363,21 +358,21 @@ export function openArmoury(c: Campaign, changed: () => void): void {
       h(
         'div',
         { class: 'armoury-kit' },
-        h('div', { class: 'list-head' }, `Your kit (${kit.length})`),
+        h('div', { class: 'list-head' }, hq.yourKit(kit.length)),
         ownedGroups.length
           ? ownedGroups.map(([label, items]) =>
               h(
                 'div',
                 { class: 'armoury-kit-group' },
-                h('div', { class: 'sublabel' }, `${label} (${items.length})`),
+                h('div', { class: 'sublabel' }, hq.group(label, items.length)),
                 items.map((k) =>
-                  h('div', { class: 'subrow' }, powerChip(k.item), h('span', { class: 'muted small' }, k.tinker ? `gadget by ${k.tinker.name}` : k.item.desc), holderSelect(c, k, kit, moved)),
+                  h('div', { class: 'subrow' }, powerChip(k.item), h('span', { class: 'muted small' }, k.tinker ? hq.gadgetBy(k.tinker.name) : k.item.desc), holderSelect(c, k, kit, moved)),
                 ),
               ),
             )
-          : h('div', { class: 'hint' }, 'Nothing yet. Buy equipment above, hire people who bring their own, or recruit a Tinker.'),
+          : h('div', { class: 'hint' }, hq.noKit),
       ),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, hq.close)),
     );
   });
 }
@@ -386,14 +381,9 @@ export function openArmoury(c: Campaign, changed: () => void): void {
 export function openGarage(c: Campaign, changed: () => void): void {
   wideDialog((body, close, draw) => {
     clear(body).append(
-      h('div', { class: 'armoury-top' }, h('h2', null, 'Garage'), h('span', { class: 'renown' }, `◆ ${c.renown} renown`)),
-      h(
-        'div',
-        { class: 'muted' },
-        `A round is about ${ROUND_SECONDS} seconds: long enough to run ${formatMeters(moveRange(0))} flat out. Vehicles get the squad to the fight far faster than that `
-          + "once they're up to speed, though that takes a few rounds, and so does stopping again. You pick which to take when you deploy. Superhumans with real movement powers soon outpace all of them. Shot up, a vehicle runs slower; the garage patches up the damage a quarter a day. A wrecked one is gone.",
-      ),
-      h('div', { class: 'list-head' }, `Your vehicles (${c.vehicles.length})`),
+      h('div', { class: 'armoury-top' }, h('h2', null, hq.garage), h('span', { class: 'renown' }, hq.renown(c.renown))),
+      h('div', { class: 'muted' }, hq.garageIntro(ROUND_SECONDS, formatMeters(moveRange(0)))),
+      h('div', { class: 'list-head' }, hq.yourVehicles(c.vehicles.length)),
       c.vehicles.length
         ? h(
             'div',
@@ -403,8 +393,8 @@ export function openGarage(c: Campaign, changed: () => void): void {
               return h('div', { class: 'subrow garage-row' }, h('span', { class: 'vicon' }, k.icon), h('b', null, v.name), h('span', { class: 'muted small' }, vehicleStats(k)), dents(v));
             }),
           )
-        : h('div', { class: 'hint' }, 'Nothing in the garage: your squad goes on foot.'),
-      h('div', { class: 'list-head' }, 'For sale'),
+        : h('div', { class: 'hint' }, hq.emptyGarage),
+      h('div', { class: 'list-head' }, hq.forSale),
       h(
         'div',
         { class: 'armoury-group' },
@@ -413,7 +403,7 @@ export function openGarage(c: Campaign, changed: () => void): void {
             const v = buyVehicle(c, k.model);
             if (!v) return;
             save(c);
-            toast(`Bought: ${v.name}`, 'good');
+            toast(hq.bought(v.name), 'good');
             changed();
             draw();
           };
@@ -422,12 +412,12 @@ export function openGarage(c: Campaign, changed: () => void): void {
             { class: 'subrow armoury-row garage-shop' },
             h('span', null, h('span', { class: 'vicon' }, k.icon), ' ', h('b', null, k.name)),
             h('span', { class: 'small' }, h('div', null, vehicleStats(k)), h('div', { class: 'muted' }, k.desc)),
-            h('span', { class: 'gear-count small muted' }, `${c.vehicles.filter((v) => v.model === k.model).length} owned`),
-            h('button', { class: 'small', disabled: c.renown < k.cost, onclick: buy }, `Buy · ◆ ${k.cost}`),
+            h('span', { class: 'gear-count small muted' }, hq.owned(c.vehicles.filter((v) => v.model === k.model).length)),
+            h('button', { class: 'small', disabled: c.renown < k.cost, onclick: buy }, hq.buy(k.cost)),
           );
         }),
       ),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, hq.close)),
     );
   });
 }
@@ -437,18 +427,14 @@ export function openHire(c: Campaign, changed: () => void): void {
   const hire = (x: Hire) => {
     if (!hireHuman(c, x)) return;
     save(c);
-    toast(`${x.hero.name} joins your team!`, 'good');
+    toast(hq.joins(x.hero.name), 'good');
     changed();
   };
   wideDialog((body, close, draw) => {
     const full = c.roster.length >= MAX_ROSTER;
     clear(body).append(
-      h('h2', null, 'For hire'),
-      h(
-        'div',
-        { class: 'muted' },
-        "Unpowered humans looking for work.",
-      ),
+      h('h2', null, hq.forHire),
+      h('div', { class: 'muted' }, hq.hireIntro),
       c.forHire.length
         ? h(
             'div',
@@ -458,17 +444,17 @@ export function openHire(c: Campaign, changed: () => void): void {
               const card = heroCard(x.hero, {
                 equipped: x.kit,
                 footer: [
-                  h('button', { class: 'primary', disabled: full || poor, onclick: () => { hire(x); draw(); } }, `Hire · ◆ ${x.cost}`),
-                  h('span', { class: 'muted small' }, `Upkeep ◆ ${dailyUpkeep(x.hero)}/d`),
-                  h('span', { class: 'muted small' }, full ? 'Roster full' : poor ? 'Not enough renown' : `Moves on in ${x.expires - c.day + 1}d.`),
+                  h('button', { class: 'primary', disabled: full || poor, onclick: () => { hire(x); draw(); } }, hq.hire(x.cost)),
+                  h('span', { class: 'muted small' }, hq.upkeepShort(dailyUpkeep(x.hero))),
+                  h('span', { class: 'muted small' }, full ? hq.rosterFull : poor ? hq.notEnoughRenown : hq.movesOn(x.expires - c.day + 1)),
                 ],
               });
               card.classList.toggle('recommended', c.tutorial?.step === 'hire' && c.tutorial.hires.includes(x.hero.id));
               return card;
             }),
           )
-        : h('div', { class: 'hint' }, 'Nobody is looking for work right now. New faces turn up every few days.'),
-      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, 'Close')),
+        : h('div', { class: 'hint' }, hq.nobodyForHire),
+      h('div', { class: 'card-foot' }, h('button', { 'data-tut': 'close', onclick: () => close() }, hq.close)),
     );
   });
 }

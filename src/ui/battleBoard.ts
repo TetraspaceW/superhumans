@@ -1,5 +1,6 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { blastRange, formatMeters } from '../core/scale';
+import { formatMeters } from '../core/format';
+import { blastRange } from '../core/scale';
 import { STOPPED } from '../battle/drive';
 import { FIELD_INFO, FIELD_OF } from '../battle/fields';
 import {
@@ -15,6 +16,7 @@ import { CIVILIAN_FILL, RIVAL_COLOR, TEAM_COLORS, drawStack, drawToken, drawVehi
 import { buildingsInRect, type Building } from '../world/city';
 import type { Display, Playback } from './battlePlayback';
 import type { Previews } from './battlePreviews';
+import { strings } from '../i18n';
 
 /** The middle of a cell. */
 export const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
@@ -97,7 +99,7 @@ export class Board {
       const u = unitById(this.b, id);
       if (!u || this.playback.shown(u)) continue;
       drawToken(ctx, cam.sx(s.x + 0.5), cam.sy(s.y + 0.5), {
-        r: 12, fill: '#555b66', ring: TEAM_COLORS[1], symbol: '?', alpha: 0.5, dashed: true, label: `${u.name} (last seen)`,
+        r: 12, fill: '#555b66', ring: TEAM_COLORS[1], symbol: '?', alpha: 0.5, dashed: true, label: strings.board.lastSeen(u.name),
       });
     }
     for (const s of this.playback.sensed()) this.drawBlip(ctx, s);
@@ -380,25 +382,27 @@ export class Board {
     if (!a) {
       if (budget >= 1 && !empty) {
         const reach = this.previews.reach(u);
-        const wallNote = canBreakWalls(u) ? (u.avoidWalls ? ' · going around walls (B)' : ' · smashing walls (B)') : '';
-        const verb = u.kind === 'vehicle' ? (vehicleKind(u).air ? 'fly' : 'drive') : u.aboard && u.moveLeft < 1 ? 'get out' : 'move';
+        const { board } = strings;
+        const wallNote = canBreakWalls(u) ? (u.avoidWalls ? board.aroundWalls : board.smashingWalls) : '';
+        const how = u.kind === 'vehicle' ? (vehicleKind(u).air ? 'fly' : 'drive') : u.aboard && u.moveLeft < 1 ? 'getOut' : 'move';
+        const verb = board.verbs[how];
         // A rider's square reaches from the middle of the vehicle, but getting to its edge is free.
         const far = u.aboard ? Math.max(u.moveLeft, EXIT_STEP) : budget;
-        const going = Math.abs(speedOf(u)) > STOPPED ? `doing ${kmh(speedOf(u))}` : 'stopped';
-        const note = u.kind === 'vehicle' ? ` · ${going} · bright: it can stop there` : moveProfile(u).fly ? ' · flies over buildings' : wallNote;
+        const going = Math.abs(speedOf(u)) > STOPPED ? board.doing(kmh(speedOf(u))) : board.stopped;
+        const note = u.kind === 'vehicle' ? board.canStop(going) : moveProfile(u).fly ? board.fliesOver : wallNote;
         if (reach) {
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.w / cam.mpp, reach.h / cam.mpp);
           ctx.imageSmoothingEnabled = true;
-          const why = u.kind === 'vehicle' ? note : verb === 'get out' ? '' : wallNote || ' · walls in the way';
-          this.square(ctx, u, Math.floor(budget), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, u.kind === 'vehicle' ? `${verb}${why}` : `${verb} ${formatMeters(far)}${why}`);
+          const why = u.kind === 'vehicle' ? note : how === 'getOut' ? '' : wallNote || board.wallsInWay;
+          this.square(ctx, u, Math.floor(budget), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, u.kind === 'vehicle' ? `${verb}${why}` : `${board.reach(verb, formatMeters(far))}${why}`);
         } else {
-          this.square(ctx, u, Math.floor(budget), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${verb} ${formatMeters(far)}${note}`);
+          this.square(ctx, u, Math.floor(budget), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${board.reach(verb, formatMeters(far))}${note}`);
         }
       }
     } else if (a.target !== 'self') {
-      if (budget >= 1) this.square(ctx, u, Math.floor(budget) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, `reach (move + ${a.label})`);
-      this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, `${a.label} · ${formatMeters(a.range)}${a.kind === 'ranged' ? ' · needs a line of fire' : ''}`);
+      if (budget >= 1) this.square(ctx, u, Math.floor(budget) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, strings.board.moveAndAct(a.label));
+      this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, strings.board.attackRange(a.label, formatMeters(a.range), a.kind === 'ranged'));
     }
     if (!hover || this.unitAt(hover)) return;
     if (!a) {
@@ -449,21 +453,20 @@ export class Board {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const breaks = m.route?.breaks.length ?? 0;
-      const arrive = m.speed === undefined ? '' : Math.abs(m.speed) <= STOPPED ? ' · stops there' : ` · still doing ${kmh(m.speed)}`;
-      const text = m.route ? `${formatMeters(m.route.cost)}${breaks ? ` · smash ${breaks} wall${breaks === 1 ? '' : 's'}` : ''}${arrive}` : m.err ?? '…';
+      const stops = m.speed !== undefined && Math.abs(m.speed) <= STOPPED;
+      const text = m.route ? strings.board.route(formatMeters(m.route.cost), breaks, m.speed === undefined ? null : kmh(m.speed), stops) : m.err ?? '…';
       outlinedText(ctx, text, cam.sx(to.x) + 10, cam.sy(to.y), ok ? '#cfe6ff' : '#ff8080');
     } else if (a.kind === 'aoe') {
       const p = this.view.snap(hover.wx, hover.wy);
       const R = a.radius ?? 1;
-      const leaves = a.element ? ` · leaves ${FIELD_INFO[FIELD_OF[a.element]].name.toLowerCase()}` : '';
+      const leaves = a.element ? FIELD_INFO[FIELD_OF[a.element]].name : null;
       const caught = this.b.units.filter((o) => {
         if (o.kind !== 'civilian' || Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) > R) return false;
         const v = vehicleOf(this.b, o);
         return v ? !o.down && this.playback.shown(v) : this.playback.shown(o);
       }).length;
       const fall = this.previews.topple(u, a, p);
-      const warn = `${caught ? ` · ${caught} civilian${caught === 1 ? '' : 's'} in the blast!` : ''}${fall ? ` · brings down ${fall} building${fall === 1 ? '' : 's'}!` : ''}`;
-      this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, `blast zone ${formatMeters(2 * R + 1)}${leaves}${warn}`);
+      this.square(ctx, p, R, 'rgba(255,170,60,0.12)', 'rgba(255,190,90,0.9)', false, strings.board.blast(formatMeters(2 * R + 1), leaves, caught, fall));
     } else if (a.kind === 'analyze') {
       const p = this.analyzeSpot(hover);
       const R = a.radius ?? 1;
@@ -472,14 +475,14 @@ export class Board {
       if (L > R) this.square(ctx, p, L, 'rgba(255,215,106,0.04)', 'rgba(255,215,106,0.45)', true);
       this.square(
         ctx, p, R, near ? 'rgba(255,215,106,0.1)' : 'rgba(255,90,90,0.12)', near ? 'rgba(255,215,106,0.9)' : 'rgba(255,120,120,0.9)', false,
-        near ? `pins down anyone within ${formatMeters(R)} · maps buildings within ${formatMeters(L)}` : 'out of reach this turn',
+        near ? strings.board.analyze(formatMeters(R), formatMeters(L)) : strings.board.outOfReach,
       );
       if (L <= R) this.square(ctx, p, L, 'rgba(0,0,0,0)', 'rgba(255,215,106,0.45)', true);
     } else if (a.kind === 'turret') {
       const m = this.previews.turret(u, a, hover);
       const ok = !m.err;
       const color = ok ? 'rgba(140,240,170,0.95)' : 'rgba(255,120,120,0.9)';
-      this.square(ctx, m.at, 0, ok ? 'rgba(120,230,160,0.25)' : 'rgba(255,90,90,0.2)', color, false, ok ? `turret here · fires ${formatMeters(blastRange(Math.max(1, a.rating - 1)))}` : m.err!);
+      this.square(ctx, m.at, 0, ok ? 'rgba(120,230,160,0.25)' : 'rgba(255,90,90,0.2)', color, false, ok ? strings.board.turret(formatMeters(blastRange(Math.max(1, a.rating - 1)))) : m.err!);
       const c = center(m.at);
       ctx.beginPath();
       ctx.arc(cam.sx(c.x), cam.sy(c.y), 5, 0, Math.PI * 2);

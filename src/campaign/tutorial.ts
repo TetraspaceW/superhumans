@@ -7,6 +7,7 @@ import type { Battle } from '../battle/types';
 import { gearCost, gearKind, gearPower, generateHero, generateHuman, generateMook, heroTier, threatReward, type Hero } from '../core/generate';
 import type { Power, PowerClass } from '../core/powers';
 import { hashStr, type Rng } from '../core/rng';
+import { strings } from '../i18n';
 import { assignedLead, heroThinkerRating, isInvestigating } from './arcs';
 import { liveCraters, liveFields, liveHits } from './damage';
 import { landPoint, placeName } from './places';
@@ -189,7 +190,7 @@ export function backTutorial(c: Campaign): number {
   const short = stillToPay(c) + totalUpkeep(c) - c.renown;
   if (short <= 0) return 0;
   c.renown += short;
-  news(c, `Your backers chipped in ◆ ${short} so you could finish setting up.`, 'info');
+  news(c, strings.news.backersTutorial(short), 'info');
   return short;
 }
 
@@ -260,7 +261,7 @@ export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
     crime: crime.text, act: crime.id, civilians, rival: { factionId: rival?.id, ids: rivals.map((h) => h.id) },
     threat: {
       name: '', tier: 0, members: [], reward: 0,
-      desc: `Reported ${crime.text}${rival ? ` with the ${rival.name}` : ''} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.`,
+      desc: strings.crews.reportedIn(crime.text, placeName(at.x, at.y, c.worldSeed), civilianNote(crime, civilians), rival?.name),
     },
   };
   const player = squadKit(c, wearer);
@@ -342,13 +343,13 @@ export function layOnFirstFight(c: Campaign, ff: FirstFight, crew: number): Thre
   const superhumans = members.filter((m) => !m.mook);
   for (const hero of superhumans) {
     c.villains.push({ hero, factionId: f?.id, notoriety: 0, beaten: 0, known: [], x: s.x, y: s.y });
-    if (f) news(c, `A new superhuman, ${hero.name}, has been seen running with the ${f.name}.`, 'info', f);
+    if (f) news(c, strings.news.newRecruit(hero.name, f.name), 'info', f);
   }
   const tier = Math.max(...members.map(heroTier), ...rivals.map(heroTier));
   const rng = campaignRng(c);
   const g = factionById(c, s.rival?.factionId);
   Object.assign(s.threat, {
-    name: `${crewName(superhumans[0] ?? null, f, members.length, ', gone rogue')} vs ${crewName(null, g, rivals.length, '')}`,
+    name: strings.crews.versus(crewName(superhumans[0] ?? null, f, members.length, 'rogue'), crewName(null, g, rivals.length)),
     tier,
     members: [...members, ...rivals],
     reward: threatReward(rng, tier, f?.notoriety ?? 0) + threatReward(rng, Math.max(...rivals.map(heroTier)), g?.notoriety ?? 0),

@@ -9,6 +9,7 @@ import type { Element } from '../core/elements';
 import { gangName, generateHero, generateMook, heroTier, renameHero, threatReward, type Hero, type Threat } from '../core/generate';
 import type { Rng } from '../core/rng';
 import { damageFor } from '../core/scale';
+import { strings } from '../i18n';
 import {
   applyOrgJobEffects, isDistantVillain, orgBlocksTurfWar, orgBreakoutMultiplier,
 } from './arcs';
@@ -99,8 +100,6 @@ const ready = (c: Campaign, v: Villain, busy: Set<string>): boolean =>
 
 // ------------------------------------------------------------------ the cast
 
-const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
-
 /** Is anyone (villain, teammate, recruit or someone for hire) already going by this name? */
 export function nameTaken(c: Campaign, name: string): boolean {
   return (
@@ -117,7 +116,7 @@ export function spawnVillain(c: Campaign, rng: Rng, tier: number, at: Spot, fact
   for (let i = 0; i < 5 && nameTaken(c, hero.name); i++) hero = generateHero(rng, tier);
   // Still taken: they've inherited the name.
   const base = hero.name;
-  for (let n = 2; nameTaken(c, hero.name); n++) renameHero(hero, `${base} ${ROMAN[n] ?? n}`);
+  for (let n = 2; nameTaken(c, hero.name); n++) renameHero(hero, strings.names.inherited(base, n));
   const v: Villain = { hero, factionId, notoriety: 0, beaten: 0, known: [], x: at.x, y: at.y };
   c.villains.push(v);
   return v;
@@ -205,7 +204,7 @@ export function tickUnderworld(c: Campaign, rng: Rng, tier: number): void {
   if (atLarge < Math.min(MAX_AT_LARGE, 6 + c.day / 5) && rng.chance(0.3)) {
     const at = landPoint(c.worldSeed, rng, 36_000);
     const v = spawnVillain(c, rng, tier + rng.int(-2, 1), at);
-    news(c, `A new villain calling themselves ${v.hero.name} has surfaced in ${placeName(at.x, at.y, c.worldSeed)}.`, 'info', at);
+    news(c, strings.news.surfaced(v.hero.name, placeName(at.x, at.y, c.worldSeed)), 'info', at);
   }
 }
 
@@ -218,7 +217,7 @@ function releasePrisoners(c: Campaign, rng: Rng): void {
     v.jailedUntil = undefined;
     const f = factionById(c, v.factionId);
     if (!f) v.factionId = undefined;
-    news(c, `${v.hero.name} ${breakout ? 'has broken out of custody' : 'is out of custody'}${f ? ` and back with the ${f.name}` : ''}.`, breakout ? 'bad' : 'info', f ?? v);
+    news(c, strings.news.released(v.hero.name, breakout, f ? f.name : null), breakout ? 'bad' : 'info', f ?? v);
   }
 }
 
@@ -226,7 +225,7 @@ function runFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): void 
   const crew = factionMembers(c, f);
   if (!crew.length) {
     c.factions = c.factions.filter((x) => x !== f);
-    news(c, `The ${f.name} has broken up.`, 'good', f);
+    news(c, strings.news.brokenUp(f.name), 'good', f);
     return;
   }
   const free = crew.filter((v) => !inCustody(v));
@@ -235,8 +234,8 @@ function runFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): void 
   if (!boss || boss.factionId !== f.id || (inCustody(boss) && free.length)) {
     const next = strongest(free.length ? free : crew);
     if (next !== boss) {
-      const away = boss && boss.factionId === f.id && inCustody(boss) ? ` while ${boss.hero.name} is in custody` : '';
-      news(c, `${next.hero.name} now runs the ${f.name}${away}.`, 'info', f);
+      const away = boss && boss.factionId === f.id && inCustody(boss) ? boss.hero.name : null;
+      news(c, strings.news.nowRuns(next.hero.name, f.name, away), 'info', f);
       f.leaderId = next.hero.id;
       boss = next;
     }
@@ -249,9 +248,9 @@ function runFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): void 
     f.leaderId = rival.hero.id;
     if (rng.chance(0.5)) {
       leaveFaction(boss, f);
-      news(c, `${rival.hero.name} has taken over the ${f.name}. ${boss.hero.name} walked out and is working alone.`, 'info', f);
+      news(c, strings.news.takenOverAlone(rival.hero.name, f.name, boss.hero.name), 'info', f);
     } else {
-      news(c, `${rival.hero.name} has taken over the ${f.name} from ${boss.hero.name}.`, 'info', f);
+      news(c, strings.news.takenOver(rival.hero.name, f.name, boss.hero.name), 'info', f);
     }
     return;
   }
@@ -265,11 +264,11 @@ function recruit(c: Campaign, rng: Rng, f: Faction, boss: Villain, busy: Set<str
   if (loners.length && rng.chance(0.6)) {
     const v = rng.pick(loners);
     v.factionId = f.id;
-    news(c, `${v.hero.name} has joined the ${f.name}.`, 'info', f);
+    news(c, strings.news.joined(v.hero.name, f.name), 'info', f);
     return;
   }
   const v = spawnVillain(c, rng, tierOf(boss) - rng.int(0, 2), f, f.id);
-  news(c, `A new superhuman, ${v.hero.name}, has been seen running with the ${f.name}.`, 'info', f);
+  news(c, strings.news.newRecruit(v.hero.name, f.name), 'info', f);
 }
 
 function splitFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): void {
@@ -283,7 +282,7 @@ function splitFaction(c: Campaign, rng: Rng, f: Faction, busy: Set<string>): voi
   f.goons -= g.goons;
   const follower = rest.find(() => rng.chance(0.5));
   if (follower) follower.factionId = g.id;
-  news(c, `${boss.hero.name} has split from the ${f.name}${follower ? `, taking ${follower.hero.name} along,` : ''} and founded the ${g.name}.`, 'info', g);
+  news(c, strings.news.split(boss.hero.name, f.name, follower ? follower.hero.name : null, g.name), 'info', g);
 }
 
 /** Rough fighting strength of a gang right now. */
@@ -331,17 +330,7 @@ function clash(c: Campaign, rng: Rng, f: Faction, g: Faction, exposed: (v: Villa
   const fighters = [...factionMembers(c, f), ...factionMembers(c, g)].filter((v) => !inCustody(v));
   scuffle(c.damage, c.day, rng, at.x, at.y, Math.max(3, ...fighters.map(tierOf)) - 1, win.element);
   const place = placeName(at.x, at.y, c.worldSeed);
-  const hurt = victim ? ` ${victim.hero.name} was hurt.` : '';
-  news(
-    c,
-    rng.pick([
-      `The ${f.name} and the ${g.name} fought over turf in ${place}. The ${win.name} came out on top.${hurt}`,
-      `A gang war between the ${f.name} and the ${g.name} tore up ${place}. The ${lose.name} got the worst of it.${hurt}`,
-      `The ${lose.name} tried to muscle in on the ${win.name} in ${place} and were sent packing.${hurt}`,
-    ]),
-    'bad',
-    at,
-  );
+  news(c, rng.pick(strings.news.clash(f.name, g.name, win.name, lose.name, place, victim ? victim.hero.name : null)), 'bad', at);
 }
 
 function emerge(c: Campaign, rng: Rng, busy: Set<string>): void {
@@ -352,7 +341,7 @@ function emerge(c: Campaign, rng: Rng, busy: Set<string>): void {
     if (v.notoriety < 3 || !rng.chance(0.15)) continue;
     const f = foundFaction(c, rng, v, turfSpot(c, rng, v));
     f.goons = rng.int(3, 5);
-    news(c, `${v.hero.name}'s reputation has drawn a crew: meet the ${f.name}.`, 'info', f);
+    news(c, strings.news.drawnCrew(v.hero.name, f.name), 'info', f);
     return;
   }
   // Two loners working the same part of town team up.
@@ -365,16 +354,20 @@ function emerge(c: Campaign, rng: Rng, busy: Set<string>): void {
   const [boss, second] = tierOf(b) > tierOf(a) ? [b, a] : [a, b];
   const f = foundFaction(c, rng, boss, turfSpot(c, rng, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }));
   second.factionId = f.id;
-  news(c, `${boss.hero.name} and ${second.hero.name} have teamed up as the ${f.name}.`, 'info', f);
+  news(c, strings.news.teamedUp(boss.hero.name, second.hero.name, f.name), 'info', f);
 }
 
 // ------------------------------------------------------------------ jobs
 
+/** What a superhuman out on their own is called: "Halo, on a spree". The names are in strings.crews. */
+export type CrewTag = 'catastrophe' | 'back' | 'spree' | 'rogue' | 'atLarge';
+
 /** What a crew is called on the map. */
-export function crewName(lead: Hero | null, f: Faction | undefined, size: number, tag: string, formerLead?: string): string {
-  if (!lead) return f ? `${f.name} goons` : formerLead ? `${formerLead}'s goons` : 'Armed goons';
-  if (!f) return size > 1 ? `${lead.name}'s crew` : `${lead.name}${tag}`;
-  return size > 1 ? `${lead.name} and the ${f.name}` : `${lead.name} of the ${f.name}`;
+export function crewName(lead: Hero | null, f: Faction | undefined, size: number, tag?: CrewTag, formerLead?: string): string {
+  const { crews } = strings;
+  if (!lead) return f ? crews.goons(f.name) : formerLead ? crews.formerGoons(formerLead) : crews.armedGoons;
+  if (!f) return size > 1 ? crews.crew(lead.name) : tag ? crews[tag](lead.name) : lead.name;
+  return size > 1 ? crews.withGang(lead.name, f.name) : crews.ofGang(lead.name, f.name);
 }
 
 /** Who goes on a job: the superhuman leading it (if anyone), the superhumans with them, and how many goons. */
@@ -387,7 +380,7 @@ interface Crew {
 interface JobSpec extends Crew {
   at: Spot;
   faction?: Faction;
-  tag?: string;
+  tag?: CrewTag;
   /** A turf war: the rival gang's crew. */
   rival?: Crew & { faction: Faction };
 }
@@ -411,16 +404,16 @@ function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
   // The job itself: a bank, a house, the docks, somewhere near where they work; or a rival gang, out on the street.
   const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at, r && 'turf-war');
   const threat: Threat = {
-    name: crewName(j.lead?.hero ?? null, j.faction, members.length, j.tag ?? ''),
+    name: crewName(j.lead?.hero ?? null, j.faction, members.length, j.tag),
     tier,
     members,
     reward: threatReward(rng, tier, j.faction?.notoriety ?? j.lead?.notoriety ?? 0),
-    desc: `Reported ${crime.text}${r ? ` with the ${r.faction.name}` : ''} in ${placeName(at.x, at.y, c.worldSeed)}${civilianNote(crime, civilians)}.`,
+    desc: strings.crews.reportedIn(crime.text, placeName(at.x, at.y, c.worldSeed), civilianNote(crime, civilians), r?.faction.name),
   };
   if (r) {
     // Two crews to stop, and a bounty on each.
     const theirs = r.lead ? tierOf(r.lead) : 3;
-    threat.name += ` vs ${crewName(r.lead?.hero ?? null, r.faction, rivals.length, '')}`;
+    threat.name = strings.crews.versus(threat.name, crewName(r.lead?.hero ?? null, r.faction, rivals.length));
     threat.tier = Math.max(tier, theirs);
     threat.members = [...members, ...rivals];
     threat.reward += threatReward(rng, theirs, r.faction.notoriety);
@@ -466,7 +459,7 @@ function gangJob(c: Campaign, rng: Rng, f: Faction, lead: Villain | null, crew: 
 function soloJob(c: Campaign, rng: Rng, v: Villain): ThreatSighting {
   const tier = tierOf(v);
   const goons = tier <= 3 ? rng.int(tier, tier + 1) : tier <= 6 ? rng.int(0, 2) : 0;
-  const tag = tier >= 9 ? ', a walking catastrophe' : v.beaten ? ', back for more' : v.notoriety >= 2 ? ', on a spree' : ', gone rogue';
+  const tag: CrewTag = tier >= 9 ? 'catastrophe' : v.beaten ? 'back' : v.notoriety >= 2 ? 'spree' : 'rogue';
   return job(c, rng, { lead: v, superhumans: [v], goons, at: landPoint(c.worldSeed, rng, 4_000, v.x, v.y), tag });
 }
 
@@ -479,7 +472,7 @@ function freshJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
   if (hosts.length && rng.chance(0.25)) {
     const f = rng.pick(hosts);
     const v = spawnVillain(c, rng, tier, f, f.id);
-    news(c, `A new superhuman, ${v.hero.name}, has been seen running with the ${f.name}.`, 'info', f);
+    news(c, strings.news.newRecruit(v.hero.name, f.name), 'info', f);
     return gangJob(c, rng, f, v, [v]);
   }
   return soloJob(c, rng, spawnVillain(c, rng, tier, landPoint(c.worldSeed, rng, 36_000)));
@@ -511,9 +504,10 @@ export function planJob(c: Campaign, rng: Rng, tier: number): ThreatSighting {
 function crewLabel(c: Campaign, s: ThreatSighting): string {
   const superhumans = s.threat.members.filter((m) => !m.mook);
   const f = factionById(c, s.factionId);
-  if (!superhumans.length) return f ? `The ${f.name}'s goons` : s.threat.name;
+  const { crews } = strings;
+  if (!superhumans.length) return f ? crews.gangGoons(f.name) : s.threat.name;
   const lead = superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a));
-  return f ? `${lead.name} and the ${f.name}` : superhumans.length > 1 ? `${lead.name}'s crew` : lead.name;
+  return f ? crews.withGang(lead.name, f.name) : superhumans.length > 1 ? crews.crew(lead.name) : lead.name;
 }
 
 /** A job nobody stopped: the crew gets away with it and their reputation grows. A turf war is settled between them. */
@@ -537,7 +531,7 @@ export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
     const lead = superhumans[0]?.hero;
     scuffle(c.damage, c.day, rng, s.x, s.y, s.threat.tier - 1, lead ? primaryElement(lead) : f?.element);
   }
-  news(c, `${crewLabel(c, s)} got away with ${s.crime ?? 'it'}.`, 'bad', s);
+  news(c, strings.news.gotAway(crewLabel(c, s), s.crime), 'bad', s);
 }
 
 /** At a turf war, the crew that pulled the job and the rival crew. */
@@ -556,20 +550,20 @@ export function refreshThreat(c: Campaign, s: ThreatSighting, formerLead?: strin
   t.tier = Math.max(...t.members.map(heroTier));
   if (s.rival) {
     const [ours, theirs] = turfSides(s);
-    t.name = `${crewNow(c, ours, s.factionId)} vs ${crewNow(c, theirs, s.rival.factionId)}`;
+    t.name = strings.crews.versus(crewNow(c, ours, s.factionId), crewNow(c, theirs, s.rival.factionId));
     return;
   }
   const superhumans = t.members.filter((m) => !m.mook);
   const lead = superhumans.length ? superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a)) : null;
   if (lead && t.name.startsWith(lead.name)) return;
-  t.name = crewName(lead, factionById(c, s.factionId), t.members.length, ', still at large', formerLead);
+  t.name = crewName(lead, factionById(c, s.factionId), t.members.length, 'atLarge', formerLead);
 }
 
 /** What a crew that's still at large is called now, after whoever leads it. */
 function crewNow(c: Campaign, members: Hero[], factionId: string | undefined): string {
   const superhumans = members.filter((m) => !m.mook);
   const lead = superhumans.length ? superhumans.reduce((a, b) => (heroTier(b) > heroTier(a) ? b : a)) : null;
-  return crewName(lead, factionById(c, factionId), members.length, ', still at large');
+  return crewName(lead, factionById(c, factionId), members.length, 'atLarge');
 }
 
 /** What you've seen of a villain's powers: everything if analyzed, otherwise what they used. */
