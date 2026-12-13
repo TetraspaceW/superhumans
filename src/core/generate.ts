@@ -349,6 +349,8 @@ export interface Crime {
   held: boolean;
   /** The vehicle they're breaking into, with the civilians locked inside. */
   vehicle?: VehicleModel;
+  /** How often crews go for it, against 1 for an ordinary job. */
+  weight?: number;
 }
 
 export const CRIMES: Crime[] = [
@@ -365,6 +367,7 @@ export const CRIMES: Crime[] = [
   { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true, vehicle: 'armoured-car' },
   { id: 'rampage', text: 'rampaging through the streets', venue: 'open', place: 'the rampage', civilians: ['Bystander', 'Commuter'], count: [2, 5], held: false },
   { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false },
+  { id: 'truffle', text: 'stealing a truffle from a restaurant', venue: 'building', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'], count: [2, 5], held: true, weight: 0.01 },
 ];
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
@@ -373,7 +376,7 @@ export function gangName(rng: Rng, element?: Element): string {
   return `${first} ${rng.pick(GANG_B)}`;
 }
 
-export const crimeReport = (rng: Rng): string => rng.pick(CRIMES).text;
+export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.map((k) => [k.text, k.weight ?? 1] as const));
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>

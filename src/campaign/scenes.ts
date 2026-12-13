@@ -104,13 +104,19 @@ export interface CrimePlan {
   civilians: number;
 }
 
+/** Every crime in a random order, the likelier ones (by weight) nearer the front. */
+const byOdds = (rng: Rng): Crime[] =>
+  CRIMES.map((k) => [k, -Math.log(1 - rng.next()) / (k.weight ?? 1)] as const)
+    .sort((a, b) => a[1] - b[1])
+    .map(([k]) => k);
+
 /**
  * A job a crew working around `near` could pull, and exactly where. Downtown that's mostly banks and offices,
  * in the suburbs houses and corner shops, out in the country whatever can be done in the open. `only` picks the
  * crime (by id) rather than leaving it to chance.
  */
 export function planCrime(seed: number, rng: Rng, near: Spot, only?: string): CrimePlan {
-  const options = only ? CRIMES.filter((k) => k.id === only) : rng.shuffle([...CRIMES]);
+  const options = only ? CRIMES.filter((k) => k.id === only) : byOdds(rng);
   for (const crime of options) {
     const at = venueNear(seed, crime.venue, near);
     if (at) return { crime, at, civilians: rng.int(...crime.count) };
