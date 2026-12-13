@@ -1431,6 +1431,14 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
   return null;
 }
 
+/** The melee and ranged attacks `u` can make on `t` this turn, moving into reach first if need be. `orders`: as for approachFor. */
+export const attacksOn = (b: Battle, u: Unit, t: Unit, orders = false): ActionDef[] =>
+  actionsFor(b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(b, u, a, t, orders));
+
+/** The one of `options` that hits hardest. */
+export const hardest = (options: ActionDef[]): ActionDef =>
+  options.reduce((x, y) => (S.damageFor(y.rating) * (y.mult ?? 1) > S.damageFor(x.rating) * (x.mult ?? 1) ? y : x));
+
 // ------------------------------------------------------------------ execution
 
 /** Log a line. `ids` are the units involved, actor first, so the UI can hide what the player can't see. */

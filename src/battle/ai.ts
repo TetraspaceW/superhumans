@@ -1,7 +1,7 @@
 import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut,
+  SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, hardest,
   mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
   reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Blip,
 } from './rules';
@@ -561,9 +561,9 @@ function alight(b: Battle, u: Unit): BattleEvent[] | null {
 function workTheJob(b: Battle, u: Unit): BattleEvent[] {
   const prize = b.scene?.prize ? unitById(b, b.scene.prize) : undefined;
   if (!prize || prize.down || u.aboard) return [];
-  const options = actionsFor(b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(b, u, a, prize));
+  const options = attacksOn(b, u, prize);
   if (!options.length) return [];
-  const a = options.reduce((x, y) => (S.damageFor(y.rating) * (y.mult ?? 1) > S.damageFor(x.rating) * (x.mult ?? 1) ? y : x));
+  const a = hardest(options);
   try {
     return approachAndAct(b, u, a, { unit: prize });
   } catch {

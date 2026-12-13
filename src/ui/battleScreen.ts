@@ -1,12 +1,12 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { GRID_LEVELS, formatMeters, formatNum, damageFor } from '../core/scale';
+import { GRID_LEVELS, formatMeters, formatNum } from '../core/scale';
 import { vehicleSpeed } from '../core/vehicles';
 import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, fieldsAt } from '../battle/fields';
 import {
-  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, beginTurn, blurOf, board, boardError, canBreakWalls, classSymbol,
-  effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hpOf, moveBudget, moveUnit,
+  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, beginTurn, blurOf, board, boardError, canBreakWalls, classSymbol,
+  effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hardest, hpOf, moveBudget, moveUnit,
   driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, routeTo, running, setAvoidWalls, speedOf, theVehicle, unitStats, vehicleKind, vehicleOf,
   layoutRange,
 } from '../battle/rules';
@@ -269,12 +269,12 @@ export class BattleScreen implements Scene {
       toast(`${u.name} has already acted this turn`, 'warn');
       return;
     }
-    const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, target, true));
+    const options = attacksOn(this.b, u, target, true);
     if (!options.length) {
       toast(`${target.name} is out of reach this turn${sheltering(this.b, target) ? ' (sheltering in a building: no line of fire)' : ''}`, 'warn');
       return;
     }
-    const best = options.reduce((x, y) => (damageFor(y.rating) * (y.mult ?? 1) > damageFor(x.rating) * (x.mult ?? 1) ? y : x));
+    const best = hardest(options);
     void this.tryAction(best, { unit: target });
   }
 

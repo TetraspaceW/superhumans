@@ -1,7 +1,7 @@
 import { STOPPED } from '../battle/drive';
 import { flood, type PathResult } from '../battle/nav';
 import {
-  actionsFor, airborne, approachFor, boardError, boardingSpot, canBreakWalls, driveOptions, knowsCell, moveBudget, moveProfile, riders, routeTo,
+  airborne, attacksOn, boardError, boardingSpot, canBreakWalls, driveOptions, knowsCell, moveBudget, moveProfile, riders, routeTo,
   standError, turretSpotError, turretSpotNear, wouldTopple,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
@@ -135,7 +135,7 @@ export class Previews {
   attackHint(u: Unit, t: Unit): string {
     const key = `${u.id}:${t.id}:${this.b.version}:${u.moveLeft}`;
     if (this.hintCache?.key !== key) {
-      const options = actionsFor(this.b, u).filter((a) => (a.kind === 'melee' || a.kind === 'ranged') && approachFor(this.b, u, a, t, true));
+      const options = attacksOn(this.b, u, t, true);
       const sheltered = sheltering(this.b, t);
       this.hintCache = { key, text: options.length ? `Click: ${options.map((a) => a.label).join(' / ')}` : `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}` };
     }
