@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
 import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
-import { PARTITION_HP, PLAN_S, Part, buildingsInBlock, onRing, partAt, planOf, roomAt, type Building } from '../src/world/city';
+import { PARTITION_HP, PARTITION_SOAK, PLAN_S, Part, buildingsInBlock, onRing, partAt, planOf, roomAt, type Building } from '../src/world/city';
 import { PART_COLOR, baseColor } from '../src/world/terrain';
 import { castFlight, findPath, lineOfFire, lineOfSight, stepCost, walkPath } from '../src/battle/nav';
 import { actionsFor, createBattle, doAction, moveProfile, targetError } from '../src/battle/rules';
-import type { Battle, P, Unit } from '../src/battle/types';
+import type { Battle, BattleEvent, P, Unit } from '../src/battle/types';
 
 const SEED = 1234;
 let n = 0;
@@ -140,6 +140,22 @@ describe('clearing rooms', () => {
     expect(targetError(b, u, blast, { unit: v })).toBeNull();
     // Their own room is open to them.
     expect(lineOfSight(b.city, u, { x: x - 1, y })).toBe(true);
+  });
+
+  it('a partition or a door soaks up a share of a shot through it', () => {
+    for (const part of [Part.Partition, Part.Door]) {
+      const { b, units: [u, v] } = setup(H('Gunner', Pw('Blaster', 4)), H('Lurker', Pw('Striker', 2)));
+      const { x, y } = findWall(part);
+      place(u, { x: x - 3, y });
+      place(v, { x: x + 3, y });
+      v.revealed = 1;
+      v.statuses.push({ kind: 'stun', turns: 1, value: 0 });
+      const ev = doAction(b, u, actionsFor(b, u).find((a) => a.kind === 'ranged')!, { unit: v });
+      const hit = ev.find((e): e is Extract<BattleEvent, { t: 'damage' }> => e.t === 'damage' && e.id === v.id)!;
+      expect(b.city.damageAt(x, y)).toBeCloseTo(hit.cover!);
+      expect(hit.cover! / (hit.cover! + hit.amount / (hit.crit ? 1.75 : 1))).toBeCloseTo(PARTITION_SOAK);
+      expect(b.log.some((l) => l.includes(`(the ${part === Part.Door ? 'door' : 'partition'} in the way took`))).toBe(true);
+    }
   });
 
   it('a load-bearing wall stops shots as well as sight', () => {

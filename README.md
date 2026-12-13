@@ -68,7 +68,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   (`s <= 0.5`) for the rooms your side has seen or mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
   in breaker state crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
   and shots; partitions (30 HP) stop movement and sight, and doorways hide the next room (though from a doorway you can
-  see into the rooms either side), while shots go straight through both at anyone your side has spotted. A Thinker
+  see into the rooms either side), while shots go straight through both at anyone your side has spotted, each
+  partition or door on the way soaking up a fifth of the shot (up to the HP it has left). A Thinker
   close enough to pinpoint you, and anyone within earshot, still notice you through walls. Damage to the city is a list of structural hits: a wall,
   partition or door cell is breached when the hits on it exceed its HP, and a building collapses, crushing anyone
   inside, when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
@@ -78,7 +79,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   has spotted. The cells people stand in don't count, so from the edge of a wood you can see out, and be seen. Cover
   is decided cell by cell the way the map draws it close up, so what looks like a hedge hides people. It has a little
   HP (fence 20, hedge 40, tree 80): blasts, craters and wildfire tear through it like any structural hit, and you can
-  aim a punch or a shot at a cell of it to open a sight line.
+  aim a punch or a shot at a cell of it to open a sight line. A shot through it, hit or miss, loses some of itself on
+  the way: each metre soaks up a share of what's left of the shot (`COVER_SOAK`: tree 10%, hedge 15%, fence 20%) and
+  takes that as damage, up to the HP it has left. A weak shot through a tree's crown loses more than half of itself;
+  a heavy one loses a little and blows a hole through, opening the sight line along it.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
   so the same city stays consistent from region view down to lane markings.
 - **Underworld & Caseboard** (`src/campaign/underworld.ts`, `src/campaign/arcs.ts`, `src/ui/caseboard.ts`): villains are a persistent cast. Each has a record that outlives any
