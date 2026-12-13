@@ -1064,6 +1064,21 @@ function lookAround(b: Battle, u: Unit): void {
 /** Where each unit last looked around, and how many hits the city had taken then. */
 const lastLooked = new WeakMap<Unit, string>();
 
+/**
+ * The cells of a route along which `u` is inside a building, seeing the rooms it goes through. Walking, that's all of
+ * them. A Mover could be flying over the buildings on the way or passing through their walls, so only the last
+ * stretch counts, inside the building it ends up in: however it got in, it's under that roof.
+ */
+function roomsOnTheWay(b: Battle, u: Unit, path: P[], to: P): P[] {
+  const cells = [...cellsAlong(path)];
+  if (!moveProfile(u).fly) return cells;
+  const bd = b.city.inside(to.x, to.y);
+  if (!bd) return [];
+  let i = cells.length;
+  while (i > 0 && cells[i - 1].x >= bd.x0 && cells[i - 1].x < bd.x1 && cells[i - 1].y >= bd.y0 && cells[i - 1].y < bd.y1) i--;
+  return cells.slice(i);
+}
+
 /** Every cell along a route's straight legs. */
 function* cellsAlong(path: P[]): Generator<P> {
   for (let i = 1; i < path.length; i++) {
@@ -1475,8 +1490,7 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
     u.aboard = undefined;
     log(b, ev, `${u.name} gets out of ${theVehicle(v)}.`, u.id);
   }
-  // Walking through a building, you see the rooms you go through. Flying over it, only the roof.
-  if (u.team !== NEUTRAL && !moveProfile(u).fly) for (const c of cellsAlong(r.path)) seeFrom(b, u.team, c.x, c.y);
+  if (u.team !== NEUTRAL) for (const c of roomsOnTheWay(b, u, r.path, to)) seeFrom(b, u.team, c.x, c.y);
   setPos(b, u, to);
   if (r.breaks.length) {
     const power = wallBreakPower(u);

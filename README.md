@@ -41,8 +41,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   from (vision / `PINPOINT`, 83 m at Thinker 2), the smallest any Thinker on the side manages. `PINPOINT` (20) times
   closer it knows exactly where they are, as if it could see them. Closer still (vision / `LAYOUT`, 33 m at Thinker 2)
   it maps the floor plans of the buildings round it (`Battle.mapped`, kept for the rest of the fight). Anyone else
-  sees rooms one at a time (`Battle.rooms`, `lookAround`): the ones they walk through or stand in, the ones either
-  side of a doorway or breach they stand in, and any whose floor they can see through a breach within 100 m. Zoomed
+  sees rooms one at a time (`Battle.rooms`, `lookAround`): the ones they go through or stand in, the ones either
+  side of a doorway or breach they stand in, and any whose floor they can see through a breach within 100 m. A Mover
+  could be flying over the buildings on its way or through their walls, so it only sees the rooms it goes through
+  inside the building it lands in (`roomsOnTheWay`). Zoomed
   in, what your side hasn't seen is bare hatched floor inside the outer walls (`unknownRuns`), and the reach overlay
   leaves it alone. Analyze does at a distance what the passive does close by: aimed at any spot within vision, it
   pins down everyone within pinpointing range of it (`Battle.located`, seen wherever they are until their side's next
