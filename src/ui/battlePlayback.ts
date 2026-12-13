@@ -8,8 +8,7 @@ import { easeInOut, type View } from '../render/camera';
 import { beam, dust, flash, floatText, ring, trailPath } from '../render/effects';
 import type { FieldDrawOpts } from '../render/fields';
 import type { MapView } from '../render/mapview';
-import { TEAM_COLORS } from '../render/tokens';
-import { center, unitColor } from './battleBoard';
+import { center, sideColor, unitColor } from './battleBoard';
 
 /** How a unit is drawn: as it is, or during playback, as far as the animation has got. */
 export interface Display {
@@ -264,7 +263,7 @@ export class Playback {
           await this.frame(wpts, e.t === 'knockback' ? 1 / 8 : 1 / 25);
           const lens = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y));
           const total = lens.reduce((x, y) => x + y, 0) || 1;
-          this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : TEAM_COLORS[u.team]));
+          this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : sideColor(u)));
           await this.tween(Math.min(1100, 260 + (total / cam.mpp) * 0.9) * (e.t === 'knockback' ? 0.6 : 1), (t) => {
             if (turnBy) d.facing = turnFrom + turnBy * t;
             let along = t * total;
@@ -428,12 +427,12 @@ export class Playback {
           const show = this.seen(u, d);
           d.down = true;
           if (show && e.safe) {
-            this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
+            this.view.addEffect(ring(p, 1.5, sideColor(u), 900));
             this.view.addEffect(floatText(p, 'SAFE', '#8affb0', 15, 1400, 44));
             await this.wait(250);
           } else if (show) {
             const what = u.kind === 'minion' || u.kind === 'turret' ? 'DESTROYED' : u.kind === 'vehicle' ? 'WRECKED' : u.kind === 'civilian' ? 'HURT' : 'DOWN';
-            this.view.addEffect(ring(p, 1.5, TEAM_COLORS[u.team], 900));
+            this.view.addEffect(ring(p, 1.5, sideColor(u), 900));
             this.view.addEffect(floatText(p, what, '#ff9a9a', 15, 1400, 44));
             await this.wait(250);
           }

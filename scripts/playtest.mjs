@@ -8,7 +8,8 @@
 // car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
 // its first fight played out on Auto), saves (saving to slots, loading them, deleting them, and a great many of them),
 // sense (a Thinker senses a crew in a bank, Analyzes the square they're in, and the floor plan comes up), rooms (a
-// squad with no Thinker sees into the bank's rooms one at a time: stepping in, and through a breach).
+// squad with no Thinker sees into the bank's rooms one at a time: stepping in, and through a breach), turf (two
+// neighbouring gangs caught fighting a turf war, each crew's panel, played out on Auto).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
@@ -632,6 +633,103 @@ if (scenario === 'ruins') {
       await shot(`river-${mpp}`);
     }
   }
+}
+
+if (scenario === 'turf') {
+  await newGame();
+  const job = await page.evaluate(async () => {
+    const sh = window.__sh;
+    const c = sh.campaign();
+    const uw = await import('/superhumans/src/campaign/underworld.ts');
+    const { makeRng } = await import('/superhumans/src/core/rng.ts');
+    // Two gangs working next door to each other: sooner or later one of their jobs is a turf war.
+    const [f, g] = c.factions;
+    Object.assign(g, { x: f.x + 800, y: f.y });
+    const rng = makeRng(Date.now() >>> 0);
+    let s = null;
+    for (let i = 0; i < 500 && !s; i++) {
+      const j = uw.planJob(c, rng, 3 + (i % 3));
+      if (j.act === 'turf-war') s = j;
+    }
+    if (!s) return null;
+    s.found = true;
+    c.sightings.push(s);
+    const squad = [sh.hero(5, 'Thinker'), sh.hero(5, 'Brute'), sh.hero(5, 'Blaster')];
+    sh.startBattle(s, squad);
+    return { name: s.threat.name, desc: s.threat.desc, sides: uw.turfSides(s).map((side) => side.map((m) => m.name)) };
+  });
+  console.log('job', job);
+  if (!job) console.log('!! no turf war planned');
+  await sleep(4500);
+  await shot('opening');
+  const gangs = () => page.evaluate(() => {
+    const b = window.__sh.screen().b;
+    const us = b.units.filter((u) => u.team === 1 && !u.down);
+    if (us.length) window.__sh.view.flyTo(window.__sh.view.fitPoints(us.map((u) => ({ x: u.x, y: u.y })), 140, 1 / 40), { maxMs: 600 });
+  });
+  await gangs();
+  await sleep(2200);
+  await shot('gangs-closeup');
+  // Each crew's panel says whose side they're on, once there's someone from it in sight.
+  const panelled = new Set();
+  const panels = async () => {
+    for (const crew of [0, 1]) {
+      if (panelled.has(crew)) continue;
+      const pos = await page.evaluate((k) => {
+        const scr = window.__sh.screen();
+        const u = scr?.b.units.find((x) => x.team === 1 && x.crew === k && !x.down && scr.playback.shown(x));
+        if (!u) return null;
+        scr.select(u);
+        const cam = window.__sh.view.cam;
+        return { x: cam.sx(u.x + 0.5), y: cam.sy(u.y + 0.5), name: u.name, label: document.querySelector('.unit-head .team')?.textContent };
+      }, crew);
+      if (!pos) continue;
+      panelled.add(crew);
+      console.log(`crew ${crew}`, pos);
+      await page.mouse.move(pos.x, pos.y);
+      await sleep(500);
+      await shot(`crew${crew}-panel`);
+    }
+  };
+  await panels();
+  let log = '';
+  await page.evaluate(() => (window.__sh.view.speed = 4));
+  const idle = async () => {
+    for (let i = 0; i < 300; i++) {
+      const done = await page.evaluate(() => { const s = window.__sh.screen(); return !s || !s.busy; });
+      if (done) return;
+      await sleep(150);
+    }
+    console.log('!! timed out waiting for idle');
+  };
+  for (let turn = 0; turn < 8; turn++) {
+    const over = await page.evaluate(() => { const s = window.__sh.screen(); return !s || s.ended; });
+    if (over) break;
+    const ids = await page.evaluate(() => window.__sh.screen().b.units.filter((u) => u.team === 0 && !u.down).map((u) => u.id));
+    for (const id of ids) {
+      await page.evaluate((id) => {
+        const scr = window.__sh.screen();
+        const u = scr.b.units.find((x) => x.id === id);
+        if (!u || u.down || scr.ended) return;
+        scr.select(u);
+        [...document.querySelectorAll('button')].find((b) => b.textContent === 'Auto' && !b.disabled)?.click();
+      }, id);
+      await sleep(200);
+      await idle();
+    }
+    await page.evaluate(() => { const s = window.__sh.screen(); if (s && !s.ended) void s.endTurn(); });
+    await sleep(300);
+    await idle();
+    log = (await page.evaluate(() => window.__sh.screen()?.b.log.join('\n'))) ?? log;
+    if (await page.evaluate(() => { const s = window.__sh.screen(); return !!s && !s.ended; })) await gangs();
+    await sleep(900);
+    await shot(`turn${turn + 1}`);
+    await panels();
+  }
+  await sleep(2000);
+  await shot('end');
+  if (panelled.size < 2) console.log(`!! only saw crews ${[...panelled]}`);
+  console.log(log);
 }
 
 if (scenario === 'heist') {

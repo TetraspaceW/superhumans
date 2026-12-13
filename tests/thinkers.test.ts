@@ -4,8 +4,8 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { planFor } from '../src/battle/ai';
 import {
-  actionsFor, beginTurn, blips, blurOf, canSee, createBattle, doAction, knowsCell, knowsRoom, layoutRange, moveUnit, pinpointRange, senses,
-  targetError, unknownRuns, updateSightings, visibleTo,
+  actionsFor, beginTurn, blips, blurOf, canSee, createBattle, doAction, findStandable, knowsCell, knowsRoom, layoutRange, moveUnit, pinpointRange,
+  senses, standError, targetError, unknownRuns, updateSightings, visibleTo,
 } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
 import { Part, buildingsInBlock, onRing, partAt, planOf, roomAt, type Building } from '../src/world/city';
@@ -166,6 +166,30 @@ describe('Seeing into rooms', () => {
     const unseen = planOf(bd).rooms.findIndex((_, k) => !knowsRoom(b, 0, bd, k));
     const r = planOf(bd).rooms[unseen];
     expect(knowsCell(b, 0, bd, r.x0, r.y0)).toBe(false);
+  });
+
+  it("a Mover sees the rooms it crosses inside the building it lands in, but not the ones it flies past", () => {
+    const { b, mine: [u], bd, my } = setup([H('Flyer', P('Mover', 3))], [H('Hider', P('Striker', 2))]);
+    // Across the building and out the other side: flying over it or through it, there's no telling which.
+    const start = findStandable(b, u, bd.x0 - 4, my, 3)!;
+    const beyond = findStandable(b, u, bd.x1 + 3, my, 6, (x) => x >= bd.x1)!;
+    place(u, start.x, start.y);
+    moveUnit(b, u, beyond);
+    expect(seen(b, bd)).toBe(0);
+    // Into it, from outside, along a row with rooms to cross: whatever way it came in, it's under the roof once inside.
+    const rooms = (y: number) => new Set(Array.from({ length: bd.x1 - bd.x0 - 4 }, (_, i) => roomAt(bd, bd.x0 + 1 + i, y)).filter((k) => k >= 0));
+    let row = bd.y0 + 1;
+    while (rooms(row).size < 2 || b.city.cell(bd.x0 - 4, row).kind !== 'open') row++;
+    place(u, bd.x0 - 4, row);
+    u.moveLeft = 1_000;
+    let land = { x: bd.x1 - 3, y: row };
+    while (standError(b, u, land.x, row) || roomAt(bd, land.x, row) < 0) land = { x: land.x - 1, y: row };
+    moveUnit(b, u, land);
+    const crossed = new Set<number>();
+    for (let x = bd.x0 + 1; x <= land.x; x++) if (roomAt(bd, x, row) >= 0) crossed.add(roomAt(bd, x, row));
+    expect(crossed.size).toBeGreaterThan(1);
+    for (const k of crossed) expect(knowsRoom(b, 0, bd, k)).toBe(true);
+    expect(seen(b, bd)).toBe(crossed.size);
   });
 
   it('from a doorway you see into the rooms either side of it', () => {

@@ -8,13 +8,13 @@ import { PINPOINT, createBattle, runningAt } from './battle/rules';
 import { acceptDefector, resolveBattle, type ScarBase } from './campaign/aftermath';
 import { liveCraters, liveFields, liveHits } from './campaign/damage';
 import { landPoint, placeName } from './campaign/places';
-import { battleScene, civilianNote, planCrime } from './campaign/scenes';
+import { battleScene, civilianNote, planCrime, turfCrew } from './campaign/scenes';
 import {
   advanceDay, clearSave, kitFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type OwnedVehicle, type ThreatSighting,
 } from './campaign/state';
 import { tutorialHires, tutorialStarters } from './campaign/tutorial';
-import { villainById } from './campaign/underworld';
+import { turfCrews, villainById } from './campaign/underworld';
 import { generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
 import { MapView } from './render/mapview';
 import { buildingAt, buildingsInBlock } from './world/city';
@@ -138,9 +138,9 @@ function startBattle(s: ThreatSighting, squad: Hero[], rides: OwnedVehicle[] = [
     seed: first?.seed ?? hashStr(`${s.id}:${c.day}:${c.nonce++}`),
     center: { x: s.x, y: s.y },
     player: squad.map((hero) => ({ hero, kit: kitFor(c, hero.id) })),
-    enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known })),
+    enemy: s.threat.members.map((hero) => ({ hero, known: villainById(c, hero.id)?.known, crew: turfCrew(s, hero) })),
     scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
-    scene: battleScene(s),
+    scene: battleScene(s, turfCrews(c, s)),
     rides,
   });
   const base: ScarBase = { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length };

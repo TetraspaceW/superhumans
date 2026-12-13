@@ -41,8 +41,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   from (vision / `PINPOINT`, 83 m at Thinker 2), the smallest any Thinker on the side manages. `PINPOINT` (20) times
   closer it knows exactly where they are, as if it could see them. Closer still (vision / `LAYOUT`, 33 m at Thinker 2)
   it maps the floor plans of the buildings round it (`Battle.mapped`, kept for the rest of the fight). Anyone else
-  sees rooms one at a time (`Battle.rooms`, `lookAround`): the ones they walk through or stand in, the ones either
-  side of a doorway or breach they stand in, and any whose floor they can see through a breach within 100 m. Zoomed
+  sees rooms one at a time (`Battle.rooms`, `lookAround`): the ones they go through or stand in, the ones either
+  side of a doorway or breach they stand in, and any whose floor they can see through a breach within 100 m. A Mover
+  could be flying over the buildings on its way or through their walls, so it only sees the rooms it goes through
+  inside the building it lands in (`roomsOnTheWay`). Zoomed
   in, what your side hasn't seen is bare hatched floor inside the outer walls (`unknownRuns`), and the reach overlay
   leaves it alone. Analyze does at a distance what the passive does close by: aimed at any spot within vision, it
   pins down everyone within pinpointing range of it (`Battle.located`, seen wherever they are until their side's next
@@ -108,6 +110,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   fire and collapsing buildings hurt them. Hostages stay put while a villain is within 12 m; bystanders, and hostages
   nobody is guarding, run for it and are safe once they're outside and clear of the villains. Each civilian brought out
   safe earns 10% of the job's reward, each one your side hurts costs 20%, and the ones the villains hurt make the news.
+  A turf war takes two gangs: it's only ever a job for a gang with a neighbour to fight, and a crew from each is there,
+  squared up at either end of the street. The crews share the villains' turn but are each other's enemies (a unit's
+  `crew`): until they notice you they fight each other, and once one of your squad is close enough for them to hit by
+  next turn they turn on you, only hitting the other crew when it's right there. It's over once either crew is down, and
+  if nobody stops it, it's settled like any other gang war.
 - **Hiring** (`generateHuman` in `src/core/generate.ts`): ordinary humans come to HQ looking for work, from street
   toughs and hired guns to secret agents, assassins and masked vigilantes. They have no powers, but their training is
   rated like one (`mundane` powers), and the badasses who fight their way through a room of armed guards count as
@@ -170,8 +177,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   they are: choosing a first superhuman (at least one of the three is a Blaster, Brute or Striker 4 or better, their own
   or from a Tinker's one gadget, breaker state or changed form, and the coach says what that rating does), hiring a
   private investigator and two people trained to tier 3, putting the investigator on a gang from the Caseboard, buying
-  thermal goggles for the superhuman, and a first fight. That's a turf war on the investigated gang's patch against the
-  toughest of seven crews (a tier-3 superhuman and two goons, down to a single thug) the squad beats in all eight
+  thermal goggles for the superhuman, and a first fight. That's a turf war on the investigated gang's patch, with two
+  goons from the nearest other gang, against the toughest of seven crews (a tier-3 superhuman and two goons, down to a single thug) the squad beats in all eight
   playouts, whoever goes down along the way: four battle seeds, with the squad's AI taking its turns all at once and one
   at a time, since a superhuman who has to transform first can win one way and lose the other. They're played out on a
   pool of web workers as soon as the goggles are on, and the real fight starts from the first seed. During it the coach
