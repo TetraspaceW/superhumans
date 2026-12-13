@@ -367,7 +367,7 @@ export const CRIMES: Crime[] = [
   { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true, vehicle: 'armoured-car' },
   { id: 'rampage', text: 'rampaging through the streets', venue: 'open', place: 'the rampage', civilians: ['Bystander', 'Commuter'], count: [2, 5], held: false },
   { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false },
-  { id: 'truffle', text: 'stealing the truffle', venue: 'building', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'], count: [2, 5], held: true, weight: 0.01 },
+  { id: 'truffle', text: 'stealing the truffle from a restaurant', venue: 'building', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'], count: [2, 5], held: true, weight: 0.01 },
 ];
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
