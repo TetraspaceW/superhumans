@@ -8,7 +8,8 @@
 // car, driving, and an armoured-car hijacking played out on Auto), tutorial (the tutorial, done as it counsels, with
 // its first fight played out on Auto), saves (saving to slots, loading them, deleting them, and a great many of them),
 // sense (a Thinker senses a crew in a bank, Analyzes the square they're in, and the floor plan comes up), rooms (a
-// squad with no Thinker sees into the bank's rooms one at a time: stepping in, and through a breach), turf (two
+// squad with no Thinker sees into the bank's rooms one at a time: stepping in, and through a breach), camera (Region
+// from street level at HQ, and the camera getting back from a NaN, with and without a flight under way), turf (two
 // neighbouring gangs caught fighting a turf war, each crew's panel, played out on Auto).
 // URL=... points it at another dev server (e.g. one running from a worktree).
 import puppeteer from 'puppeteer-core';
@@ -464,13 +465,19 @@ if (scenario === 'play') {
 }
 
 if (scenario === 'underworld') {
+  /** The Underworld is a tab on the Caseboard. */
+  const openUnderworld = async () => {
+    await clickText('.topbar button', 'Caseboard');
+    await sleep(400);
+    await clickText('.modal button', 'Underworld (');
+  };
   await newGame();
   await page.evaluate(() => window.__sh.days(8));
   await sleep(800);
   await page.evaluate(() => window.__sh.view.flyTo(window.__sh.view.regionView()));
   await sleep(2200);
   await shot('city-turf-news');
-  await clickText('button', 'Underworld');
+  await openUnderworld();
   await sleep(600);
   await shot('underworld');
   await page.keyboard.press('Escape');
@@ -574,7 +581,7 @@ if (scenario === 'underworld') {
   const offered = await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Decline'));
   await clickText('button', offered ? 'Decline' : 'Back to the city');
   await sleep(2500);
-  await clickText('button', 'Underworld');
+  await openUnderworld();
   await sleep(600);
   await shot('underworld-after-capture');
 }
@@ -1173,8 +1180,8 @@ if (scenario === 'tutorial') {
 
 if (scenario === 'saves') {
   // Save slots: none at first, two saved from the city days apart, one saved over, one loaded over the game in progress
-  // (asking first), the tutorial's coach coming and going with the save it belongs to, one deleted, a reload to load
-  // from the title, then four hundred more, far more than localStorage would hold.
+  // (asking first), one deleted, a reload to load from the title, then four hundred more, far more than localStorage
+  // would hold.
   const state = () =>
     page.evaluate(() => {
       const c = window.__sh.campaign();
@@ -1242,22 +1249,6 @@ if (scenario === 'saves') {
   console.log('loaded "Day one":', await state(), await toasts());
   await shot('loaded');
 
-  await page.evaluate(() => window.__sh.startNew(true));
-  await sleep(600);
-  await clickText('.modal button', 'Choose');
-  await sleep(2500);
-  console.log('tutorial:', await state());
-  await saveAs('Tutorial');
-  await open();
-  await onSlot('Day one', 'Load');
-  await yes('Load');
-  console.log('loaded "Day one" over the tutorial:', await state());
-  await open();
-  await onSlot('Tutorial', 'Load');
-  await yes('Load');
-  console.log('loaded "Tutorial":', await state());
-  await shot('tutorial-back');
-
   await open();
   await onSlot('Day 4', 'Delete');
   await yes('Delete');
@@ -1297,6 +1288,41 @@ if (scenario === 'saves') {
   await onSlot('Copy 1', 'Load');
   await yes('Load');
   console.log('loaded "Copy 1":', await state());
+}
+
+if (scenario === 'camera') {
+  // Zooming right out from close in used to send the camera to NaN for good: a blank map, and flights that never end.
+  await newGame();
+  const cam = () => page.evaluate(() => {
+    const c = window.__sh.view.cam;
+    return { x: +c.x.toFixed(2), y: +c.y.toFixed(2), mpp: +c.mpp.toPrecision(3) };
+  });
+  // In the page: whether a flight is over within five seconds, and where the camera is then.
+  await page.evaluate(() => {
+    window.__landed = async (flight) => {
+      const c = window.__sh.view.cam;
+      const done = await Promise.race([flight.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+      return { done, at: { x: +c.x.toFixed(2), y: +c.y.toFixed(2), mpp: +c.mpp.toPrecision(3) } };
+    };
+  });
+  console.log('street level at HQ:', await page.evaluate(() => window.__landed(window.__sh.view.flyTo({ x: 0.5, y: 0.3, mpp: 1 / 140 }, { maxMs: 400 }))));
+  await clickText('button', 'Region');
+  await sleep(2500);
+  console.log('after Region:', await cam());
+  await shot('region-from-hq');
+  await page.evaluate(() => {
+    window.__sh.view.cam.y = NaN;
+    window.__sh.view.requestRender();
+  });
+  await sleep(500);
+  console.log('after a NaN with nothing flying:', await cam());
+  console.log('flying from a NaN:', await page.evaluate(() => {
+    const v = window.__sh.view;
+    v.cam.x = NaN;
+    return window.__landed(v.flyTo({ x: 5000, y: 3000, mpp: 0.5 }));
+  }));
+  console.log('flying to a NaN:', await page.evaluate(() => window.__landed(window.__sh.view.flyTo({ x: NaN, y: 0, mpp: 1 }))));
+  await shot('recovered');
 }
 
 if (scenario === 'sense') {
