@@ -8,6 +8,17 @@ export const TEAM_COLORS = ['#4da3ff', '#ff4d5e', '#f2d36b'] as const;
 /** What a civilian's token is filled with, since they have no powers to colour it. */
 export const CIVILIAN_FILL = '#8d96a6';
 
+/** The colour of a health bar this full (0..1): green, then amber below half, then red below a quarter. */
+export const hpColor = (frac: number): string => (frac > 0.5 ? '#5de08a' : frac > 0.25 ? '#f0c04a' : '#ff5a5a');
+
+/** A health bar `w` wide, centred on `x`, with its top at `y`. */
+function drawHpBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, hp: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.fillRect(x - w / 2 - 1, y - 1, w + 2, 6);
+  ctx.fillStyle = hpColor(hp);
+  ctx.fillRect(x - w / 2, y, w * Math.max(0, Math.min(1, hp)), 4);
+}
+
 export interface TokenStyle {
   r: number;
   fill: string;
@@ -92,11 +103,7 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
   }
   let by = y + r + 4;
   if (s.hp !== undefined) {
-    const w = Math.max(24, r * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(x - w / 2 - 1, by - 1, w + 2, 6);
-    ctx.fillStyle = s.hp > 0.5 ? '#5de08a' : s.hp > 0.25 ? '#f0c04a' : '#ff5a5a';
-    ctx.fillRect(x - w / 2, by, w * Math.max(0, Math.min(1, s.hp)), 4);
+    drawHpBar(ctx, x, by, Math.max(24, r * 2), s.hp);
     by += 8;
   }
   if (s.label) {
@@ -341,11 +348,7 @@ export function drawVehicle(ctx: CanvasRenderingContext2D, x: number, y: number,
   const half = marker ? MARKER_R : vehicleHalfHeight(s);
   let by = y + half + 5;
   if (s.hp !== undefined && !s.wreck) {
-    const w = Math.max(28, Math.min(80, s.len));
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(x - w / 2 - 1, by - 1, w + 2, 6);
-    ctx.fillStyle = s.hp > 0.5 ? '#5de08a' : s.hp > 0.25 ? '#f0c04a' : '#ff5a5a';
-    ctx.fillRect(x - w / 2, by, w * Math.max(0, Math.min(1, s.hp)), 4);
+    drawHpBar(ctx, x, by, Math.max(28, Math.min(80, s.len)), s.hp);
     by += 8;
   }
   if (s.label) {

@@ -1,7 +1,6 @@
 import { ELEMENT_INFO } from '../core/elements';
 import { CLASS_INFO, RATING_LABELS } from '../core/powers';
 import { heroTier, type Hero } from '../core/generate';
-import { GRID_LEVELS, formatMeters } from '../core/scale';
 import type { CityState } from '../battle/structures';
 import type { Crater } from '../battle/types';
 import { assignedLead } from '../campaign/arcs';
@@ -25,6 +24,7 @@ import { heroCard, powerChip } from './cards';
 import { openCaseboard } from './caseboard';
 import { clear, h, toast } from './dom';
 import { chooseSquad, openArmoury, openGarage, openHire, openRoster } from './hq';
+import { ZoomBar } from './zoomBar';
 
 /** A sighting's presence circle is drawn once it spans this many pixels. */
 const PRESENCE_PX = 9;
@@ -43,7 +43,7 @@ export class HubScreen implements Scene {
   private c: Campaign;
   private hooks: HubHooks;
   private hud: HTMLElement;
-  private els!: { top: HTMLElement; list: HTMLElement; news: HTMLElement; card: HTMLElement; zoom: HTMLElement; caseBtn: HTMLButtonElement };
+  private els!: { top: HTMLElement; list: HTMLElement; news: HTMLElement; card: HTMLElement; zoom: ZoomBar; caseBtn: HTMLButtonElement };
   private selected: CitySighting | null = null;
   private placed: { s: CitySighting; sx: number; sy: number }[] = [];
   private damage = new DamageLayer();
@@ -96,10 +96,7 @@ export class HubScreen implements Scene {
   }
 
   onViewChange(): void {
-    const lvl = this.view.gridLevel().level;
-    for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
-      btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
-    }
+    this.els.zoom.update();
   }
 
   drawGround(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
@@ -230,12 +227,7 @@ export class HubScreen implements Scene {
   // ---------------------------------------------------------------- UI
 
   private build(): HTMLElement {
-    const zoom = h(
-      'div',
-      { class: 'zoombar' },
-      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
-      h('button', { title: 'Whole region', onclick: () => void this.view.flyTo(this.view.regionView()) }, 'Region'),
-    );
+    const zoom = new ZoomBar(this.view, h('button', { title: 'Whole region', onclick: () => void this.view.flyTo(this.view.regionView()) }, 'Region'));
     const caseBtn = h('button', { class: 'case-btn', 'data-tut': 'caseboard', onclick: () => this.openCaseboard(), title: 'Caseboard, leads, gangs, and villains' }, 'Caseboard');
     // The roster, hire, armoury and garage dialogs change things at HQ.
     const changed = () => this.render();
@@ -255,7 +247,7 @@ export class HubScreen implements Scene {
         { class: 'topbar' },
         h('div', { class: 'logo' }, 'SUPERHUMANS'),
         this.els.top,
-        zoom,
+        zoom.el,
         h(
           'div',
           { class: 'topbar-actions' },

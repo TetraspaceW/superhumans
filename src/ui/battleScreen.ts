@@ -1,5 +1,5 @@
 import { ELEMENT_INFO } from '../core/elements';
-import { GRID_LEVELS, formatMeters, formatNum } from '../core/scale';
+import { formatMeters, formatNum } from '../core/scale';
 import { vehicleSpeed } from '../core/vehicles';
 import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
@@ -13,13 +13,14 @@ import {
 import type { ActionDef, Battle, BattleEvent, Crater, Status, Target, Team, Unit } from '../battle/types';
 import { fieldTip, fieldsMove } from '../render/fields';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
-import { TEAM_COLORS } from '../render/tokens';
+import { TEAM_COLORS, hpColor } from '../render/tokens';
 import { COVER_HP, COVER_NAME, PARTITION_HP, onRing } from '../world/city';
 import { Board, center, unitColor, type Selection } from './battleBoard';
 import { Playback } from './battlePlayback';
 import { Previews, sheltering } from './battlePreviews';
 import { elementBadge, powerChip } from './cards';
 import { clear, h, toast } from './dom';
+import { ZoomBar } from './zoomBar';
 
 type Mode = { kind: 'move' } | { kind: 'action'; a: ActionDef };
 
@@ -47,7 +48,7 @@ export class BattleScreen implements Scene {
   private onEnd: (o: BattleOutcome) => void;
   private hud: HTMLElement;
   private els!: {
-    turn: HTMLElement; zoom: HTMLElement; squad: HTMLElement; panel: HTMLElement; log: HTMLElement;
+    turn: HTMLElement; zoom: ZoomBar; squad: HTMLElement; panel: HTMLElement; log: HTMLElement;
     tip: HTMLElement; end: HTMLButtonElement; banner: HTMLElement;
   };
   private playback: Playback;
@@ -121,7 +122,7 @@ export class BattleScreen implements Scene {
   }
 
   onViewChange(): void {
-    this.updateZoomBar();
+    this.els.zoom.update();
     this.updateTip();
   }
 
@@ -423,12 +424,7 @@ export class BattleScreen implements Scene {
   // ---------------------------------------------------------------- HUD
 
   private buildHud(): HTMLElement {
-    const zoom = h(
-      'div',
-      { class: 'zoombar' },
-      GRID_LEVELS.map((g) => h('button', { 'data-level': g.level, title: `${g.name} grid (key ${g.level + 1})`, onclick: () => void this.view.zoomToLevel(g.level) }, formatMeters(g.size))),
-      h('button', { title: 'Fit everyone in view (F)', onclick: () => void this.fitAll() }, 'Fit'),
-    );
+    const zoom = new ZoomBar(this.view, h('button', { title: 'Fit everyone in view (F)', onclick: () => void this.fitAll() }, 'Fit'));
     const end = h('button', { class: 'end-turn', onclick: () => void this.endTurn() }, 'End turn ⏎');
     const speed = h(
       'select',
@@ -453,7 +449,7 @@ export class BattleScreen implements Scene {
         'div',
         { class: 'topbar' },
         this.els.turn,
-        zoom,
+        zoom.el,
         h('label', { class: 'toggle', title: 'Camera follows the action' }, cine, 'Cinematic'),
         h('label', { class: 'toggle' }, 'Speed ', speed),
         h('button', { class: 'ghost', onclick: () => this.retreat(), title: 'Abandon this fight' }, 'Retreat'),
@@ -479,13 +475,6 @@ export class BattleScreen implements Scene {
     b.classList.add('show');
   }
 
-  private updateZoomBar(): void {
-    const lvl = this.view.gridLevel().level;
-    for (const btn of this.els.zoom.querySelectorAll<HTMLButtonElement>('button[data-level]')) {
-      btn.classList.toggle('active', Number(btn.dataset.level) === lvl);
-    }
-  }
-
   private appendLog(text: string): void {
     const line = h('div', null, text);
     this.els.log.append(line);
@@ -497,7 +486,7 @@ export class BattleScreen implements Scene {
     const b = this.b;
     this.els.turn.textContent = `Turn ${b.turn} · ${b.winner !== null ? (b.winner === 0 ? 'Victory' : 'Defeat') : b.active === 0 ? (this.busy ? 'Resolving…' : 'Your move') : 'Enemy turn'}`;
     this.els.end.disabled = !this.canPlay();
-    this.updateZoomBar();
+    this.els.zoom.update();
 
     clear(this.els.squad).append(h('div', { class: 'panel-title' }, 'Squad'));
     const row = (u: Unit, rider: boolean) => {
@@ -858,7 +847,7 @@ function speedNote(u: Unit): string {
 
 function hpBar(frac: number, big = false): HTMLElement {
   const pct = Math.max(0, Math.min(1, frac)) * 100;
-  const color = frac > 0.5 ? '#5de08a' : frac > 0.25 ? '#f0c04a' : '#ff5a5a';
+  const color = hpColor(frac);
   return h('span', { class: `hpbar${big ? ' big' : ''}` }, h('span', { style: { width: `${pct}%`, background: color } }));
 }
 
