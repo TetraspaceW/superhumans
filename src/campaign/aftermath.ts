@@ -8,7 +8,7 @@ import { onBattleResolved, orgDefectionMultiplier, type Lead } from './arcs';
 import { recordDamage, repairEstimate } from './damage';
 import { placeName } from './places';
 import { MAX_ROSTER, campaignRng, type Campaign, type OwnedVehicle, type ThreatSighting } from './state';
-import { DOWN_DAYS, factionById, isLeader, learnPowers, news, refreshThreat, villainById, type Villain } from './underworld';
+import { DOWN_DAYS, factionById, isLeader, learnPowers, news, refreshThreat, turfSides, villainById, type Villain } from './underworld';
 
 export interface Aftermath {
   won: boolean;
@@ -145,10 +145,12 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     if (v.health !== undefined || v.wear !== undefined) out.dented.push(v);
   }
 
-  const f = factionById(c, s.factionId);
+  // At a turf war there are two gangs in it: the one that pulled the job, and their rivals.
+  const gangs = [factionById(c, s.factionId), factionById(c, s.rival?.factionId)];
+  const rivals = new Set(s.rival?.ids);
   const standing = new Set<string>();
   const beaten: Hero[] = [];
-  let goonsLost = 0;
+  const goonsLost = [0, 0];
   for (const u of b.units) {
     if (u.team !== 1 || !u.heroId) continue;
     const hero = s.threat.members.find((m) => m.id === u.heroId);
@@ -159,20 +161,22 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
       standing.add(hero.id);
       injure(c, hero, u.health, false);
     } else if (hero.mook) {
-      goonsLost++;
+      goonsLost[rivals.has(hero.id) ? 1 : 0]++;
     } else {
       injure(c, hero, 0, true);
       beaten.push(hero);
     }
   }
-  if (f) f.goons = Math.max(0, f.goons - goonsLost);
+  gangs.forEach((g, i) => {
+    if (g) g.goons = Math.max(0, g.goons - goonsLost[i]);
+  });
   const who = s.threat.name;
   const where = placeName(s.x, s.y, c.worldSeed);
 
   if (won) {
     c.victories++;
     c.sightings = c.sightings.filter((x) => x !== s);
-    if (f) f.notoriety = Math.max(0, f.notoriety - 1);
+    for (const g of gangs) if (g) g.notoriety = Math.max(0, g.notoriety - 1);
     for (const hero of rng.shuffle([...beaten])) {
       if (c.roster.length >= MAX_ROSTER) break;
       const v = villainById(c, hero.id);
@@ -209,8 +213,15 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     const v = villainById(c, m.id);
     if (v) v.notoriety++;
   }
-  if (f) f.notoriety++;
-  if (s.threat.members.length) {
+  if (s.rival) s.rival.ids = s.rival.ids.filter((id) => standing.has(id));
+  // At a turf war, only a gang with someone still standing gets the credit. And it takes two: once either side is
+  // down to nobody, the others have won it and go home.
+  const sides = turfSides(s);
+  gangs.forEach((g, i) => {
+    if (g && (!s.rival || sides[i].length)) g.notoriety++;
+  });
+  const settled = !!s.rival && sides.some((side) => !side.length);
+  if (s.threat.members.length && !settled) {
     refreshThreat(c, s, formerLead);
     out.ongoing = true;
     // They're still holding whoever didn't get out.

@@ -351,6 +351,8 @@ export interface Crime {
   vehicle?: VehicleModel;
   /** How often crews go for it, against 1 for an ordinary job. */
   weight?: number;
+  /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
+  rivals?: boolean;
 }
 
 export const CRIMES: Crime[] = [
@@ -366,7 +368,7 @@ export const CRIMES: Crime[] = [
   { id: 'docks', text: 'tearing up the docks', venue: 'shore', place: 'the docks', civilians: ['Dockworker'], count: [1, 3], held: false },
   { id: 'armoured-car', text: 'hijacking an armoured car', venue: 'open', place: 'the armoured car', civilians: ['Security guard', 'Driver'], count: [2, 2], held: true, vehicle: 'armoured-car' },
   { id: 'rampage', text: 'rampaging through the streets', venue: 'open', place: 'the rampage', civilians: ['Bystander', 'Commuter'], count: [2, 5], held: false },
-  { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false },
+  { id: 'turf-war', text: 'fighting a turf war', venue: 'open', place: 'the turf war', civilians: ['Bystander'], count: [0, 2], held: false, rivals: true },
   { id: 'truffle', text: 'stealing the truffle from a restaurant', venue: 'building', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'], count: [2, 5], held: true, weight: 0.01 },
 ];
 
@@ -376,7 +378,7 @@ export function gangName(rng: Rng, element?: Element): string {
   return `${first} ${rng.pick(GANG_B)}`;
 }
 
-export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.map((k) => [k.text, k.weight ?? 1] as const));
+export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.filter((k) => !k.rivals).map((k) => [k.text, k.weight ?? 1] as const));
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>

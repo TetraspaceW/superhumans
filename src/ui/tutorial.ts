@@ -615,7 +615,9 @@ export class Tutorial {
 
   private battleCard(b: Battle): Card {
     const c = this.c;
-    const crew = this.firstFight()?.threat.name ?? 'the crew';
+    const job = this.firstFight();
+    const crew = job?.rival ? 'the turf war' : job?.threat.name ?? 'the crew';
+    const gangs = !!b.scene?.crews;
     const squad = b.units.filter((u) => u.team === 0 && (u.kind === 'hero' || u.kind === 'mook'));
     if (this.phase === 'drive') {
       const superhuman = firstSuperhuman(c);
@@ -629,7 +631,9 @@ export class Tutorial {
           change && via
             ? h('p', null, `${superhuman.name} is fragile until they ${change[0]}. Before they get near the crew, select them and press ${change[1]} ${via.rating} in their panel: it takes their action for the turn, and gets them out of the car.`)
             : null,
-          b.scene && !b.scene.alerted ? h('p', { class: 'muted' }, "They haven't seen you yet. Until they do, they'll get on with the job.") : null,
+          b.scene && !b.scene.alerted
+            ? h('p', { class: 'muted' }, `They haven't seen you yet. Until they do, they'll get on with ${gangs ? 'fighting each other' : 'the job'}.`)
+            : null,
         ],
       };
     }
@@ -650,7 +654,7 @@ export class Tutorial {
     return {
       title: 'Keep at it',
       body: [
-        h('p', null, "Enemies you lose sight of are shown where you last saw them. Movers and Thinkers dodge some attacks, though the closer a shot is fired from, the less time they have to. Put the whole crew down to win; if it goes badly, Retreat (top bar) pulls everyone out."),
+        h('p', null, `Enemies you lose sight of are shown where you last saw them. Movers and Thinkers dodge some attacks, though the closer a shot is fired from, the less time they have to. Put ${gangs ? 'both gangs' : 'the whole crew'} down to win; if it goes badly, Retreat (top bar) pulls everyone out.`),
         h('p', { class: 'muted' }, 'Scroll to zoom and drag to pan; F fits everyone in view, Tab picks out whoever is next.'),
       ],
     };

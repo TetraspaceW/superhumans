@@ -2,7 +2,7 @@
 // waterfront. When you turn up the crew is there in the middle of it, along with whoever they've caught up in it.
 
 import type { SceneSetup } from '../battle/rules';
-import { CRIMES, type Crime, type Venue } from '../core/generate';
+import { CRIMES, type Crime, type Hero, type Venue } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { BLOCK, buildingAt, buildingsInBlock, isWater, type Building } from '../world/city';
 import type { Spot } from './places';
@@ -104,9 +104,10 @@ export interface CrimePlan {
   civilians: number;
 }
 
-/** Every crime in a random order, the likelier ones (by weight) nearer the front. */
+/** Every crime one crew can pull alone, in a random order, the likelier ones (by weight) nearer the front. */
 const byOdds = (rng: Rng): Crime[] =>
   CRIMES.map((k) => [k, -Math.log(1 - rng.next()) / (k.weight ?? 1)] as const)
+    .filter(([k]) => !k.rivals)
     .sort((a, b) => a[1] - b[1])
     .map(([k]) => k);
 
@@ -132,8 +133,14 @@ export function civilianNote(crime: Crime, n: number): string {
   return ` (${n} ${crime.held ? 'hostage' : 'bystander'}${n === 1 ? '' : 's'}${crime.held ? '' : ' caught up in it'})`;
 }
 
-/** The crime a crew is in the middle of when you turn up, for the battle. Jobs from older saves have none. */
-export function battleScene(s: ThreatSighting): SceneSetup | undefined {
+/** At a turf war, which crew `h` fights for: 0 for the one that pulled the job, 1 for their rivals. */
+export const turfCrew = (s: ThreatSighting, h: Hero): number | undefined => (s.rival ? (s.rival.ids.includes(h.id) ? 1 : 0) : undefined);
+
+/**
+ * The crime a crew is in the middle of when you turn up, for the battle. Jobs from older saves have none. `crews`:
+ * at a turf war, what the two crews are called.
+ */
+export function battleScene(s: ThreatSighting, crews?: string[]): SceneSetup | undefined {
   const crime = CRIMES.find((k) => k.id === s.act);
   if (!crime) return undefined;
   const rng = makeRng(hashStr(`${s.id}:scene`));
@@ -141,13 +148,15 @@ export function battleScene(s: ThreatSighting): SceneSetup | undefined {
   const [first, ...rest] = crime.civilians;
   const civilians = Array.from({ length: n }, (_, i) => (i === 0 || !rest.length ? first : rng.pick(rest)));
   const who = [...new Set(civilians.map((x) => x.toLowerCase()))].join(' and ');
+  const named = crews?.length === 2 && crews.every(Boolean);
   const locked = crime.vehicle && n ? ` The ${who} ${n === 1 ? 'has' : 'have'} locked themselves inside ${crime.place} while the villains try to break in.` : '';
   return {
     indoors: crime.venue !== 'open' && crime.venue !== 'shore',
     label: crime.place,
     civilians,
     held: crime.held,
-    brief: `Caught in the act: ${crime.text}${civilianNote(crime, n)}.${locked} They haven't seen you yet.`,
+    brief: `Caught in the act: ${named ? `the ${crews![0]} and the ${crews![1]} ` : ''}${crime.text}${civilianNote(crime, n)}.${locked} They haven't seen you yet.`,
     vehicle: crime.vehicle,
+    crews,
   };
 }

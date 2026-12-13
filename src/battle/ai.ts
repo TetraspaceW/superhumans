@@ -2,7 +2,7 @@ import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
   SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut,
-  mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
+  mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
   reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Blip,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
@@ -106,8 +106,8 @@ function turretSpot(b: Battle, u: Unit, a: ActionDef, enemies: Unit[]): P | null
 
 export function planFor(b: Battle, u: Unit): Plan | null {
   if (u.acted) return null;
-  const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o));
-  const allies = alive(b).filter((o) => o.team === u.team);
+  const enemies = alive(b).filter((o) => goesAfter(b, u, o) && visibleTo(b, u.team, o));
+  const allies = alive(b).filter((o) => isAlly(u, o));
   const weights = weigh(b, enemies);
   // Anyone else hit (a bystander, a teammate, someone out of sight) counts in full, less if they're fodder.
   const weight = (t: Unit) => weights.get(t) ?? (fodder(t) ? 0.6 : 1);
@@ -150,13 +150,19 @@ export function planFor(b: Battle, u: Unit): Plan | null {
     });
     return best;
   };
+  // At a turf war, once the heroes are close the crews turn on them: the other crew only gets hit if it's right there.
+  const focus = heroesClose(b, u);
+  const sideshow = (t: Unit) => focus && t.team === u.team;
   const plans: Plan[] = [];
-  const consider = (p: Plan) => {
+  /** Plans to hit the other crew while the heroes are close, which are only worth it without going after them. */
+  const inPassing = new Set<Plan>();
+  const consider = (p: Plan, at?: Unit) => {
     plans.push(p);
+    if (at && sideshow(at)) inPassing.add(p);
   };
   // Cheap optimistic test first; the best plans are checked properly below.
   const budget = moveBudget(b, u);
-  const reach = (a: ActionDef, t: Unit) => reachDist(u, t) - a.range <= budget;
+  const reach = (a: ActionDef, t: Unit) => reachDist(u, t) - a.range <= (sideshow(t) ? 0 : budget);
 
   for (const a of actionsFor(b, u)) {
     // Nobody gets out of a vehicle just to power up: they wait until there's something to hit.
@@ -165,7 +171,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'melee':
       case 'ranged':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: value(t, expectedDamage(u, t, a)) * worth(b, t) });
+          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: value(t, expectedDamage(u, t, a)) * worth(b, t) }, t);
         }
         break;
       case 'aoe':
@@ -178,10 +184,10 @@ export function planFor(b: Battle, u: Unit): Plan | null {
             const v = value(o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
-            const ours = o.team === u.team || (o.team === NEUTRAL && u.team === 0);
+            const ours = isAlly(u, o) || (o.team === NEUTRAL && u.team === 0);
             score += ours ? -2 * v - (exp >= hpOf(o) ? 12 : 0) : o.team === NEUTRAL ? 0 : v;
           }
-          consider({ action: a, target: { x: c.x, y: c.y }, score });
+          consider({ action: a, target: { x: c.x, y: c.y }, score }, c);
         }
         break;
       case 'summon':
@@ -198,7 +204,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         const pinned = (at: P): number => {
           let sum = 0;
           for (const o of alive(b)) {
-            if (!isFoe(u, o) || emptyVehicle(b, o) || visibleTo(b, u.team, o) || dist(at, o) > pinpointRange(b, u, o)) continue;
+            if (!goesAfter(b, u, o) || emptyVehicle(b, o) || visibleTo(b, u.team, o) || dist(at, o) > pinpointRange(b, u, o)) continue;
             sum += value(o, followUp(o, true)) + 0.5;
           }
           return sum;
@@ -260,7 +266,8 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   for (const p of plans) {
     const tp = p.target?.unit ?? (p.target?.x !== undefined ? { x: p.target.x, y: p.target.y! } : null);
     if (!tp || p.action!.target === 'self') return p;
-    if (approachFor(b, u, p.action!, tp)) return p;
+    const at = approachFor(b, u, p.action!, tp);
+    if (at && !(at.path && inPassing.has(p))) return p;
     if (++checked >= VALIDATE) break;
   }
   return null;
@@ -271,7 +278,7 @@ function foesSensed(b: Battle, u: Unit): Blip[] {
   if (u.team === NEUTRAL) return [];
   return blips(b, u.team).filter((s) => s.ids.some((id) => {
     const o = unitById(b, id);
-    return !!o && isFoe(u, o) && !emptyVehicle(b, o);
+    return !!o && goesAfter(b, u, o) && !emptyVehicle(b, o);
   }));
 }
 
@@ -282,9 +289,11 @@ const middleOf = (s: Blip): P => ({ x: s.x + Math.floor(s.size / 2), y: s.y + Ma
  * that's an aircraft up in the air, which can be shot over the rooftops.
  */
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean }) | null {
-  const enemies = alive(b).filter((o) => isFoe(u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
+  const enemies = alive(b).filter((o) => goesAfter(b, u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
   if (enemies.length) {
-    const t = enemies.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
+    // At a turf war, once the heroes are close it's them the crews go for.
+    const close = heroesClose(b, u) ? enemies.filter((o) => o.team !== u.team) : enemies;
+    const t = close.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
     return { x: t.x, y: t.y, visible: true, aloft: airborne(t) };
   }
   // Roughly where a Thinker senses them.
@@ -296,7 +305,7 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean 
   const seen = [...memory.entries()].filter(([id]) => !emptyVehicle(b, unitById(b, id))).map(([, s]) => s);
   if (seen.length) return seen.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Nobody in sight: head toward where the enemy came from.
-  const others = alive(b).filter((o) => isFoe(u, o) && !emptyVehicle(b, o));
+  const others = alive(b).filter((o) => goesAfter(b, u, o) && !emptyVehicle(b, o));
   if (!others.length) return null;
   return {
     x: others.reduce((s, o) => s + o.x, 0) / others.length,
@@ -387,12 +396,12 @@ interface Menace {
   hit: number;
 }
 
-/** Everyone in sight who could hurt `u` in their coming turn: not the stunned, nor anyone still busy with the job. */
+/** Everyone in sight who could hurt `u` in their coming turn: not the stunned, nor anyone with other things on their mind. */
 function menaces(b: Battle, u: Unit): Menace[] {
   const hp = Math.max(1, hpOf(u));
   const out: Menace[] = [];
   for (const e of alive(b)) {
-    if (!isFoe(u, e) || hasStatus(e, 'stun') || onTheJob(b, e) || !visibleTo(b, u.team, e)) continue;
+    if (!goesAfter(b, e, u) || hasStatus(e, 'stun') || !visibleTo(b, u.team, e)) continue;
     let range = 0;
     let ranged = false;
     let hit = 0;
@@ -435,6 +444,16 @@ const riskAt = (b: Battle, ms: Menace[], p: P): number => ms.reduce((s, m) => (c
 function strikeReach(b: Battle, u: Unit): number {
   const a = bestAttack(b, u);
   return unitStats(u).move + (a ? a.range + (a.radius ?? 0) : 0);
+}
+
+/**
+ * At a turf war, are the heroes close: could `u` get to one of them and hit them by next turn? Until then, the crews
+ * have each other to deal with.
+ */
+function heroesClose(b: Battle, u: Unit): boolean {
+  if (!rivalry(b, u)) return false;
+  const r = strikeReach(b, u);
+  return alive(b).some((h) => h.team !== u.team && goesAfter(b, u, h) && !emptyVehicle(b, h) && gap(u, h) <= r && visibleTo(b, u.team, h));
 }
 
 /** With less of its health than this at stake, nobody bothers keeping out of reach. */
@@ -571,6 +590,9 @@ function workTheJob(b: Battle, u: Unit): BattleEvent[] {
   }
 }
 
+/** At a turf war: is anyone in the other crew still standing? */
+const rivalry = (b: Battle, u: Unit): boolean => b.units.some((o) => !o.down && o.team === u.team && isFoe(u, o));
+
 /** After acting, with movement left: fall back out of reach if need be, or else carry on toward the fight. */
 function regroup(b: Battle, u: Unit): BattleEvent[] {
   const back = fallBack(b, u);
@@ -580,8 +602,8 @@ function regroup(b: Battle, u: Unit): BattleEvent[] {
 /** One unit's whole turn: act if worthwhile, otherwise advance and look again; then regroup. */
 export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   if (u.down || b.winner !== null) return [];
-  // Until they notice the heroes, villains caught in the act carry on with the job.
-  if (onTheJob(b, u)) return workTheJob(b, u);
+  // Until they notice the heroes, villains caught in the act carry on with the job. At a turf war, the job is the fight.
+  if (onTheJob(b, u) && !rivalry(b, u)) return workTheJob(b, u);
   if (u.kind === 'vehicle') return drive(b, u);
   if (u.acted) return u.aboard ? [] : regroup(b, u);
   const acted = tryAct(b, u);
