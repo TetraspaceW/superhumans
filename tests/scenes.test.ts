@@ -98,7 +98,7 @@ describe('crime scenes', () => {
     const scene = battleScene(s)!;
     expect(scene.label).toBe('the restaurant');
     expect(scene.civilians[0]).toBe('Head chef');
-    expect(scene.brief).toContain('stealing a truffle from a restaurant (3 hostages)');
+    expect(scene.brief).toContain('stealing the truffle (3 hostages)');
   });
 
   it('a bank job puts the crew inside the bank with the hostages, and the heroes outside', () => {
