@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
 import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
-import { PARTITION_HP, PARTITION_SOAK, PLAN_S, Part, buildingsInBlock, onRing, partAt, planOf, roomAt, type Building } from '../src/world/city';
+import { DOOR_SOAK, PARTITION_HP, PARTITION_SOAK, PLAN_S, Part, buildingsInBlock, onRing, partAt, planOf, roomAt, type Building } from '../src/world/city';
 import { PART_COLOR, baseColor } from '../src/world/terrain';
 import { castFlight, findPath, lineOfFire, lineOfSight, stepCost, walkPath } from '../src/battle/nav';
 import { actionsFor, createBattle, doAction, moveProfile, targetError } from '../src/battle/rules';
@@ -156,16 +156,16 @@ describe('clearing rooms', () => {
 
   it('a partition or a door soaks up a share of a shot through it', () => {
     for (const part of [Part.Partition, Part.Door]) {
-      const { b, units: [u, v] } = setup(H('Gunner', Pw('Blaster', 4)), H('Lurker', Pw('Striker', 2)));
+      const { b, units: [u, v] } = setup(H('Gunner', Pw('Blaster', 4), Pw('Thinker', 2)), H('Lurker', Pw('Striker', 2)));
       const { x, y } = findWall(part);
       place(u, { x: x - 3, y });
       place(v, { x: x + 3, y });
-      v.revealed = 1;
       v.statuses.push({ kind: 'stun', turns: 1, value: 0 });
       const ev = doAction(b, u, actionsFor(b, u).find((a) => a.kind === 'ranged')!, { unit: v });
       const hit = ev.find((e): e is Extract<BattleEvent, { t: 'damage' }> => e.t === 'damage' && e.id === v.id)!;
       expect(b.city.damageAt(x, y)).toBeCloseTo(hit.cover!);
-      expect(hit.cover! / (hit.cover! + hit.amount / (hit.crit ? 1.75 : 1))).toBeCloseTo(PARTITION_SOAK);
+      const expectedSoak = part === Part.Door ? DOOR_SOAK : PARTITION_SOAK;
+      expect(hit.cover! / (hit.cover! + hit.amount / (hit.crit ? 1.75 : 1))).toBeCloseTo(expectedSoak);
       expect(b.log.some((l) => l.includes(`(the ${part === Part.Door ? 'door' : 'partition'} in the way took`))).toBe(true);
     }
   });
@@ -204,7 +204,7 @@ describe('clearing rooms', () => {
     expect(route.breaks.length).toBe(0);
     const { cells } = walkPath(b.city, walker, route, route.cost);
     expect(cells.some((c) => partAt(part.bd, c.x, c.y) === Part.Door)).toBe(true);
-    const brute = moveProfile({ ...u, powers: [Pw('Brute', 2)] });
+    const brute = moveProfile({ ...u, powers: [Pw('Brute', 3)] });
     expect(stepCost(b.city, brute, part.x, part.y)).toBeGreaterThan(0);
     const bearing = findWall(Part.Wall);
     expect(stepCost(b.city, brute, bearing.x, bearing.y)).toBe(0);
@@ -233,12 +233,12 @@ describe('clearing rooms', () => {
     const { b, units: [u] } = setup(H('A', Pw('Striker', 2)), H('B', Pw('Striker', 2)));
     const part = findWall(Part.Partition);
     const prof = moveProfile(u);
-    const through = castFlight(b.city, prof, { x: part.x - 2, y: part.y }, { x: part.x + 3, y: part.y }, 5, 100);
+    const through = castFlight(b.city, prof, { x: part.x - 2, y: part.y }, { x: part.x + 3, y: part.y }, 5, 200);
     expect(through.hits).toEqual([{ at: { x: part.x, y: part.y }, force: PARTITION_HP, broke: true }]);
     // Crashing through took force out of the flight, so it lands past the partition but short of the full 5 m.
-    expect(through.end).toEqual({ x: part.x + 2, y: part.y });
+    expect(through.end).toEqual({ x: part.x + 1, y: part.y });
     const bearing = findWall(Part.Wall);
-    const stopped = castFlight(b.city, prof, { x: bearing.x - 2, y: bearing.y }, { x: bearing.x + 3, y: bearing.y }, 5, 100);
+    const stopped = castFlight(b.city, prof, { x: bearing.x - 2, y: bearing.y }, { x: bearing.x + 3, y: bearing.y }, 5, 200);
     expect(stopped.hits.length).toBe(1);
     expect(stopped.hits[0]).toMatchObject({ at: { x: bearing.x, y: bearing.y }, broke: false });
     expect(stopped.end).toEqual({ x: bearing.x - 1, y: bearing.y });

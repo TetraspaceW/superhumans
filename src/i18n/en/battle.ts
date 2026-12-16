@@ -204,6 +204,8 @@ export const battle = {
   slowed: (vehicle: string, percent: number) => `${cap(vehicle)} is down to ${percent}% of its top speed.`,
   /** A shot at a moving vehicle that misses it. `note` comes from inTheWay. */
   misses: (name: string, attack: string, vehicle: string, speed: string, note: string) => `${name}'s ${attack} misses ${vehicle}, doing ${speed}${note}.`,
+  /** A blind shot at someone you only hear that misses. `note` comes from inTheWay. */
+  missesBlind: (name: string, attack: string, target: string, note: string) => `${name}'s ${attack} shoots blind at ${target} and misses${note}.`,
   dodges: (name: string, attacker: string, attack: string, note: string) => `${name} dodges ${attacker}'s ${attack}${note}.`,
   hits: (name: string, ambush: boolean, crit: boolean, target: string, attack: string, damage: string, note: string) =>
     `${name}${ambush ? ' (from hiding)' : ''} ${crit ? 'critically hits' : 'hits'} ${target} with ${attack} for ${damage}${note}.`,

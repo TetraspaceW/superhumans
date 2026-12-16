@@ -4,13 +4,14 @@ import { blastRange } from '../core/scale';
 import { STOPPED } from '../battle/drive';
 import { FIELD_INFO, FIELD_OF } from '../battle/fields';
 import {
-  EXIT_STEP, airborne, canBreakWalls, capital, classSymbol, kmh, layoutRange, moveBudget, moveProfile, primaryPower, riders, speedOf, unitById, unknownRuns,
+  EXIT_STEP, airborne, awarenessOf, canBreakWalls, capital, classSymbol, kmh, layoutRange, moveBudget, moveProfile, primaryPower, riders, speedOf, teamAwareness, unitById, unknownRuns,
   vehicleKind, vehicleOf,
 } from '../battle/rules';
 import type { Blip } from '../battle/rules';
 import type { ActionDef, Battle, P, Status, Unit } from '../battle/types';
 import { DamageLayer } from '../render/damage';
 import { FieldLayer } from '../render/fields';
+import { FogLayer } from '../render/fog';
 import { strokeClippedRect, type MapView, type PointerInfo } from '../render/mapview';
 import { CIVILIAN_FILL, RIVAL_COLOR, TEAM_COLORS, drawStack, drawToken, drawVehicle, onVehicle, outlinedText, type VehicleStyle } from '../render/tokens';
 import { buildingsInRect, type Building } from '../world/city';
@@ -75,6 +76,7 @@ export class Board {
   private unseenCache = new Map<string, { n: number; runs: number[] }>();
   private damage = new DamageLayer();
   private ground = new FieldLayer();
+  private fog = new FogLayer();
 
   constructor(view: MapView, b: Battle, playback: Playback, previews: Previews) {
     this.view = view;
@@ -83,10 +85,11 @@ export class Board {
     this.previews = previews;
   }
 
-  /** What goes under everything: damaged buildings, unmapped floor plans and the fields. */
-  drawGround(ctx: CanvasRenderingContext2D, now: number): void {
+  /** What goes under everything: damaged buildings, unmapped floor plans, fields and fog of war. */
+  drawGround(ctx: CanvasRenderingContext2D, now: number, viewer?: Unit | null): void {
     this.drawStructures(ctx);
     this.ground.draw(ctx, this.view.cam, this.b.city, now, this.playback.fields(now));
+    this.fog.draw(ctx, this.view.cam, this.b, this.playback, viewer, this.view.plans());
   }
 
   drawWorld(ctx: CanvasRenderingContext2D, now: number, sel: Selection): void {
@@ -148,14 +151,16 @@ export class Board {
       const { u, sx, sy, r } = c.members[0];
       const d = this.playback.unit(u)!;
       const flags = [hasS(u, 'stun') ? '⚡' : '', hasS(u, 'burn') ? '🔥' : '', hasS(u, 'suppress') ? '−' : '', hasS(u, 'empower') ? '+' : '', hasS(u, 'exposed') ? '◎' : ''].join('');
+      const heardOnly = u.team !== 0 && teamAwareness(this.b, 0, u) === 'heard';
+      const unseenBySel = u.team !== 0 && sel.overlays && sel.selected && sel.selected.kind !== 'vehicle' && awarenessOf(this.b, sel.selected, u) !== 'seen';
       drawToken(ctx, sx, sy, {
         r,
         fill: unitColor(u),
         ring: sideColor(u),
         symbol: classSymbol(u),
         square: u.kind === 'turret',
-        dashed: d.hidden,
-        alpha: d.hidden ? 0.6 : 1,
+        dashed: d.hidden || heardOnly,
+        alpha: d.hidden ? 0.6 : heardOnly ? 0.72 : unseenBySel ? 0.8 : 1,
         selected: u === sel.selected,
         hp: d.health,
         label: zoomedIn || u === sel.selected || this.unitAt(sel.hover) === u ? u.name : undefined,

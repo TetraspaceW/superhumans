@@ -355,7 +355,7 @@ export class Playback {
           if (!this.seen(u, d)) break;
           const p = center(d);
           if (e.dodged) {
-            this.view.addEffect(floatText(p, u.kind === 'vehicle' ? strings.statuses.miss : strings.statuses.dodge, '#cfe3ff', 16));
+            this.view.addEffect(floatText(p, e.blind || u.kind === 'vehicle' ? strings.statuses.miss : strings.statuses.dodge, '#cfe3ff', 16));
           } else {
             this.view.addEffect(floatText(p, strings.statuses.hit(formatNum(e.amount), !!e.ambush, !!e.crit), e.crit || e.ambush ? '#ffd54a' : '#ff6b6b', e.crit ? 24 : 19));
             if (e.absorbed) this.view.addEffect(floatText(p, strings.statuses.shieldTook(formatNum(e.absorbed)), '#b0c4ff', 13, 1300, 24));

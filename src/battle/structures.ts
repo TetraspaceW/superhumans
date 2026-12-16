@@ -9,7 +9,7 @@
 import { REGION_HALF } from '../core/scale';
 import { strings } from '../i18n';
 import {
-  BLOCK, COVER_HP, COVER_SOAK, Cover, PARTITION_HP, PARTITION_SOAK, Part, buildingAt, buildingsInBlock, coverAt, isDoor,
+  BLOCK, COVER_HP, COVER_SOAK, Cover, DOOR_HP, DOOR_SOAK, PARTITION_HP, PARTITION_SOAK, Part, buildingAt, buildingsInBlock, coverAt, isDoor,
   isPaved, isWater, onRing, partAt, planOf, type Building,
 } from '../world/city';
 import type { Field } from './fields';
@@ -182,10 +182,10 @@ export class CityState {
     return this.sum(x, y, x, y, upto, (h) => (covers(h, x, y) ? h.dmg : 0));
   }
 
-  /** Damage that knocks a hole in the wall or door at cell (x, y) of the building. Partitions and doors are flimsy. */
+  /** Damage that knocks a hole in the wall or door at cell (x, y) of the building. */
   wallHpAt(b: Building, x: number, y: number): number {
     const part = partAt(b, Math.floor(x), Math.floor(y));
-    return part === Part.Partition || part === Part.Door ? PARTITION_HP : b.wallHp;
+    return part === Part.Door ? DOOR_HP : part === Part.Partition ? PARTITION_HP : b.wallHp;
   }
 
   wallBroken(b: Building, x: number, y: number, upto = this.hits.length): boolean {
@@ -217,9 +217,26 @@ export class CityState {
   /** What's at (x, y), a `Part` of a building still standing. */
   private partCell(b: Building, part: number, x: number, y: number, upto: number): CellInfo {
     if (part === FLOOR) return { kind: 'floor', building: b };
-    if (this.hits.length && this.damageAt(x, y, upto) >= (part === WALL ? b.wallHp : PARTITION_HP)) return { kind: 'hole', building: b };
+    const hp = part === WALL ? b.wallHp : part === DOOR ? DOOR_HP : PARTITION_HP;
+    if (this.hits.length && this.damageAt(x, y, upto) >= hp) return { kind: 'hole', building: b };
     if (part === DOOR) return { kind: 'door', building: b };
     return part === PARTITION ? { kind: 'wall', building: b, partition: true } : { kind: 'wall', building: b };
+  }
+
+  /**
+   * Does the 1 m cell (x, y) block sight to what's beyond it: a standing outer wall, partition wall, doorway, tree,
+   * hedge or fence? Equivalent to an unbroken wall or `conceals`, without allocating a CellInfo.
+   */
+  blocksSight(x: number, y: number, upto = this.hits.length): boolean {
+    const code = this.layout(x, y);
+    if (!code) return this.coverStanding(x, y, upto) !== Cover.None;
+    const kind = code & KIND;
+    if (kind === FLOOR) return false;
+    if (!this.hits.length) return true;
+    const b = this.layoutBuilding(code);
+    if (this.collapsed(b, upto)) return false;
+    const hp = kind === WALL ? b.wallHp : kind === DOOR ? DOOR_HP : PARTITION_HP;
+    return this.damageAt(x, y, upto) < hp;
   }
 
   /**
@@ -233,7 +250,8 @@ export class CityState {
     const kind = code & KIND;
     if (kind !== DOOR && kind !== PARTITION) return false;
     const b = this.layoutBuilding(code);
-    return !this.hits.length || (!this.collapsed(b, upto) && this.damageAt(x, y, upto) < PARTITION_HP);
+    const hp = kind === DOOR ? DOOR_HP : PARTITION_HP;
+    return !this.hits.length || (!this.collapsed(b, upto) && this.damageAt(x, y, upto) < hp);
   }
 
   /**
@@ -250,8 +268,9 @@ export class CityState {
     const kind = code & KIND;
     if (kind !== DOOR && kind !== PARTITION) return null;
     const b = this.layoutBuilding(code);
-    const left = this.hits.length ? (this.collapsed(b) ? 0 : PARTITION_HP - this.damageAt(x, y)) : PARTITION_HP;
-    return left > 0 ? { share: PARTITION_SOAK, left, name: kind === DOOR ? strings.terrain.door : strings.terrain.partition } : null;
+    const hp = kind === DOOR ? DOOR_HP : PARTITION_HP;
+    const left = this.hits.length ? (this.collapsed(b) ? 0 : hp - this.damageAt(x, y)) : hp;
+    return left > 0 ? { share: kind === DOOR ? DOOR_SOAK : PARTITION_SOAK, left, name: kind === DOOR ? strings.terrain.door : strings.terrain.partition } : null;
   }
 
   /**
@@ -373,8 +392,8 @@ export class CityState {
   }
 
   /** The intact building a cell is inside of (floor, doorway or breach), if any. */
-  inside(x: number, y: number): Building | null {
-    const c = this.cell(x, y);
+  inside(x: number, y: number, upto = this.hits.length): Building | null {
+    const c = this.cell(x, y, upto);
     return c.kind === 'floor' || c.kind === 'door' || c.kind === 'hole' ? c.building : null;
   }
 

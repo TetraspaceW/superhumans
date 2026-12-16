@@ -396,10 +396,13 @@ export type Part = (typeof Part)[keyof typeof Part];
 /** Closer in than this many metres a sample, the map shows what's inside buildings rather than their roofs. */
 export const PLAN_S = 0.5;
 
-/** Damage that knocks a hole in a partition wall or a door, whatever the building. */
-export const PARTITION_HP = 30;
-/** The share of a shot's damage a partition wall or a door soaks up as the shot goes through it (see COVER_SOAK). */
+/** Damage that knocks a hole in a partition wall, whatever the building. */
+export const PARTITION_HP = 80;
+/** The share of a shot's damage a partition wall soaks up as the shot goes through it (same as a fence in COVER_SOAK). */
 export const PARTITION_SOAK = 0.2;
+/** Damage that knocks a hole in a door, and the share of a shot's damage it soaks up. */
+export const DOOR_HP = 30;
+export const DOOR_SOAK = 0.2;
 
 export interface Room {
   /** The room's floor, in 1 m cells: [x0, x1) × [y0, y1). */

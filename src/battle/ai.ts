@@ -1,8 +1,8 @@
 import * as S from '../core/scale';
 import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
 import {
-  SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, hardest,
-  mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
+  BLIND_MISS, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, hardest,
+  linkedToThinker, mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
   reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Blip,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
@@ -16,15 +16,16 @@ export interface Plan {
 /** How many of the best-scoring plans get checked against real paths and sight lines. */
 const VALIDATE = 8;
 
-function expectedDamage(u: Unit, t: Unit, a: ActionDef): number {
+function expectedDamage(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false): number {
   // The closer in a shot is, the less chance there is of dodging it; and a moving vehicle is hard to hit.
   const frac = a.kind === 'ranged' ? gap(u, t) / a.range : 0.5;
   const dodge = Math.max(0, unitStats(t).dodge - 0.03 * unitStats(u).best.Thinker) * (a.kind === 'ranged' ? dodgeAt(frac) : 1);
   const evade = a.element === '天' ? 0 : evasion(t, a.kind, unitStats(u).best.Thinker, frac);
+  const blind = assumeSeen || a.element === '天' || a.kind === 'aoe' || awarenessOf(b, u, t) === 'seen' ? 0 : BLIND_MISS;
   const exposed = hasStatus(t, 'exposed');
   const hit = S.damageFor(a.rating) * (a.mult ?? 1) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
   // Against a vehicle, what counts is what gets through to its structure.
-  return structureHit(t, hit) * (1 - dodge) * (1 - evade);
+  return structureHit(t, hit) * (1 - dodge) * (1 - evade) * (1 - blind);
 }
 
 /** How much a target is worth hitting at all: an empty vehicle is just a vehicle. */
@@ -119,12 +120,13 @@ export function planFor(b: Battle, u: Unit): Plan | null {
     for (const a of actionsFor(b, o)) if (isAttack(a)) f(a, move);
   };
   /** What the rest of the side could do to `t`: each one's hardest hit that reaches it. */
-  const followUp = (t: Unit, now: boolean): number => {
+  const followUp = (t: Unit, now: boolean, linkedTo?: Unit): number => {
     let sum = 0;
     for (const o of allies) {
+      if (linkedTo && !linkedToThinker(b, o, linkedTo)) continue;
       let best = 0;
       strikes(o, now, (a, move) => {
-        if (reachDist(o, t) - a.range <= move) best = Math.max(best, expectedDamage(o, t, a));
+        if (reachDist(o, t) - a.range <= move) best = Math.max(best, expectedDamage(b, o, t, a, !!linkedTo));
       });
       sum += best;
     }
@@ -146,7 +148,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   const bestHit = (o: Unit, now: boolean): number => {
     let best = 0;
     strikes(o, now, (a, move) => {
-      for (const t of enemies) if (reachDist(o, t) - a.range <= move) best = Math.max(best, value(t, expectedDamage(o, t, a)));
+      for (const t of enemies) if (reachDist(o, t) - a.range <= move) best = Math.max(best, value(t, expectedDamage(b, o, t, a)));
     });
     return best;
   };
@@ -171,7 +173,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'melee':
       case 'ranged':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: value(t, expectedDamage(u, t, a)) * worth(b, t) }, t);
+          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: value(t, expectedDamage(b, u, t, a)) * worth(b, t) }, t);
         }
         break;
       case 'aoe':
@@ -180,7 +182,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           let score = 0;
           for (const o of alive(b)) {
             if (o === u || reachDist(c, o) > (a.radius ?? 1)) continue;
-            const exp = expectedDamage(u, o, a);
+            const exp = expectedDamage(b, u, o, a);
             const v = value(o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
@@ -200,12 +202,12 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       }
       case 'analyze': {
-        // Anyone it pins down that the others can't see is worth what their hits on them this turn are worth.
+        // Anyone it pins down that its linked teammates can't already see is worth what their hits on them this turn are worth.
         const pinned = (at: P): number => {
           let sum = 0;
           for (const o of alive(b)) {
-            if (!goesAfter(b, u, o) || emptyVehicle(b, o) || visibleTo(b, u.team, o) || dist(at, o) > pinpointRange(b, u, o)) continue;
-            sum += value(o, followUp(o, true)) + 0.5;
+            if (!goesAfter(b, u, o) || emptyVehicle(b, o) || awarenessOf(b, u, o) === 'seen' || dist(at, o) > pinpointRange(b, u, o)) continue;
+            sum += value(o, followUp(o, true, u)) + 0.5;
           }
           return sum;
         };
@@ -288,13 +290,13 @@ const middleOf = (s: Blip): P => ({ x: s.x + Math.floor(s.size / 2), y: s.y + Ma
  * Where the unit should head when it has nothing to do in range, whether an enemy is actually there, and whether
  * that's an aircraft up in the air, which can be shot over the rooftops.
  */
-function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean }) | null {
+function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean; target?: Unit }) | null {
   const enemies = alive(b).filter((o) => goesAfter(b, u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
   if (enemies.length) {
     // At a turf war, once the heroes are close it's them the crews go for.
     const close = heroesClose(b, u) ? enemies.filter((o) => o.team !== u.team) : enemies;
     const t = close.reduce((a, c) => (dist(u, c) / (1 + dangerOf(b, c)) < dist(u, a) / (1 + dangerOf(b, a)) ? c : a));
-    return { x: t.x, y: t.y, visible: true, aloft: airborne(t) };
+    return { x: t.x, y: t.y, visible: true, aloft: airborne(t), target: t };
   }
   // Roughly where a Thinker senses them.
   const sensed = foesSensed(b, u).map(middleOf);
@@ -344,7 +346,10 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   const range = a && goal.visible ? a.range : 1;
-  const inPosition = (p: P) => dist(p, g) <= range && (a?.kind !== 'ranged' || lineOfFire(b.city, p, g, goal.aloft));
+  const inPosition = (p: P) =>
+    dist(p, g) <= range &&
+    (a?.kind !== 'ranged' || lineOfFire(b.city, p, g, goal.aloft)) &&
+    (!goal.target || awarenessAt(b, u, p, goal.target) === 'seen');
   if (inPosition(u)) return [];
   const prof = moveProfile(u);
   // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
@@ -409,7 +414,7 @@ function menaces(b: Battle, u: Unit): Menace[] {
     for (const r of e.kind === 'vehicle' ? riders(b, e) : [e]) {
       for (const a of actionsFor(b, r)) {
         if (!isAttack(a)) continue;
-        hit = Math.max(hit, expectedDamage(r, u, a) / hp);
+        hit = Math.max(hit, expectedDamage(b, r, u, a) / hp);
         const reach = a.range + (a.radius ?? 0);
         if (reach > range) [range, ranged] = [reach, a.kind === 'ranged'];
       }

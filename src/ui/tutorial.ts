@@ -616,9 +616,7 @@ export class Tutorial {
 
   private battleCard(b: Battle): Card {
     const c = this.c;
-    const job = this.firstFight();
-    const crew = job?.rival ? tutorial.theTurfWar : job?.threat.name ?? tutorial.theCrew;
-    const gangs = !!b.scene?.crews;
+    const crew = this.firstFight()?.threat.name ?? tutorial.theCrew;
     const squad = b.units.filter((u) => u.team === 0 && (u.kind === 'hero' || u.kind === 'mook'));
     if (this.phase === 'drive') {
       const superhuman = firstSuperhuman(c);
@@ -634,7 +632,7 @@ export class Tutorial {
             ? h('p', null, tutorial.fragile(superhuman.name, change[0], actions.label(change[1], via.rating)))
             : null,
           b.scene && !b.scene.alerted
-            ? h('p', { class: 'muted' }, tutorial.unseen(gangs))
+            ? h('p', { class: 'muted' }, tutorial.unseen)
             : null,
         ],
       };
@@ -656,7 +654,7 @@ export class Tutorial {
     return {
       title: tutorial.keepTitle,
       body: [
-        h('p', null, tutorial.keep(gangs)),
+        h('p', null, tutorial.keep),
         h('p', { class: 'muted' }, tutorial.controls),
       ],
     };

@@ -16,7 +16,7 @@ import {
   MAX_KIT, campaignRng, defaultRides, defaultSquad, kitFor, offerHire, starterChoices, totalUpkeep,
   type Campaign, type ThreatSighting,
 } from './state';
-import { crewName, factionById, nameTaken, news, turfCrews, turfRadius, type Faction } from './underworld';
+import { crewName, factionById, nameTaken, news, turfRadius, type Faction } from './underworld';
 
 export type TutorialStep = 'hero' | 'hire' | 'investigate' | 'gear' | 'fight' | 'done';
 
@@ -223,8 +223,6 @@ export interface Trial {
   setup: Omit<BattleSetup, 'seed' | 'enemy'>;
   /** The crews it could be, toughest first. */
   crews: Hero[][];
-  /** The rival crew they're fighting over the turf, whichever crew it is. */
-  rivals: Hero[];
   /** Battle seeds to play each crew out with. The real fight uses the first. */
   seeds: number[];
 }
@@ -240,9 +238,8 @@ export interface FirstFight {
 const TRIALS = 4;
 
 /**
- * A turf war on the patch of the gang your Thinker is looking into (or failing that, the city's most notorious), with
- * a few goons from the nearest other gang, against the squad that would deploy today, kit, car and all, with goggles
- * on `wearer` if nobody has them on yet.
+ * A job on the patch of the gang your Thinker is looking into (or failing that, the city's most notorious), against
+ * the squad that would deploy today, kit, car and all, with goggles on `wearer` if nobody has them on yet.
  */
 export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
   const rng = campaignRng(c);
@@ -250,18 +247,16 @@ export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
   const lead = thinker && assignedLead(c, thinker.id);
   const faction = factionById(c, lead?.sourceFactionId) ?? [...c.factions].sort((a, b) => b.notoriety - a.notoriety)[0];
   const near = faction ? landPoint(c.worldSeed, rng, turfRadius(c, faction), faction.x, faction.y) : landPoint(c.worldSeed, rng, 3_000);
-  const rival = c.factions.filter((g) => g !== faction).sort((a, b) => Math.hypot(a.x - near.x, a.y - near.y) - Math.hypot(b.x - near.x, b.y - near.y))[0];
-  const { crime, at, civilians } = planCrime(c.worldSeed, rng, near, 'turf-war');
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, near);
   let superhuman = generateHero(rng, 3);
   for (let i = 0; i < 5 && nameTaken(c, superhuman.name); i++) superhuman = generateHero(rng, 3);
   const goons = (n: number, rating: number) => Array.from({ length: n }, () => generateMook(rng, rating));
-  const rivals = goons(2, 3);
   const sighting: ThreatSighting = {
     id: `s${c.nonce++}`, kind: 'threat', x: at.x, y: at.y, expires: c.day + 3, found: true, factionId: faction?.id,
-    crime: crime.text, act: crime.id, civilians, rival: { factionId: rival?.id, ids: rivals.map((h) => h.id) },
+    crime: crime.text, act: crime.id, civilians,
     threat: {
       name: '', tier: 0, members: [], reward: 0,
-      desc: strings.crews.reportedIn(crime.text, placeName(at.x, at.y, c.worldSeed), civilianNote(crime, civilians), rival?.name),
+      desc: strings.crews.reportedIn(crime.text, placeName(at.x, at.y, c.worldSeed), civilianNote(crime, civilians)),
     },
   };
   const player = squadKit(c, wearer);
@@ -274,10 +269,9 @@ export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
         center: { x: at.x, y: at.y },
         player,
         scars: { hits: liveHits(c.damage, c.day), craters: liveCraters(c.damage, c.day), fields: liveFields(c.damage, c.day) },
-        scene: battleScene(sighting, turfCrews(c, sighting)),
+        scene: battleScene(sighting),
         rides: defaultRides(c, player.length),
       },
-      rivals,
       crews: [[superhuman, ...goons(2, 3)], [superhuman, ...goons(1, 3)], goons(3, 3), goons(2, 3), goons(3, 2), goons(2, 2), goons(1, 2)],
       seeds: Array.from({ length: TRIALS }, (_, i) => hashStr(`${sighting.id}:first fight:${i}`)),
     },
@@ -309,7 +303,7 @@ export const playouts = (t: Trial): number => t.seeds.length * 2;
 
 /** Play the first fight out against one of the crews, the `k`th way. Did the squad win? */
 export const trialWon = (t: Trial, crew: number, k: number): boolean =>
-  squadWins(createBattle({ ...t.setup, seed: t.seeds[k >> 1], enemy: [...t.crews[crew].map((hero) => ({ hero, crew: 0 })), ...t.rivals.map((hero) => ({ hero, crew: 1 }))] }), (k & 1) === 1);
+  squadWins(createBattle({ ...t.setup, seed: t.seeds[k >> 1], enemy: t.crews[crew].map((hero) => ({ hero })) }), (k & 1) === 1);
 
 /**
  * Which crew the squad should face, given how each crew's `n` playouts have gone so far (true for won):
@@ -335,24 +329,21 @@ export function judgeCrews(t: Trial): number {
   }
 }
 
-/** Put the first fight on the map, against the crew the simulator picked and their rivals. */
+/** Put the first fight on the map, against the crew the simulator picked. */
 export function layOnFirstFight(c: Campaign, ff: FirstFight, crew: number): ThreatSighting {
   const { sighting: s, faction: f } = ff;
   const members = ff.trial.crews[crew];
-  const { rivals } = ff.trial;
   const superhumans = members.filter((m) => !m.mook);
   for (const hero of superhumans) {
     c.villains.push({ hero, factionId: f?.id, notoriety: 0, beaten: 0, known: [], x: s.x, y: s.y });
     if (f) news(c, strings.news.newRecruit(hero.name, f.name), 'info', f);
   }
-  const tier = Math.max(...members.map(heroTier), ...rivals.map(heroTier));
-  const rng = campaignRng(c);
-  const g = factionById(c, s.rival?.factionId);
+  const tier = Math.max(...members.map(heroTier));
   Object.assign(s.threat, {
-    name: strings.crews.versus(crewName(superhumans[0] ?? null, f, members.length, 'rogue'), crewName(null, g, rivals.length)),
+    name: crewName(superhumans[0] ?? null, f, members.length, 'rogue'),
     tier,
-    members: [...members, ...rivals],
-    reward: threatReward(rng, tier, f?.notoriety ?? 0) + threatReward(rng, Math.max(...rivals.map(heroTier)), g?.notoriety ?? 0),
+    members,
+    reward: threatReward(campaignRng(c), tier, f?.notoriety ?? 0),
   });
   c.sightings.push(s);
   if (c.tutorial) Object.assign(c.tutorial, { jobId: s.id, seed: ff.trial.seeds[0] });

@@ -69,10 +69,14 @@ describe('hero generation', () => {
     }
     expect([...tiers].sort()).toEqual([2, 3, 4]);
     const validTypes = new Set(GEAR_TYPES.map((t) => t.id));
+    const gearKeys = new Set<string>();
     for (const g of GEAR) {
       expect(ELEMENT_INFO[g.element].aquatic).toBe(false);
       expect(gearCost(g)).toBeGreaterThan(0);
       expect(validTypes.has(g.type)).toBe(true);
+      const key = `${g.cls}:${g.rating}:${g.element}`;
+      expect(gearKeys.has(key), `duplicate gear profile ${g.name} (${key})`).toBe(false);
+      gearKeys.add(key);
     }
     for (const t of GEAR_TYPES) {
       expect(GEAR.some((g) => g.type === t.id)).toBe(true);

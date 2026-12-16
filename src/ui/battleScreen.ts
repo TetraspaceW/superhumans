@@ -5,9 +5,9 @@ import { STOPPED, stoppingDistance } from '../battle/drive';
 import { aiTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, fieldsAt } from '../battle/fields';
 import {
-  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, beginTurn, blurOf, board, boardError, canBreakWalls, capital, classSymbol,
+  EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, awarenessOf, beginTurn, blurOf, board, boardError, canBreakWalls, capital, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hardest, hpOf, moveBudget, moveUnit,
-  driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, routeTo, running, setAvoidWalls, speedOf, theVehicle, unitStats, vehicleKind, vehicleOf,
+  driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, routeTo, running, setAvoidWalls, speedOf, teamAwareness, theVehicle, unitStats, vehicleKind, vehicleOf,
   layoutRange,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, Target, Team, Unit } from '../battle/types';
@@ -15,7 +15,7 @@ import { fieldTip, fieldsMove } from '../render/fields';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { TEAM_COLORS, hpColor } from '../render/tokens';
 import { strings } from '../i18n';
-import { COVER_HP, PARTITION_HP, onRing } from '../world/city';
+import { COVER_HP, DOOR_HP, PARTITION_HP, onRing } from '../world/city';
 import { Board, center, sideColor, unitColor, type Selection } from './battleBoard';
 import { Playback } from './battlePlayback';
 import { Previews, sheltering } from './battlePreviews';
@@ -130,7 +130,8 @@ export class BattleScreen implements Scene {
   }
 
   drawGround(ctx: CanvasRenderingContext2D, _v: MapView, now: number): void {
-    this.board.drawGround(ctx, now);
+    const viewer = this.canPlay() && this.selected?.team === 0 && this.selected.kind !== 'vehicle' && !this.selected.down ? this.selected : null;
+    this.board.drawGround(ctx, now, viewer);
   }
 
   drawWorld(ctx: CanvasRenderingContext2D, _v: MapView, now: number): void {
@@ -331,11 +332,13 @@ export class BattleScreen implements Scene {
   // ---------------------------------------------------------------- flow
 
   private select(u: Unit | null): void {
+    const changed = this.selected !== u;
     this.selected = u;
     this.mode = { kind: 'move' };
     this.armed = null;
     this.previewAction = null;
     this.renderHud();
+    if (changed) this.view.requestRender(true);
   }
 
   private selectNext(): void {
@@ -762,7 +765,7 @@ export class BattleScreen implements Scene {
         clear(tip).append(
           ...[
           h('div', { class: 'tip-name' }, hud.building(scene, bd.house, bd.height)),
-          h('div', { class: 'small' }, hud.buildingStats(state, formatNum(bd.wallHp), PARTITION_HP, formatNum(bd.structHp), dmg ? Math.min(100, Math.round((100 * dmg) / bd.structHp)) : null)),
+          h('div', { class: 'small' }, hud.buildingStats(state, formatNum(bd.wallHp), PARTITION_HP, DOOR_HP, formatNum(bd.structHp), dmg ? Math.min(100, Math.round((100 * dmg) / bd.structHp)) : null)),
           note ? h('div', { class: 'muted small' }, note) : null,
           !known && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, hud.notSeenInside) : null,
           a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, hud.hitThis(what, a.label)) : null,
@@ -820,6 +823,11 @@ export class BattleScreen implements Scene {
     const sel = this.selected;
     if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
       lines.push(h('div', { class: 'hint' }, this.previews.attackHint(sel, u)));
+    }
+    if (!mine) {
+      const aw = sel && sel.team === 0 && sel.kind !== 'vehicle' && !sel.down ? awarenessOf(this.b, sel, u) : teamAwareness(this.b, 0, u);
+      if (aw === 'heard') lines.push(h('div', { class: 'muted small' }, hud.heardOnly));
+      else if (aw === 'none' && sel && sel.team === 0 && sel.kind !== 'vehicle') lines.push(h('div', { class: 'muted small' }, hud.outOfUnitSight(sel.name)));
     }
     if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, hud.pinned));
     if (sheltering(this.b, u)) lines.push(h('div', { class: 'muted small' }, hud.sheltering));

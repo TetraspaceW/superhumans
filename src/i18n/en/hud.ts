@@ -39,7 +39,7 @@ export const hud = {
   noRouteWalls: 'No route around walls (press B to smash)',
   noRoute: 'No route this turn',
   /** Clicking an enemy: the attacks that reach them. */
-  attacks: (attacks: string[]) => `Click: ${attacks.join(' / ')}`,
+  attacks: (attacks: string[], blind: boolean) => `Click: ${attacks.join(' / ')}${blind ? ' (heard only · 60% miss)' : ''}`,
   unreachable: (sheltered: boolean) => `Out of reach this turn${sheltered ? ' (inside a building: no line of fire)' : ''}`,
 
   // The unit panel.
@@ -122,16 +122,16 @@ export const hud = {
   breach: 'Breached wall',
   doorway: 'Doorway',
   interior: 'Inside',
-  doorNote: "Hides what's beyond it, but shots go straight through",
-  partitionNote: 'Blocks movement and sight, but shots go straight through',
+  doorNote: "Hides what's beyond it; shots go through (soaks 20% of damage)",
+  partitionNote: 'Blocks movement and sight; shots go through (soaks 20% of damage)',
   wallNote: 'Blocks movement, sight and shots',
   /** A building: the crime scene ("The bank"), a house, or any other building, and how tall it is unless it's a house. */
   building: (scene: string | null, house: boolean, height: number) => {
     const tall = house ? '' : ` · ${height} m tall`;
     return scene ? `${scene}${tall}` : house ? 'House' : `Building${tall}`;
   },
-  buildingStats: (state: string, wallHp: string, partitionHp: number, structHp: string, damaged: number | null) =>
-    `${state}. Walls ${wallHp} HP each, partitions and doors ${partitionHp} · structure ${structHp} HP${damaged !== null ? ` (${damaged}% damaged)` : ''}`,
+  buildingStats: (state: string, wallHp: string, partitionHp: number, doorHp: number, structHp: string, damaged: number | null) =>
+    `${state}. Walls ${wallHp} HP, partitions ${partitionHp}, doors ${doorHp} · structure ${structHp} HP${damaged !== null ? ` (${damaged}% damaged)` : ''}`,
   notSeenInside: 'Not seen inside: go in, stand in a doorway, look through a breach, or have a Thinker map it.',
   hitThis: (what: string, attack: string) => `Click to hit this ${what} with ${attack}`,
   cleared: (cover: string) => `${cover} (cleared)`,
@@ -143,7 +143,9 @@ export const hud = {
   getsIn: (name: string) => `Click: ${name} gets in`,
   outOfTheirReach: (name: string) => `Out of ${name}'s reach this turn`,
   threatShort: (rating: number) => `threat ≈ ${rating}`,
-  pinned: 'Pinned down by Analyze: you know where they are until they move.',
+  pinned: 'Pinned down by Analyze (linked Thinkers and nearby allies have sight until they move).',
+  heardOnly: 'Heard only — blind-fire misses 60% (except Heaven and area attacks).',
+  outOfUnitSight: (name: string) => `Out of ${name}'s sight — needs a direct line, a Thinker nearby, or a drone/minion link.`,
   sheltering: 'Sheltering inside a building.',
   inField: (field: string) => `In the ${field.toLowerCase()}.`,
   hostage: 'Hostage',

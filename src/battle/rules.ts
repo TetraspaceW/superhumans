@@ -836,38 +836,152 @@ export const layoutRange = (u: Unit): number => unitStats(u).vision / LAYOUT;
  */
 export const blurOf = (u: Unit): number => Math.max(1, Math.round(unitStats(u).vision / PINPOINT));
 
+/** How well a unit (or side) can target someone: direct/linked sight, heard-only (blind-fire penalty), or unaware. */
+export type Awareness = 'none' | 'heard' | 'seen';
+
+/** How close (Chebyshev, in metres) a teammate must be to hear someone shouting out a target. */
+export const SHOUT_RANGE = 20;
+/** Miss chance for single-target non-Heaven attacks against a target you only hear. */
+export const BLIND_MISS = 0.6;
+
+/** Does `o` have a direct visual line of sight on `t` from `from` (no walls, partitions, doorways, cover or mist)? */
+export function hasVisual(b: Battle, o: Unit, t: Unit, from: P = o): boolean {
+  if (o.down || o.kind === 'vehicle') return false;
+  const d = dist(from, t);
+  const range = noticeRange(b, o, t);
+  if (d > range && t.revealed <= 0) return false;
+  const up = aloft(b, t);
+  if (aloft(b, o)) return up || skyClear(b.city, t, from, false);
+  return up ? skyClear(b.city, from, t, false) : lineOfSight(b.city, from, t);
+}
+
+/** What `o` directly notices of `t` from `from` by its own senses alone (visual, Thinker pinpoint, hearing or loud shot). */
+function ownAwareness(b: Battle, o: Unit, t: Unit, from: P = o): Awareness {
+  if (o.down || o.kind === 'vehicle') return 'none';
+  if (hasVisual(b, o, t, from)) return 'seen';
+  const d = dist(from, t);
+  const range = noticeRange(b, o, t);
+  if (thinks(o) && d <= range / PINPOINT) return 'seen';
+  if (d <= Math.min(range, hearingRange(o, t))) return 'heard';
+  // A loud shot/attack behind walls or cover gives away roughly where they are, within un-stealthed earshot.
+  if (t.revealed > 0 && d <= unitStats(o).vision + unitStats(t).signature) return 'heard';
+  return 'none';
+}
+
 /**
- * Does `o` notice `t`? Needs detection range, then either a clear line of
- * sight (no walls, partitions, doorways, trees, hedges or fences in the way),
- * being close enough to hear, or being a Thinker close enough to pinpoint them.
- * Between the ground and an aircraft up in the air, only a roof or a tree over
- * the head of whoever is on the ground gets in the way (see skyClear).
+ * What `o` directly knows of `t` from `from`: its own senses, plus for a Master anything their drones or minions see
+ * or hear.
+ */
+export function directAwareness(b: Battle, o: Unit, t: Unit, from: P = o): Awareness {
+  let best = ownAwareness(b, o, t, from);
+  if (best === 'seen') return 'seen';
+  for (const m of b.units) {
+    if (m.down || m.kind !== 'minion' || m.ownerId !== o.id) continue;
+    const ma = ownAwareness(b, m, t);
+    if (ma === 'seen') return 'seen';
+    if (ma === 'heard') best = 'heard';
+  }
+  return best;
+}
+
+/**
+ * Can `o` (standing at `from`) get a Thinker callout from allied Thinker `k`: it's `k` itself, within shouting range
+ * of `k`, or a Thinker in range to read and predict `k`?
+ */
+export function linkedToThinker(b: Battle, o: Unit, k: Unit, from: P = o): boolean {
+  if (o.down || o.kind === 'vehicle' || k.down || k.kind === 'vehicle' || !thinks(k) || !isAlly(o, k)) return false;
+  if (o === k) return true;
+  if (dist(from, k) <= SHOUT_RANGE) return true;
+  return thinks(o) && dist(from, k) <= noticeRange(b, o, k);
+}
+
+/** All alive Thinkers on `(team, crew)` who currently have `'seen'` on `t` (direct, drone/minion, Analyze, or via another Thinker). */
+function thinkersSeeing(b: Battle, team: Team, crew: number | undefined, t: Unit): Unit[] {
+  const thinkers = b.units.filter((u) => u.team === team && u.crew === crew && !u.down && u.kind !== 'vehicle' && thinks(u));
+  if (!thinkers.length) return [];
+  const pinners = b.located[team].get(t.id);
+  const seen = new Set<Unit>();
+  for (const k of thinkers) {
+    if (directAwareness(b, k, t) === 'seen' || pinners?.has(k.id)) seen.add(k);
+  }
+  if (!seen.size) return [];
+  // Propagate Thinker-to-Thinker predictions within Thinker sensing range.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const k of thinkers) {
+      if (seen.has(k)) continue;
+      for (const s of seen) {
+        if (dist(k, s) <= noticeRange(b, k, s)) {
+          seen.add(k);
+          grew = true;
+          break;
+        }
+      }
+    }
+  }
+  return [...seen];
+}
+
+/**
+ * How well unit `o` (standing at `from`) is aware of `t`:
+ * - `'seen'`: glare, direct visual, own Thinker pinpointing, Master's drone/minion sight, or a link to an allied Thinker
+ *   who sees, pinpoints or analyzed `t` (within shouting range, or Thinker-to-Thinker prediction).
+ * - `'heard'`: hearing through walls, loud attack behind cover, Master's drone/minion hearing, or within shouting range
+ *   of a non-Thinker teammate who directly sees `t`.
+ * - `'none'`: unaware (no radios).
+ */
+export function awarenessAt(b: Battle, o: Unit, from: P, t: Unit): Awareness {
+  if (isAlly(o, t)) return 'seen';
+  if (t.down || t.aboard || o.down || o.kind === 'vehicle') return 'none';
+  if (inGlare(b, t.x, t.y)) return 'seen';
+  let best = directAwareness(b, o, t, from);
+  if (best === 'seen') return 'seen';
+  if (o.team !== NEUTRAL) {
+    for (const k of thinkersSeeing(b, o.team, o.crew, t)) {
+      if (linkedToThinker(b, o, k, from)) return 'seen';
+    }
+    if (best === 'none') {
+      for (const a of b.units) {
+        if (a === o || a.down || a.kind === 'vehicle' || !isAlly(o, a)) continue;
+        if (dist(from, a) <= SHOUT_RANGE && directAwareness(b, a, t) === 'seen') return 'heard';
+      }
+    }
+  }
+  return best;
+}
+
+/** How well unit `o` is aware of `t` from where `o` currently stands. */
+export const awarenessOf = (b: Battle, o: Unit, t: Unit): Awareness => awarenessAt(b, o, o, t);
+
+/**
+ * Does `o` directly notice `t` (visual, Thinker pinpointing, drone/minion sight, hearing, or loud shot)?
  */
 export function canSee(b: Battle, o: Unit, t: Unit): boolean {
-  // Vehicles don't look out for anything; whoever is riding in them does.
-  if (o.down || o.kind === 'vehicle') return false;
-  const d = dist(o, t);
-  const range = noticeRange(b, o, t);
-  if (d > range) return false;
-  if (d <= hearingRange(o, t) || (thinks(o) && d <= range / PINPOINT)) return true;
-  const up = aloft(b, t);
-  if (aloft(b, o)) return up || skyClear(b.city, t, o, false);
-  return up ? skyClear(b.city, o, t, false) : lineOfSight(b.city, o, t);
+  return directAwareness(b, o, t) !== 'none';
 }
 
 /** Does Thinker `o` sense that `t` is out there, if not exactly where? */
 export const senses = (b: Battle, o: Unit, t: Unit): boolean =>
   !o.down && o.kind !== 'vehicle' && thinks(o) && dist(o, t) <= noticeRange(b, o, t);
 
-export function visibleTo(b: Battle, team: Side, u: Unit): boolean {
-  if (u.team === team) return true;
-  if (u.down || u.aboard) return false;
-  if (u.revealed > 0 || inGlare(b, u.x, u.y)) return true;
-  if (team !== NEUTRAL && b.located[team].has(u.id)) return true;
+/** Best awareness any alive observer on `team` currently has of `u`. */
+export function teamAwareness(b: Battle, team: Side, u: Unit): Awareness {
+  if (u.team === team) return 'seen';
+  if (u.down || u.aboard) return 'none';
+  if (inGlare(b, u.x, u.y)) return 'seen';
+  let best: Awareness = 'none';
   for (const o of b.units) {
-    if (o.team === team && canSee(b, o, u)) return true;
+    if (o.team !== team || o.down || o.kind === 'vehicle') continue;
+    const a = awarenessOf(b, o, u);
+    if (a === 'seen') return 'seen';
+    if (a === 'heard') best = 'heard';
   }
-  return false;
+  return best;
+}
+
+export function visibleTo(b: Battle, team: Side, u: Unit): boolean {
+  return teamAwareness(b, team, u) !== 'none';
 }
 
 /** Somewhere in this square there are people a Thinker senses but can't see. */
@@ -934,8 +1048,10 @@ function pinDown(b: Battle, u: Unit, at: P): { found: Unit[]; plans: number } {
   let plans = 0;
   for (const o of b.units) {
     if (o.team === team || o.down || o.aboard || dist(at, o) > pinpointRange(b, u, o)) continue;
-    if (!visibleTo(b, team, o) && (o.kind !== 'vehicle' || riders(b, o).length)) found.push(o);
-    b.located[team].add(o.id);
+    if (awarenessOf(b, u, o) !== 'seen' && (o.kind !== 'vehicle' || riders(b, o).length)) found.push(o);
+    let pinners = b.located[team].get(o.id);
+    if (!pinners) b.located[team].set(o.id, (pinners = new Set()));
+    pinners.add(u.id);
     const bd = b.city.inside(o.x, o.y);
     if (bd && mapBuilding(b, team, bd)) plans++;
   }
@@ -1319,7 +1435,7 @@ export function targetError(b: Battle, u: Unit, a: ActionDef, t: Target): string
   if ((a.kind === 'suppress' || a.kind === 'empower' || a.kind === 'mimic') && !trumpAffected(v)) {
     return strings.battle.unaffected;
   }
-  if (v.team !== u.team && !visibleTo(b, u.team, v)) return strings.battle.cantSee;
+  if (!isAlly(u, v) && awarenessOf(b, u, v) === 'none') return strings.battle.cantSee;
   if (reachDist(u, v) > a.range) return strings.battle.outOfRange;
   return a.kind === 'ranged' ? shotError(b, u, v) : null;
 }
@@ -1368,9 +1484,12 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
   const los = a.kind === 'ranged';
   // A vehicle can be reached anywhere along its body.
   const body = vehicleAt(tp);
+  const tgt = 'team' in tp ? (tp as Unit) : undefined;
+  const needAware = !!tgt && !isAlly(u, tgt);
   const near = (x: number, y: number) => (body ? reachDist({ x, y }, body) : S.cheb(x, y, tp.x, tp.y)) <= a.range;
   const up = los && aloft(b, tp);
-  const fits = (x: number, y: number) => near(x, y) && (!los || lineOfFire(b.city, { x, y }, tp, up));
+  const fits = (x: number, y: number) =>
+    near(x, y) && (!los || lineOfFire(b.city, { x, y }, tp, up)) && (!needAware || awarenessAt(b, u, { x, y }, tgt!) !== 'none');
   // Riders get out first: nobody fights from inside a vehicle, and nobody steps out of one going at speed.
   if (u.aboard && Math.abs(speedOf(vehicleOf(b, u) ?? u)) > SAFE_EXIT) return null;
   if (!u.aboard && fits(u.x, u.y)) return { x: u.x, y: u.y, path: null };
@@ -1716,9 +1835,17 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   if (el === '天' || splash || hasStatus(tgt, 'stun') || inGlare(b, tgt.x, tgt.y)) dodge = 0;
   // A moving vehicle is hard to hit however stunned or lit up it is; only a Heaven attack never misses.
   const evade = el === '天' || splash ? 0 : evasion(tgt, a.kind, sa.best.Thinker, frac);
+  // Firing blind at someone you only hear (no visual or Thinker link) misses most of the time; Heaven still never misses.
+  const blind = el === '天' || splash || a.kind === 'aoe' || awarenessOf(b, att, tgt) === 'seen' ? 0 : BLIND_MISS;
   // A blow or a shot goes through whatever's in the way first, hit or miss; an area attack bursts where it lands.
   const through = !splash && a.kind !== 'aoe';
   const base = S.damageFor(a.rating) * (opts.mult ?? a.mult ?? 1);
+  if (blind > 0 && rng.chance(blind)) {
+    const note = through ? coverNote(throughCover(b, att, tgt, base, ev)) : '';
+    ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true, blind: true });
+    log(b, ev, strings.battle.missesBlind(att.name, a.label, tgt.kind === 'vehicle' ? theVehicle(tgt) : tgt.name, note), att.id, tgt.id);
+    return;
+  }
   if (rng.chance(evade ? 1 - (1 - dodge) * (1 - evade) : dodge)) {
     const note = through ? coverNote(throughCover(b, att, tgt, base, ev)) : '';
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
@@ -2483,7 +2610,7 @@ export function createBattle(opts: BattleSetup): Battle {
   const rng = makeRng(opts.seed);
   const b: Battle = {
     worldSeed: opts.worldSeed, rng, units: [], turn: 0, active: 0, craters: [...(opts.scars?.craters ?? [])], log: [], winner: null,
-    center: opts.center, lastSeen: [new Map(), new Map()], located: [new Set(), new Set()], mapped: [new Set(), new Set()], rooms: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
+    center: opts.center, lastSeen: [new Map(), new Map()], located: [new Map(), new Map()], mapped: [new Set(), new Set()], rooms: [new Map(), new Map()], nextId: 1, city: new CityState(opts.worldSeed), toppled: 0, razed: [[], []], version: 0,
   };
   for (const h of opts.scars?.hits ?? []) b.city.addHit({ ...h });
   for (const f of opts.scars?.fields ?? []) b.city.addField({ ...f });

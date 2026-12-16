@@ -1,5 +1,5 @@
 import {
-  GEAR, GEAR_TYPES, gearCost, gearKind, generateHero, generateHuman, heroTier, makeGear, recruitCost,
+  GEAR, GEAR_TYPES, gearCost, gearKind, gearPower, generateHero, generateHuman, heroTier, makeGear, recruitCost,
   type GearType, type Hero, type Threat,
 } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
@@ -539,12 +539,18 @@ export function parseSave(raw: string): Campaign | null {
   campaign.damage.fields ??= [];
   // Saves from before you could hire unpowered help, and from before they brought their own equipment.
   campaign.gear ??= [];
+  // Saves from before Assault rifle was replaced by Pistol (or when Pistol was Heaven): migrate both to the current Pistol.
+  const migrateFirearm = (p: Power): Power =>
+    (p.gear === 'Assault rifle' || (p.gear === 'Pistol' && p.element === '天') ? gearPower(gearKind('Pistol')!, p.id) : p);
+  campaign.gear = campaign.gear.map(migrateFirearm);
   // Saves from before vehicles: the outfit has always had a car.
   campaign.vehicles ??= starterGarage();
   if (!campaign.forHire || campaign.forHire.some((x) => !x.kit)) {
     campaign.forHire = [];
     const rng = campaignRng(campaign);
     for (let i = 0; i < HIRE_BOARD; i++) addHire(campaign, rng);
+  } else {
+    for (const h of campaign.forHire) h.kit = h.kit.map(migrateFirearm);
   }
   // Saves from before carrying had a limit.
   settleKit(campaign);

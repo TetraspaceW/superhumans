@@ -2210,18 +2210,19 @@ body[data-tut~='next-day'] [data-tut='next-day'] {
 .news-row.tut-locked {
   opacity: 0.62;
 }
-/* Something locked was clicked: the coach shakes, to say look here. */
+/* Something locked was clicked: the coach nudges gently, to say look here. */
 .coach.nudge {
-  animation: coach-nudge 0.45s ease;
+  animation: coach-nudge 0.32s ease-out;
 }
 @keyframes coach-nudge {
-  20%,
-  60% {
-    transform: translateX(-6px);
+  25% {
+    transform: translateX(-2.5px);
   }
-  40%,
+  55% {
+    transform: translateX(2px);
+  }
   80% {
-    transform: translateX(6px);
+    transform: translateX(-1px);
   }
 }
 

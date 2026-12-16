@@ -1,7 +1,7 @@
 import { STOPPED } from '../battle/drive';
 import { flood, type PathResult } from '../battle/nav';
 import {
-  airborne, attacksOn, boardError, boardingSpot, canBreakWalls, driveOptions, knowsCell, moveBudget, moveProfile, riders, routeTo,
+  airborne, attacksOn, awarenessOf, boardError, boardingSpot, canBreakWalls, driveOptions, knowsCell, moveBudget, moveProfile, riders, routeTo,
   standError, turretSpotError, turretSpotNear, wouldTopple,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
@@ -138,7 +138,8 @@ export class Previews {
     if (this.hintCache?.key !== key) {
       const options = attacksOn(this.b, u, t, true);
       const sheltered = sheltering(this.b, t);
-      this.hintCache = { key, text: options.length ? strings.hud.attacks(options.map((a) => a.label)) : strings.hud.unreachable(sheltered) };
+      const blind = awarenessOf(this.b, u, t) === 'heard' && options.some((a) => a.kind !== 'aoe' && a.element !== '天');
+      this.hintCache = { key, text: options.length ? strings.hud.attacks(options.map((a) => a.label), blind) : strings.hud.unreachable(sheltered) };
     }
     return this.hintCache.text;
   }

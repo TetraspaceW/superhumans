@@ -188,7 +188,7 @@ export interface ArcState {
 
 // ------------------------------------------------------------------ naming & flavour
 
-const ARMS_GEAR_POOL = ['Shock-rifle', 'Thermal goggles', 'Body armour', 'Flash-bangs', 'Assault rifle', 'Combat shotgun'];
+const ARMS_GEAR_POOL = ['Shock-rifle', 'Thermal goggles', 'Body armour', 'Flash-bangs', 'Pistol', 'Combat shotgun'];
 
 function orgName(rng: Rng, taken: Set<string>): string {
   for (let i = 0; i < 30; i++) {

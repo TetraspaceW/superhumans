@@ -163,14 +163,23 @@ describe('tutorial', () => {
     const s = layOnFirstFight(c, ff, crew);
     expect(c.sightings).toContain(s);
     expect(s.found).toBe(true);
-    // It's a turf war, so there's another gang in it: the rival crew the simulator played them out against too.
-    expect(s.threat.members).toEqual([...ff.trial.crews[crew], ...ff.trial.rivals]);
-    expect(ff.trial.rivals.length).toBeGreaterThan(0);
-    expect(s.rival?.ids).toEqual(ff.trial.rivals.map((h) => h.id));
-    expect(s.rival?.factionId).toBeDefined();
-    expect(s.rival?.factionId).not.toBe(s.factionId);
-    expect(s.threat.name).toContain(' vs ');
+    expect(s.act).not.toBe('turf-war');
+    expect(s.rival).toBeUndefined();
+    expect(s.threat.members).toBe(ff.trial.crews[crew]);
+    expect(s.threat.name).not.toContain(' vs ');
     expect(c.tutorial).toMatchObject({ jobId: s.id, seed: ff.trial.seeds[0] });
     for (const m of s.threat.members.filter((x) => !x.mook)) expect(c.villains.some((v) => v.hero === m && v.factionId === s.factionId)).toBe(true);
   }, 60_000);
+
+  it('never lays on a turf war as the first fight', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const c = begun(seed);
+      for (const id of c.tutorial!.hires) hireHuman(c, c.forHire.find((x) => x.hero.id === id)!);
+      startFactionInvestigation(c, campaignRng(c), c.factions[0].id, hiredThinker(c)!.id);
+      const ff = planFirstFight(c, gogglesFor(c));
+      expect(ff.sighting.act).not.toBe('turf-war');
+      expect(ff.sighting.rival).toBeUndefined();
+      expect(ff.trial.setup.scene?.crews).toBeUndefined();
+    }
+  });
 });

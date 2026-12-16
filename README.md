@@ -29,8 +29,14 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   centre of the cell at whatever grid level you are viewing, so you cross a city at the 1 km grid and step beside
   someone at the 1 m grid. Overlapping units merge into stacks when zoomed out.
 - **Battles** (`src/battle`): one move + one action per unit per turn; attacks auto-approach if in reach. Fog of war
-  uses vision + the target's signature (loud powers are seen from far off; Thinkers see further, Strangers hide).
-  Enemy powers stay unknown until used or Analyzed. The cinematic camera (van Wijk smooth zoom) follows actions
+  uses vision + the target's signature (loud powers are seen from far off; Thinkers see further, Strangers hide), and
+  `FogLayer` (`src/render/fog.ts`) shades cells for the selected unit (or squad) where a tier-3 superhuman would be
+  heard-only (light tint) or unseen (dark fog). Sight isn't shared over radios: a unit has full sight via direct visual,
+  own Thinker pinpointing, a Master's drones/minions, Glare (team-wide), or a link to an allied Thinker who sees,
+  pinpoints or analyzed the target (within 20 m shouting range, or Thinker-to-Thinker prediction within Thinker sensing
+  range). Hearing through walls, loud attacks behind cover, or a non-Thinker teammate shouting within 20 m only grant
+  heard-only awareness, adding a 60% blind-fire miss chance to single-target non-Heaven attacks. Enemy powers stay
+  unknown until used or Analyzed. The cinematic camera (van Wijk smooth zoom) follows actions
   across scales and pulls back to show craters, which scale with the hit (a rating-10 punch leaves ~800 m).
   Movers dodge 6% of attacks a rating and Thinkers 3% (up to 60%). A shot fired from half its range or more gives
   the target time to see it coming; every ten times closer takes 60% off its chance to dodge, so a big blaster at
@@ -67,10 +73,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   doorways, load-bearing walls and plasterboard partitions, drawn in place of the roof once you zoom in close
   (`s <= 0.5`) for the rooms your side has seen or mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
   in breaker state crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
-  and shots; partitions (30 HP) stop movement and sight, and doorways hide the next room (though from a doorway you can
-  see into the rooms either side), while shots go straight through both at anyone your side has spotted, each
-  partition or door on the way soaking up a fifth of the shot (up to the HP it has left). A Thinker
-  close enough to pinpoint you, and anyone within earshot, still notice you through walls. Damage to the city is a list of structural hits: a wall,
+  and shots; partitions (80 HP, 20% soak) stop movement and sight, while doorways (30 HP, 20% soak)
+  hide the next room (though from a doorway you can see into the rooms either side), with shots going through both at
+  anyone you can see or hear. A Thinker close enough to pinpoint you still gets full sight through walls, while hearing
+  someone within earshot only gives heard-only awareness. Damage to the city is a list of structural hits: a wall,
   partition or door cell is breached when the hits on it exceed its HP, and a building collapses, crushing anyone
   inside, when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
 - **Cover** (`coverAt` in `src/world/city.ts`): tree canopies in parks, yards and woods, hedgerows round the fields,
@@ -177,8 +183,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   they are: choosing a first superhuman (at least one of the three is a Blaster, Brute or Striker 4 or better, their own
   or from a Tinker's one gadget, breaker state or changed form, and the coach says what that rating does), hiring a
   private investigator and two people trained to tier 3, putting the investigator on a gang from the Caseboard, buying
-  thermal goggles for the superhuman, and a first fight. That's a turf war on the investigated gang's patch, with two
-  goons from the nearest other gang, against the toughest of seven crews (a tier-3 superhuman and two goons, down to a single thug) the squad beats in all eight
+  thermal goggles for the superhuman, and a first fight. That's a job on the investigated gang's patch against the
+  toughest of seven crews (a tier-3 superhuman and two goons, down to a single thug) the squad beats in all eight
   playouts, whoever goes down along the way: four battle seeds, with the squad's AI taking its turns all at once and one
   at a time, since a superhuman who has to transform first can win one way and lose the other. They're played out on a
   pool of web workers as soon as the goggles are on, and the real fight starts from the first seed. During it the coach

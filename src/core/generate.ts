@@ -160,7 +160,7 @@ export const GEAR_TYPES: readonly { id: GearType; label: string }[] = (['firearm
 
 /** Every piece of equipment there is, by its English name: what saves and kit lists call it. */
 export type GearId =
-  | 'Combat knife' | 'Riot baton' | 'Pistol' | 'Assault rifle' | 'Incendiary rifle' | 'Shock-rifle' | 'Combat shotgun' | 'Sniper rifle'
+  | 'Combat knife' | 'Riot baton' | 'Pistol' | 'Incendiary rifle' | 'Shock-rifle' | 'Combat shotgun' | 'Sniper rifle'
   | 'Incendiary grenades' | 'Flash-bangs' | 'Body armour' | 'Thermal goggles' | 'Recon drone' | 'Strike drone';
 
 /** A piece of equipment you can buy. Ratings are the item's, whoever carries it. */
@@ -178,12 +178,11 @@ export interface GearKind {
 export const GEAR: GearKind[] = [
   { name: 'Combat knife', type: 'melee', cls: 'Striker', rating: 2, element: '天' },
   { name: 'Riot baton', type: 'melee', cls: 'Striker', rating: 2, element: '山' },
-  { name: 'Pistol', type: 'firearms', cls: 'Blaster', rating: 3, element: '天' },
-  { name: 'Assault rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '山' },
+  { name: 'Pistol', type: 'firearms', cls: 'Blaster', rating: 3, element: '山' },
   { name: 'Incendiary rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '火' },
   { name: 'Shock-rifle', type: 'firearms', cls: 'Blaster', rating: 3, element: '雷' },
   { name: 'Combat shotgun', type: 'firearms', cls: 'Blaster', rating: 3, element: '風' },
-  { name: 'Sniper rifle', type: 'firearms', cls: 'Blaster', rating: 4, element: '天' },
+  { name: 'Sniper rifle', type: 'firearms', cls: 'Blaster', rating: 4, element: '山' },
   { name: 'Incendiary grenades', type: 'grenades', cls: 'Shaker', rating: 2, element: '火' },
   { name: 'Flash-bangs', type: 'grenades', cls: 'Shaker', rating: 2, element: '天' },
   { name: 'Body armour', type: 'armour', cls: 'Brute', rating: 3, element: '山' },
@@ -232,7 +231,7 @@ const HUMAN_KINDS: HumanKind[] = [
   { id: 'gun', training: [['Striker', 2, '地']], kit: ['Incendiary rifle'] },
   { id: 'contractor', training: [['Brute', 2, '山']], kit: ['Shock-rifle', 'Body armour'] },
   { id: 'bodyguard', training: [['Brute', 2, '山']], kit: ['Combat shotgun', 'Body armour'] },
-  { id: 'soldier', training: [['Brute', 2, '山']], kit: ['Assault rifle', 'Incendiary grenades'] },
+  { id: 'soldier', training: [['Brute', 2, '山']], kit: ['Pistol', 'Incendiary grenades'] },
   { id: 'swat', training: [['Brute', 2, '山']], kit: ['Combat shotgun', 'Flash-bangs'] },
   { id: 'marksman', training: [['Stranger', 2, '地']], kit: ['Sniper rifle'] },
   { id: 'burglar', training: [['Stranger', 3, '地']], kit: ['Flash-bangs'] },
@@ -241,7 +240,7 @@ const HUMAN_KINDS: HumanKind[] = [
   { id: 'agent', training: [['Brute', 4, '風'], ['Stranger', 2, '地'], ['Thinker', 2, '天']], kit: ['Pistol', 'Flash-bangs'] },
   { id: 'master', training: [['Brute', 4, '山'], ['Striker', 3, '風'], ['Thinker', 2, '天']], kit: [] },
   { id: 'assassin', training: [['Striker', 4, '天'], ['Stranger', 3, '地'], ['Brute', 3, '山']], kit: ['Sniper rifle'] },
-  { id: 'commando', training: [['Brute', 4, '山']], kit: ['Assault rifle', 'Incendiary grenades'] },
+  { id: 'commando', training: [['Brute', 4, '山']], kit: ['Pistol', 'Incendiary grenades'] },
   { id: 'vigilante', training: [['Brute', 4, '風'], ['Thinker', 3, '天'], ['Stranger', 3, '地']], kit: ['Flash-bangs'] },
 ];
 

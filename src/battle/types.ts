@@ -129,8 +129,8 @@ export interface Battle {
   center: P;
   /** lastSeen[team] maps enemy unit id → where that team last saw it. */
   lastSeen: [Map<string, Sighting>, Map<string, Sighting>];
-  /** located[team]: the ids of those that team has pinned down with Analyze, seen wherever they are until they next move. */
-  located: [Set<string>, Set<string>];
+  /** located[team]: enemy unit id → ids of the Thinkers on `team` who pinned them down with Analyze (until they next move). */
+  located: [Map<string, Set<string>>, Map<string, Set<string>>];
   /** mapped[team]: the ids of the buildings whose floor plans that team's Thinkers know. */
   mapped: [Set<string>, Set<string>];
   /** rooms[team]: by building id, the rooms (indices into its plan's) that team has seen into. */
@@ -183,7 +183,7 @@ export type BattleEvent =
   | { t: 'alight'; id: string; vehicleId: string; from: P; to: P; path?: P[] }
   | { t: 'attack'; id: string; targetId?: string; from: P; at: P; kind: ActionKind; rating: number; element?: Element; radius?: number; label: string }
   /** `absorbed`: taken off by a shield. `cover`: soaked up on the way by the trees, hedges, fences, doorways or partitions the attack went through. */
-  | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number; cover?: number }
+  | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; blind?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number; cover?: number }
   | { t: 'heal'; id: string; amount: number; health: number }
   /** Flung from `from` to `to`; a vehicle may have been turned to `facing` as well. */
   | { t: 'knockback'; id: string; from: P; to: P; facing?: number }

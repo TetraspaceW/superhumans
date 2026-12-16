@@ -73,13 +73,13 @@ const place = (u: Unit, x: number, y: number) => {
 /** The hit `v` took in these events. */
 const hitOn = (ev: BattleEvent[], v: Unit) => ev.find((e): e is Extract<BattleEvent, { t: 'damage' }> => e.t === 'damage' && e.id === v.id)!;
 
-/** A Gunner 12 m west of the hedgerow shooting at a Lurker 12 m east of it, whom a Spotter can see, and who can't dodge. */
+/** A Gunner 12 m west of the hedgerow shooting at a Lurker 12 m east of it, whom a Thinker beside them pinpoints, and who can't dodge. */
 function shootThrough(rating: number) {
-  const { b, units, x, y } = setup(H('Gunner', P('Blaster', rating)), H('Lurker', P('Striker', 2)), H('Spotter', P('Striker', 2)));
+  const { b, units, x, y } = setup(H('Gunner', P('Blaster', rating)), H('Lurker', P('Striker', 2)), H('Spotter', P('Thinker', 2)));
   const [u, v, w] = ['Gunner', 'Lurker', 'Spotter'].map((name) => units.find((o) => o.name === name)!);
   place(u, x - 12, y);
   place(v, x + 12, y);
-  place(w, x + 12, y - 5);
+  place(w, x - 10, y);
   v.statuses.push({ kind: 'stun', turns: 1, value: 0 });
   const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
   return { b, u, v, x, y, blast };
@@ -160,7 +160,7 @@ describe('cover in battle', () => {
     expect(canSee(b, u, v)).toBe(true);
   });
 
-  it('lets shots through at anyone your side has spotted', () => {
+  it('lets shots through when a nearby Thinker calls out the target (no radios from afar)', () => {
     const { b, units, x, y } = setup(H('Gunner', P('Blaster', 2)), H('Lurker', P('Striker', 2)), H('Spotter', P('Striker', 2)));
     const [u, v, w] = [units.find((o) => o.name === 'Gunner')!, units.find((o) => o.name === 'Lurker')!, units.find((o) => o.name === 'Spotter')!];
     place(u, x - 12, y);
@@ -169,8 +169,12 @@ describe('cover in battle', () => {
     expect(lineOfFire(b.city, u, v)).toBe(true);
     const blast = actionsFor(b, u).find((a) => a.kind === 'ranged')!;
     expect(targetError(b, u, blast, { unit: v })).toBe('Cannot see target');
-    // Someone on the far side of the hedge sees them, and the shot goes straight through it.
+    // Far off on the other side of the hedge (24 m away, no radio): Gunner still can't target them.
     place(w, x + 12, y - 5);
+    expect(targetError(b, u, blast, { unit: v })).toBe('Cannot see target');
+    // A Thinker within shouting range pinpointing them lets Gunner shoot straight through the hedge.
+    w.powers = [P('Thinker', 2)];
+    place(w, x - 10, y);
     expect(targetError(b, u, blast, { unit: v })).toBeNull();
     doAction(b, u, blast, { unit: v });
     expect(b.log.some((l) => l.includes('Gunner') && l.includes('Lurker'))).toBe(true);

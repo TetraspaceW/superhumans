@@ -232,7 +232,7 @@ export function cragRects(f: Field): { x0: number; y0: number; x1: number; y1: n
 /** Grid size of the crags, in metres. */
 export const cragSize = (f: Field): number => shape(f).s;
 
-function rockAt(f: Field, x: number, y: number): boolean {
+export function rockAt(f: Field, x: number, y: number): boolean {
   const sh = shape(f);
   const i = Math.floor((x - sh.gx) / sh.s);
   const j = Math.floor((y - sh.gy) / sh.s);

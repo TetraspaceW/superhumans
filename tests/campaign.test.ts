@@ -290,9 +290,9 @@ describe('armoury', () => {
   it('sells equipment into the armoury, for renown', () => {
     const c = campaign(4);
     c.renown = 20;
-    const rifle = buyGear(c, 'Assault rifle')!;
+    const pistol = buyGear(c, 'Pistol')!;
     expect(c.renown).toBe(8);
-    expect(allKit(c).find((k) => k.item === rifle)?.holderId).toBeNull();
+    expect(allKit(c).find((k) => k.item === pistol)?.holderId).toBeNull();
     expect(buyGear(c, 'Sniper rifle')).toBeNull();
     expect(c.renown).toBe(8);
   });
@@ -303,11 +303,11 @@ describe('armoury', () => {
     const [a, b] = [person('a'), person('b')];
     c.roster = [tinker, a, b];
     c.renown = 1000;
-    const [rifle, knife, goggles] = ['Assault rifle', 'Combat knife', 'Thermal goggles'].map((name) => buyGear(c, name)!);
+    const [pistol, knife, goggles] = ['Pistol', 'Combat knife', 'Thermal goggles'].map((name) => buyGear(c, name)!);
     const gadgets = kitFor(c, tinker.id);
     expect(gadgets.length).toBe(3);
-    expect(canCarry(c, tinker.id, rifle)).toBe(false);
-    c.equip[rifle.id] = a.id;
+    expect(canCarry(c, tinker.id, pistol)).toBe(false);
+    c.equip[pistol.id] = a.id;
     c.equip[knife.id] = a.id;
     expect(canCarry(c, a.id, goggles)).toBe(false);
     expect(canCarry(c, a.id, gadgets[0])).toBe(false);
@@ -321,7 +321,7 @@ describe('armoury', () => {
     settleKit(c);
     expect(kitFor(c, tinker.id)).toEqual(gadgets);
     expect(allKit(c).find((k) => k.item === goggles)?.holderId).toBeNull();
-    expect(kitFor(c, a.id)).toEqual([rifle, knife]);
+    expect(kitFor(c, a.id)).toEqual([pistol, knife]);
   });
 
   it('counts owned equipment by type and by name, and tracks unequipped kit', () => {
@@ -331,13 +331,13 @@ describe('armoury', () => {
     c.roster = [hero, tinker];
     c.renown = 1000;
 
-    const rifle = buyGear(c, 'Assault rifle')!;
     const pistol = buyGear(c, 'Pistol')!;
+    const shotgun = buyGear(c, 'Combat shotgun')!;
     const armour = buyGear(c, 'Body armour')!;
     const goggles = buyGear(c, 'Thermal goggles')!;
 
     // All bought gear starts unequipped; Tinker's own gadgets start with the Tinker.
-    expect(unequippedKit(c).map((k) => k.item)).toEqual([rifle, pistol, armour, goggles]);
+    expect(unequippedKit(c).map((k) => k.item)).toEqual([pistol, shotgun, armour, goggles]);
     expect(gearCountsByType(c)).toEqual({
       firearms: { total: 2, unequipped: 2 },
       melee: { total: 0, unequipped: 0 },
@@ -346,21 +346,21 @@ describe('armoury', () => {
       goggles: { total: 1, unequipped: 1 },
       drones: { total: 0, unequipped: 0 },
     });
-    expect(gearCountsByName(c)['Assault rifle']).toEqual({ total: 1, unequipped: 1 });
+    expect(gearCountsByName(c)['Pistol']).toEqual({ total: 1, unequipped: 1 });
     expect(gearCountsByName(c)['Body armour']).toEqual({ total: 1, unequipped: 1 });
 
-    // Equip the rifle and armour; counts update and only pistol + goggles remain unequipped.
-    c.equip[rifle.id] = hero.id;
+    // Equip the pistol and armour; counts update and only shotgun + goggles remain unequipped.
+    c.equip[pistol.id] = hero.id;
     c.equip[armour.id] = hero.id;
-    expect(unequippedKit(c).map((k) => k.item)).toEqual([pistol, goggles]);
+    expect(unequippedKit(c).map((k) => k.item)).toEqual([shotgun, goggles]);
     expect(gearCountsByType(c).firearms).toEqual({ total: 2, unequipped: 1 });
     expect(gearCountsByType(c).armour).toEqual({ total: 1, unequipped: 0 });
     expect(gearCountsByType(c).goggles).toEqual({ total: 1, unequipped: 1 });
-    expect(gearCountsByName(c)['Assault rifle']).toEqual({ total: 1, unequipped: 0 });
+    expect(gearCountsByName(c)['Pistol']).toEqual({ total: 1, unequipped: 0 });
 
     // Unequipping back into ARMOURY puts it back in unequippedKit.
     c.equip[armour.id] = ARMOURY;
-    expect(unequippedKit(c).map((k) => k.item)).toEqual([pistol, armour, goggles]);
+    expect(unequippedKit(c).map((k) => k.item)).toEqual([shotgun, armour, goggles]);
     expect(gearCountsByType(c).armour).toEqual({ total: 1, unequipped: 1 });
   });
 });
@@ -411,5 +411,23 @@ describe('saves', () => {
     c.equip[shotgun.id] = who.id;
     const back = parseSave(JSON.stringify(c))!;
     expect(kitFor(back, who.id).map((g) => g.gear)).toContain('Combat shotgun');
+  });
+
+  it('migrates legacy Assault rifle and Heaven Pistol gear in older saves to Mountain Pistol', () => {
+    const c = campaign(23);
+    const oldRifle = { id: 'legacy-r1', cls: 'Blaster' as const, rating: 3, element: '山' as const, desc: 'Suppressing fire.', mundane: true, gear: 'Assault rifle' };
+    const oldHeavenPistol = { id: 'legacy-p1', cls: 'Blaster' as const, rating: 3, element: '天' as const, desc: 'Quiet.', mundane: true, gear: 'Pistol' };
+    c.gear.push(oldRifle, oldHeavenPistol);
+    const holder = c.roster.find((h) => canCarry(c, h.id, oldRifle))!;
+    c.equip[oldRifle.id] = holder.id;
+    c.equip[oldHeavenPistol.id] = holder.id;
+    const back = parseSave(JSON.stringify(c))!;
+    for (const id of [oldRifle.id, oldHeavenPistol.id]) {
+      const migrated = kitFor(back, holder.id).find((g) => g.id === id);
+      expect(migrated?.gear).toBe('Pistol');
+      expect(migrated?.cls).toBe('Blaster');
+      expect(migrated?.rating).toBe(3);
+      expect(migrated?.element).toBe('山');
+    }
   });
 });

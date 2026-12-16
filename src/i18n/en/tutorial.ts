@@ -96,7 +96,6 @@ export const tutorial = {
   findings: (thinker: string) => `${thinker}'s findings will turn up on the Caseboard. Help has all the rules.`,
 
   // In the first fight.
-  theTurfWar: 'the turf war',
   theCrew: 'the crew',
   drivingTitle: 'Getting there',
   driving: (squad: string) =>
@@ -108,7 +107,7 @@ export const tutorial = {
   goChange: 'change',
   fragile: (name: string, how: string, button: string) =>
     `${name} is fragile until they ${how}. Before they get near the crew, select them and press ${button} in their panel: it takes their action for the turn, and gets them out of the car.`,
-  unseen: (gangs: boolean) => `They haven't seen you yet. Until they do, they'll get on with ${gangs ? 'fighting each other' : 'the job'}.`,
+  unseen: "They haven't seen you yet. Until they do, they'll get on with the job.",
   attackTitle: 'Attacking',
   attack: "Select someone and click an enemy to attack. If they're in the car they get out first; if the enemy is out of reach they move in first. Everyone gets one move and one action a turn: the ➤ and ● by their names in the Squad panel show what they've got left.",
   /** `via`: what they have to do first, or what they fight with. */
@@ -120,7 +119,6 @@ export const tutorial = {
     `With the goggles on, ${name} senses people they can't see as dashed squares marked ?. Analyze one of those squares and you'll know exactly who's in it and where, for everyone to hit, until they move. Analyze an enemy you can see and it shows all their powers and exposes them to extra damage for 2 turns.`,
   endTurn: "When everyone's had their go, End turn (Enter), and the crew take theirs.",
   keepTitle: 'Keep at it',
-  keep: (gangs: boolean) =>
-    `Enemies you lose sight of are shown where you last saw them. Movers and Thinkers dodge some attacks, though the closer a shot is fired from, the less time they have to. Put ${gangs ? 'both gangs' : 'the whole crew'} down to win; if it goes badly, Retreat (top bar) pulls everyone out.`,
+  keep: "Enemies you lose sight of are shown where you last saw them. Movers and Thinkers dodge some attacks, though the closer a shot is fired from, the less time they have to. Put the whole crew down to win; if it goes badly, Retreat (top bar) pulls everyone out.",
   controls: 'Scroll to zoom and drag to pan; F fits everyone in view, Tab picks out whoever is next.',
 };
