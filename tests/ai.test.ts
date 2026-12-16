@@ -208,12 +208,12 @@ describe('the AI', () => {
     });
     const op = b.units.find((u) => u.name === 'Operator')!;
     const tgt = b.units.find((u) => u.name === 'Target')!;
-    // Launch the Recon drone, then start a fresh turn with Target far away so both act/move.
+    // With Target unseen far away, Operator launches the Recon drone; on the next turn the drone scouts before Operator acts.
+    place(b, tgt, op, 1_200, 0);
     const launch = planFor(b, op)!;
     expect(launch.action?.kind).toBe('summon');
     doAction(b, op, launch.action!, {});
     const drone = b.units.find((u) => u.kind === 'minion' && u.ownerId === op.id)!;
-    place(b, tgt, op, 300, 0);
     beginTurn(b, 0);
     const order: string[] = [];
     for (const ev of aiTurn(b, 0)) {
@@ -221,5 +221,70 @@ describe('the AI', () => {
       if (id) order.push(id);
     }
     expect(order.indexOf(drone.id)).toBeLessThan(order.indexOf(op.id));
+  });
+
+  it('short-aims Shaker AoEs inside radius R to hit enemies beyond center range without moving', () => {
+    const b = battle(
+      [person('Tremor', [['Shaker', 3, '地']]), person('Spotter', [['Thinker', 5, '山']])],
+      [person('Target', [['Brute', 4, '山']])],
+    );
+    const [shaker, spotter, target] = b.units;
+    shaker.moveLeft = 0; // cannot move closer: must short-aim to reach Target
+    place(b, target, shaker, 10, 0);
+    updateSightings(b);
+    const probe = planFor(b, shaker)!;
+    expect(probe.action?.kind).toBe('aoe');
+    const range = probe.action!.range;
+    const radius = probe.action!.radius!;
+    // Place Target beyond center range `range` but within `range + radius - 1`; Spotter gives team visibility.
+    const step = range + Math.max(1, Math.min(radius - 1, Math.floor(radius / 2)));
+    const spot = findStandable(
+      b, target, shaker.x + step, shaker.y, 12,
+      (x, y) => b.city.cell(x, y).kind === 'open' && dist(shaker, { x, y }) > range && dist(shaker, { x, y }) <= range + radius - 1,
+    )!;
+    target.x = spot.x;
+    target.y = spot.y;
+    place(b, spotter, target, 0, radius + 5);
+    updateSightings(b);
+    expect(visibleTo(b, shaker.team, target)).toBe(true);
+    const plan = planFor(b, shaker);
+    expect(plan?.action?.kind).toBe('aoe');
+    const pt = { x: plan!.target!.x!, y: plan!.target!.y! };
+    expect(dist(shaker, pt)).toBeLessThanOrEqual(range);
+    expect(reachDist(pt, target)).toBeLessThanOrEqual(radius);
+  });
+
+  it('picks a hazard-free adjacent square for melee attacks instead of stepping into fire', () => {
+    const b = battle([person('Brawler', [['Brute', 4, '山']])], [person('Foe', [['Blaster', 3, '山']])]);
+    const [brawler, foe] = b.units;
+    place(b, foe, brawler, 5, 0);
+    // Drop a small fire right on the closest adjacent square between Brawler and Foe.
+    const hotX = foe.x - Math.sign(foe.x - brawler.x);
+    const hotY = foe.y;
+    b.city.addField({ kind: 'fire', element: '火', x: hotX, y: hotY, r: 1, rating: 4, seed: 1, until: 5 });
+    expect(hazardAt(b, hotX, hotY)).toBeTruthy();
+    const plan = planFor(b, brawler);
+    expect(plan?.action?.kind).toBe('melee');
+    expect(plan?.approach).toBeTruthy();
+    expect(hazardAt(b, plan!.approach!.x, plan!.approach!.y)).toBe(false);
+  });
+
+  it('does not stall a Thinker on pure-recon Analyze when no linked allies can follow up', () => {
+    const b = battle(
+      [person('Seer', [['Thinker', 6, '火']])],
+      [
+        person('F1', [['Brute', 4, '山']]), person('F2', [['Brute', 4, '山']]),
+        person('F3', [['Brute', 4, '山']]), person('F4', [['Brute', 4, '山']]),
+        person('F5', [['Brute', 4, '山']]), person('F6', [['Brute', 4, '山']]),
+        person('F7', [['Brute', 4, '山']]), person('F8', [['Brute', 4, '山']]),
+      ],
+    );
+    const [seer, ...foes] = b.units;
+    // Place 8 unseen enemies far away inside Thinker blip range; Seer is alone so zero follow-up exists.
+    for (let i = 0; i < foes.length; i++) place(b, foes[i], seer, 250 + i * 2, 0);
+    updateSightings(b);
+    const plan = planFor(b, seer);
+    // Pure-recon Analyze must stay below 1.0 so tryAct advances first before scanning.
+    if (plan?.action?.kind === 'analyze') expect(plan.score).toBeLessThan(1);
   });
 });
