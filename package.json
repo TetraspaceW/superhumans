@@ -10,6 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "sim": "bun scripts/sim.ts",
+    "bench-jev": "bun scripts/bench-jev.ts",
     "terrain-preview": "bun scripts/preview-terrain.ts",
     "playtest": "node scripts/playtest.mjs"
   },
