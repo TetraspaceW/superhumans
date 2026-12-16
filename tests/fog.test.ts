@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { awarenessOf, createBattle } from '../src/battle/rules';
-import { FOG_HEARD, FOG_SEEN, FOG_UNSEEN, T3_HEARING, computeFogGrid, computeVisibilityFan, fogObservers, type FogObserver } from '../src/render/fog';
+import { FOG_HEARD, FOG_SEEN, FOG_UNSEEN, T3_HEARING, computeAloftMask, computeFogGrid, computeVisibilityFan, fogObservers, type FogObserver } from '../src/render/fog';
 import { gearKind, gearPower, generateHero } from '../src/core/generate';
 import { makeRng } from '../src/core/rng';
 import { cheb } from '../src/core/scale';
@@ -311,5 +311,40 @@ describe('fog of war', () => {
     const fan = computeVisibilityFan(b.city, 0, obs.x, obs.y, 400);
     expect(pointInOrOnPoly(obs.x + 35 + 0.5, obs.y + 0.5, fan)).toBe(false);
     expect(pointInOrOnPoly(obs.x + 5 + 0.5, obs.y + 0.5, fan)).toBe(true);
+  });
+
+  it('computes zoomed-out airborne masks for roofs, trees, collapsed buildings, marsh mist and heardOnly observers', () => {
+    const h = t3Hero(20);
+    const e = t3Hero(21);
+    const b = createBattle({ worldSeed: 12345, seed: 23, center: { x: 400, y: 300 }, player: [{ hero: h }], enemy: [{ hero: e }] });
+    let bd: ReturnType<typeof buildingsInBlock>[number] | null = null;
+    for (let bx = 0; bx < 8 && !bd; bx++) {
+      for (let by = 0; by < 8 && !bd; by++) {
+        for (const cand of buildingsInBlock(bx, by, b.city.seed)) {
+          if (cand.x1 - cand.x0 >= 8 && cand.y1 - cand.y0 >= 8) { bd = cand; break; }
+        }
+      }
+    }
+    expect(bd).not.toBeNull();
+    const cx = Math.floor((bd!.x0 + bd!.x1) / 2);
+    const cy = Math.floor((bd!.y0 + bd!.y1) / 2);
+    const air: FogObserver[] = [{ x: cx - 30, y: cy, detect: 1_900, pinpoint: 0, hear: 0, aloft: true }];
+    const out = new Uint8Array(1);
+
+    // Standing building interior is hidden under its roof.
+    computeAloftMask(b.city, air, 0, [], cx, cy, 1, 1, 1, out);
+    expect(out[0]).toBe(FOG_UNSEEN);
+
+    // Collapsing the building exposes the cell from above.
+    b.city.addHit({ x: cx + 0.5, y: cy + 0.5, r: 4, square: false, dmg: bd!.structHp * 2 });
+    computeAloftMask(b.city, air, b.city.hits.length, [], cx, cy, 1, 1, 1, out);
+    expect(out[0]).toBe(FOG_SEEN);
+
+    // Heard-only airborne observer marks visible ground as FOG_HEARD instead of FOG_SEEN.
+    const airHeard: FogObserver[] = [{ x: cx - 30, y: cy, detect: 1_900, pinpoint: 0, hear: 0, aloft: true, heardOnly: true }];
+    const res = computeAloftMask(b.city, airHeard, b.city.hits.length, [], cx, cy, 1, 1, 1, out);
+    expect(res.hasHeard).toBe(true);
+    expect(res.hasSeen).toBe(false);
+    expect(out[0]).toBe(FOG_HEARD);
   });
 });

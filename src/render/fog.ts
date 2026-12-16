@@ -9,7 +9,7 @@ import { skyClear } from '../battle/nav';
 import { PINPOINT, SHOUT_RANGE, airborne, isAlly, unitStats, vehicleOf } from '../battle/rules';
 import type { CityState } from '../battle/structures';
 import type { Battle, P, Unit } from '../battle/types';
-import { buildingsInRect } from '../world/city';
+import { COVER_HP, Cover, buildingAt, buildingsInRect, coverAt, onRing } from '../world/city';
 import type { Playback } from '../ui/battlePlayback';
 import type { Camera } from './camera';
 
@@ -35,6 +35,7 @@ const HEARD_CSS = `rgba(${HEARD_R},${HEARD_G},${HEARD_B},${(HEARD_A / 255).toFix
 /** Endian-safe packed RGBA pixels for the fog ImageData buffer. */
 const FOG_U32 = new Uint32Array(new Uint8Array([FOG_R, FOG_G, FOG_B, FOG_A]).buffer)[0];
 const HEARD_U32 = new Uint32Array(new Uint8Array([HEARD_R, HEARD_G, HEARD_B, HEARD_A]).buffer)[0];
+const MASK_U32 = 0xffffffff;
 
 /** Fallback zoom threshold (metres per pixel) if caller doesn't pass `plans` from `MapView.plans()`. */
 const GRID_MPP = 0.45;
@@ -299,12 +300,15 @@ export function computeFogGrid(
       const ix1 = Math.min(gw - 1, Math.floor((o.x + det - gx0) / step));
       const iy0 = Math.max(0, Math.ceil((o.y - det - gy0) / step));
       const iy1 = Math.min(gh - 1, Math.floor((o.y + det - gy0) / step));
+      const pt = { x: 0, y: 0 };
       for (let gy = iy0; gy <= iy1; gy++) {
-        const wy = gy0 + gy * step;
+        pt.y = gy0 + gy * step;
+        const row = gy * gw;
         for (let gx = ix0; gx <= ix1; gx++) {
-          const idx = gy * gw + gx;
+          const idx = row + gx;
           if (out[idx] >= level) continue;
-          if (skyClear(city, { x: gx0 + gx * step, y: wy }, o, false, upto)) out[idx] = level;
+          pt.x = gx0 + gx * step;
+          if (skyClear(city, pt, o, false, upto)) out[idx] = level;
         }
       }
       continue;
@@ -593,16 +597,110 @@ export function computeVisibilityFan(
 }
 
 /**
+ * Fast roof-zoom check for whether ground cell `(wx, wy)` is hidden from an airborne observer (under a standing
+ * building roof or tree canopy). Queries `buildingAt` and `coverAt` directly so zooming out over a Thinker's
+ * multi-kilometre view never allocates or thrashes `CityState`'s 64×64 layout chunks.
+ */
+function skyHiddenAt(city: CityState, wx: number, wy: number, upto: number): boolean {
+  const bd = buildingAt(wx, wy, city.seed);
+  if (bd) {
+    if (city.collapsed(bd, upto)) return false;
+    return !onRing(bd, wx, wy);
+  }
+  if (coverAt(wx, wy, city.seed) !== Cover.Tree) return false;
+  return !city.hits.length || city.damageAt(wx, wy, upto) < COVER_HP[Cover.Tree];
+}
+
+/**
+ * Fill `out` (`gw * gh`) with `FOG_SEEN`, `FOG_HEARD`, or `FOG_UNSEEN` for zoomed-out airborne observers over
+ * world cells `[x0 + gx * step, y0 + gy * step]`. Returns flags indicating whether any seen/heard cells were written.
+ */
+export function computeAloftMask(
+  city: CityState,
+  aloftObs: readonly FogObserver[],
+  upto: number,
+  marshes: readonly Field[],
+  x0: number,
+  y0: number,
+  gw: number,
+  gh: number,
+  step: number,
+  out: Uint8Array,
+): { hasSeen: boolean; hasHeard: boolean } {
+  const n = gw * gh;
+  out.fill(FOG_UNSEEN, 0, n);
+  const half = step >> 1;
+  const hasMarsh = marshes.length > 0;
+  let hasSeen = false;
+  let hasHeard = false;
+  const pt = { x: 0, y: 0 };
+
+  for (let gy = 0; gy < gh; gy++) {
+    const sampleY = y0 + gy * step + half;
+    const row = gy * gw;
+    for (let gx = 0; gx < gw; gx++) {
+      const sampleX = x0 + gx * step + half;
+      // Find the highest visibility level offered by any airborne observer covering this cell.
+      let want = FOG_UNSEEN;
+      for (let i = 0; i < aloftObs.length; i++) {
+        const o = aloftObs[i];
+        const level = o.heardOnly ? FOG_HEARD : FOG_SEEN;
+        if (want >= level || cheb(o.x, o.y, sampleX, sampleY) > o.detect) continue;
+        want = level;
+        if (want === FOG_SEEN) break;
+      }
+      if (want === FOG_UNSEEN) continue;
+      if (skyHiddenAt(city, sampleX, sampleY, upto)) continue;
+
+      let best = want;
+      if (hasMarsh) {
+        best = FOG_UNSEEN;
+        pt.x = sampleX;
+        pt.y = sampleY;
+        for (let i = 0; i < aloftObs.length; i++) {
+          const o = aloftObs[i];
+          const level = o.heardOnly ? FOG_HEARD : FOG_SEEN;
+          if (best >= level || cheb(o.x, o.y, sampleX, sampleY) > o.detect) continue;
+          if (!marshNear(marshes, o, sampleX, sampleY) || !groundBlocksSight(marshes, pt, o, false)) {
+            best = level;
+            if (best === FOG_SEEN) break;
+          }
+        }
+      }
+      if (best === FOG_SEEN) {
+        out[row + gx] = FOG_SEEN;
+        hasSeen = true;
+      } else if (best === FOG_HEARD) {
+        out[row + gx] = FOG_HEARD;
+        hasHeard = true;
+      }
+    }
+  }
+  return { hasSeen, hasHeard };
+}
+
+/**
  * Draws the battlefield's fog of war with identical visibility semantics at every zoom level:
  * - Building-interior zoom (`plans === true`): exact 1 m shadowcasting cached over a padded viewport.
  * - Roof/city zoom (`plans === false`): exact 1 m shadowcasting visibility polygons (cached per observer position,
- *   independent of zoom and pan) plus pinpoint/hearing squares, glare fields, and world-aligned airborne `skyClear`.
+ *   independent of zoom and pan) plus pinpoint/hearing squares, glare fields, and cached world-aligned airborne masks.
  */
 export class FogLayer {
   private canvas = document.createElement('canvas');
   private ctx = this.canvas.getContext('2d')!;
   private farCanvas = document.createElement('canvas');
   private farCtx = this.farCanvas.getContext('2d')!;
+  private aloftCanvas = document.createElement('canvas');
+  private aloftCtx = this.aloftCanvas.getContext('2d')!;
+  private aloftImg: ImageData | null = null;
+  private aloftHeardMask: HTMLCanvasElement | null = null;
+  private aloftHeardMaskCtx: CanvasRenderingContext2D | null = null;
+  private aloftHeardMaskImg: ImageData | null = null;
+  private aloftHeardTint: HTMLCanvasElement | null = null;
+  private aloftHeardTintCtx: CanvasRenderingContext2D | null = null;
+  private aloftHeardTintImg: ImageData | null = null;
+  private aloftVis = new Uint8Array(0);
+  private aloftCache: { key: string; x0: number; y0: number; gw: number; gh: number; step: number; hasSeen: boolean; hasHeard: boolean } | null = null;
   private vis = new Uint8Array(0);
   private img: ImageData | null = null;
   private cache: { key: string; x0: number; y0: number; w: number; h: number; allLit: boolean } | null = null;
@@ -781,7 +879,9 @@ export class FogLayer {
       }
     }
 
-    // Airborne observers: sample skyClear on a world-space power-of-2 grid (~2.5 CSS px) so panning never shimmers.
+    // Airborne observers: render into a cached world-aligned raster canvas (~4 CSS px) so zooming/panning never
+    // builds hundreds of thousands of Path2D rects or thrashes CityState layout chunks.
+    let aloft: { x0: number; y0: number; gw: number; gh: number; step: number; hasSeen: boolean; hasHeard: boolean } | null = null;
     if (aloftObs.length) {
       let minX = Infinity;
       let minY = Infinity;
@@ -795,35 +895,84 @@ export class FogLayer {
         if (o.x + det + 1 > maxX) maxX = o.x + det + 1;
         if (o.y + det + 1 > maxY) maxY = o.y + det + 1;
       }
-      const wStep = 2 ** Math.max(0, Math.round(Math.log2(Math.max(1, cam.mpp * 2.5))));
-      const wx0 = Math.floor(Math.max(vx0, minX) / wStep) * wStep;
-      const wy0 = Math.floor(Math.max(vy0, minY) / wStep) * wStep;
-      const wx1 = Math.ceil(Math.min(vx1, maxX) / wStep) * wStep;
-      const wy1 = Math.ceil(Math.min(vy1, maxY) / wStep) * wStep;
-      const half = Math.floor(wStep / 2);
-      for (let wy = wy0; wy < wy1; wy += wStep) {
-        const sy0 = cam.sy(wy);
-        const sh = cam.sy(wy + wStep) - sy0;
-        const sampleY = wy + half;
-        for (let wx = wx0; wx < wx1; wx += wStep) {
-          const sampleX = wx + half;
-          let best = FOG_UNSEEN;
-          for (let i = 0; i < aloftObs.length; i++) {
-            const o = aloftObs[i];
-            const level = o.heardOnly ? FOG_HEARD : FOG_SEEN;
-            if (best >= level || cheb(o.x, o.y, sampleX, sampleY) > o.detect) continue;
-            if (skyClear(city, { x: sampleX, y: sampleY }, o, false, upto)) best = level;
-          }
-          if (best === FOG_SEEN) {
-            const sx0 = cam.sx(wx);
-            seenPath.rect(sx0, sy0, cam.sx(wx + wStep) - sx0, sh);
-            hasSeen = true;
-          } else if (best === FOG_HEARD) {
-            const sx0 = cam.sx(wx);
-            heardPath.rect(sx0, sy0, cam.sx(wx + wStep) - sx0, sh);
-            hasHeard = true;
+      const needX0 = Math.max(vx0, minX);
+      const needY0 = Math.max(vy0, minY);
+      const needX1 = Math.min(vx1, maxX);
+      const needY1 = Math.min(vy1, maxY);
+      if (needX1 > needX0 && needY1 > needY0) {
+        const wStep = 2 ** Math.max(0, Math.round(Math.log2(Math.max(1, cam.mpp * 4))));
+        let aKey = `${upto}|`;
+        for (let i = 0; i < aloftObs.length; i++) {
+          const o = aloftObs[i];
+          aKey += `${o.x},${o.y},${o.detect | 0},${o.heardOnly ? 1 : 0};`;
+        }
+        const marshes: Field[] = [];
+        for (const f of city.ground) {
+          if (FIELD_INFO[f.kind].sight !== undefined) {
+            marshes.push(f);
+            aKey += `${f.kind}:${f.x},${f.y},${f.r};`;
           }
         }
+        const ac = this.aloftCache;
+        if (
+          !ac ||
+          ac.key !== aKey ||
+          ac.step !== wStep ||
+          needX0 < ac.x0 ||
+          needY0 < ac.y0 ||
+          needX1 > ac.x0 + ac.gw * ac.step ||
+          needY1 > ac.y0 + ac.gh * ac.step
+        ) {
+          const span = Math.max(needX1 - needX0, needY1 - needY0);
+          const pad = Math.max(24 * wStep, Math.min(120 * wStep, Math.ceil(span * 0.45)));
+          const x0 = Math.floor(Math.max(minX, needX0 - pad) / wStep) * wStep;
+          const y0 = Math.floor(Math.max(minY, needY0 - pad) / wStep) * wStep;
+          const x1 = Math.ceil(Math.min(maxX, needX1 + pad) / wStep) * wStep;
+          const y1 = Math.ceil(Math.min(maxY, needY1 + pad) / wStep) * wStep;
+          const gw = Math.max(1, Math.round((x1 - x0) / wStep));
+          const gh = Math.max(1, Math.round((y1 - y0) / wStep));
+          const n = gw * gh;
+          if (this.aloftVis.length < n) this.aloftVis = new Uint8Array(n);
+          const slice = this.aloftVis.subarray(0, n);
+          const res = computeAloftMask(city, aloftObs, upto, marshes, x0, y0, gw, gh, wStep, slice);
+          if (res.hasSeen) {
+            if (this.aloftCanvas.width !== gw || this.aloftCanvas.height !== gh) {
+              this.aloftCanvas.width = gw;
+              this.aloftCanvas.height = gh;
+              this.aloftImg = this.aloftCtx.createImageData(gw, gh);
+            }
+            const px = new Uint32Array(this.aloftImg!.data.buffer);
+            for (let i = 0; i < n; i++) px[i] = slice[i] === FOG_SEEN ? MASK_U32 : 0;
+            this.aloftCtx.putImageData(this.aloftImg!, 0, 0);
+          }
+          if (res.hasHeard) {
+            if (!this.aloftHeardMask) {
+              this.aloftHeardMask = document.createElement('canvas');
+              this.aloftHeardMaskCtx = this.aloftHeardMask.getContext('2d')!;
+              this.aloftHeardTint = document.createElement('canvas');
+              this.aloftHeardTintCtx = this.aloftHeardTint.getContext('2d')!;
+            }
+            if (this.aloftHeardMask.width !== gw || this.aloftHeardMask.height !== gh) {
+              this.aloftHeardMask.width = gw;
+              this.aloftHeardMask.height = gh;
+              this.aloftHeardMaskImg = this.aloftHeardMaskCtx!.createImageData(gw, gh);
+              this.aloftHeardTint!.width = gw;
+              this.aloftHeardTint!.height = gh;
+              this.aloftHeardTintImg = this.aloftHeardTintCtx!.createImageData(gw, gh);
+            }
+            const mpx = new Uint32Array(this.aloftHeardMaskImg!.data.buffer);
+            const tpx = new Uint32Array(this.aloftHeardTintImg!.data.buffer);
+            for (let i = 0; i < n; i++) {
+              const hCell = slice[i] === FOG_HEARD;
+              mpx[i] = hCell ? MASK_U32 : 0;
+              tpx[i] = hCell ? HEARD_U32 : 0;
+            }
+            this.aloftHeardMaskCtx!.putImageData(this.aloftHeardMaskImg!, 0, 0);
+            this.aloftHeardTintCtx!.putImageData(this.aloftHeardTintImg!, 0, 0);
+          }
+          this.aloftCache = { key: aKey, x0, y0, gw, gh, step: wStep, hasSeen: res.hasSeen, hasHeard: res.hasHeard };
+        }
+        aloft = this.aloftCache;
       }
     }
 
@@ -835,6 +984,18 @@ export class FogLayer {
       g.fillStyle = HEARD_CSS;
       g.fillRect(0, 0, w, h);
       g.restore();
+    }
+    if (aloft?.hasHeard && this.aloftHeardMask && this.aloftHeardTint) {
+      const ax = cam.sx(aloft.x0);
+      const ay = cam.sy(aloft.y0);
+      const aw = (aloft.gw * aloft.step) / cam.mpp;
+      const ah = (aloft.gh * aloft.step) / cam.mpp;
+      g.imageSmoothingEnabled = false;
+      g.globalCompositeOperation = 'destination-out';
+      g.drawImage(this.aloftHeardMask, ax, ay, aw, ah);
+      g.globalCompositeOperation = 'source-over';
+      g.drawImage(this.aloftHeardTint, ax, ay, aw, ah);
+      g.imageSmoothingEnabled = true;
     }
     // Apply outdoors glare (exposing everything outside standing buildings, preserving heard/unseen indoors).
     if (hasGlare) {
@@ -855,10 +1016,17 @@ export class FogLayer {
       g.restore();
     }
     // Cut out all seen areas cleanly in one pass.
-    if (hasSeen) {
+    if (hasSeen || aloft?.hasSeen) {
       g.globalCompositeOperation = 'destination-out';
-      g.fillStyle = '#000';
-      g.fill(seenPath);
+      if (hasSeen) {
+        g.fillStyle = '#000';
+        g.fill(seenPath);
+      }
+      if (aloft?.hasSeen) {
+        g.imageSmoothingEnabled = false;
+        g.drawImage(this.aloftCanvas, cam.sx(aloft.x0), cam.sy(aloft.y0), (aloft.gw * aloft.step) / cam.mpp, (aloft.gh * aloft.step) / cam.mpp);
+        g.imageSmoothingEnabled = true;
+      }
       g.globalCompositeOperation = 'source-over';
     }
     ctx.drawImage(this.farCanvas, 0, 0, w, h);
