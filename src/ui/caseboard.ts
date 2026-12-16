@@ -386,11 +386,11 @@ function renderInteractiveBoard(
 
   const defs = svgEl('defs');
   const gridPat = svgEl('pattern', { id: 'holo-grid', width: 40, height: 40, patternUnits: 'userSpaceOnUse' });
-  gridPat.append(svgEl('path', { d: 'M 40 0 L 0 0 0 40', fill: 'none', stroke: 'rgba(80,210,255,0.08)', 'stroke-width': 1 }));
+  gridPat.append(svgEl('path', { d: 'M 40 0 L 0 0 0 40', fill: 'none', stroke: 'rgba(56,232,255,0.09)', 'stroke-width': 1 }));
   defs.append(gridPat);
 
   const glow = svgEl('filter', { id: 'holo-glow', x: '-40%', y: '-40%', width: '180%', height: '180%' });
-  glow.append(svgEl('feGaussianBlur', { stdDeviation: '3.2', result: 'blur' }));
+  glow.append(svgEl('feGaussianBlur', { stdDeviation: '1.4', result: 'blur' }));
   const merge = svgEl('feMerge');
   merge.append(svgEl('feMergeNode', { in: 'blur' }), svgEl('feMergeNode', { in: 'SourceGraphic' }));
   glow.append(merge);
@@ -401,12 +401,22 @@ function renderInteractiveBoard(
   const world = svgEl('g', { class: 'holo-world' });
   // Huge background grid inside world space so panning feels smooth and infinite
   world.append(svgEl('rect', { x: -4000, y: -4000, width: 8000, height: 8000, fill: 'url(#holo-grid)' }));
+  world.append(svgEl('line', { x1: -2400, y1: 0, x2: 2400, y2: 0, stroke: 'rgba(56,232,255,0.08)', 'stroke-width': 1 }));
+  world.append(svgEl('line', { x1: 0, y1: -2400, x2: 0, y2: 2400, stroke: 'rgba(56,232,255,0.08)', 'stroke-width': 1 }));
 
   if (showCore) {
+    const hexPts = (r: number) =>
+      Array.from({ length: 6 }, (_, i) => {
+        const a = -Math.PI / 2 + (i * Math.PI) / 3;
+        return `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)}`;
+      }).join(' ');
+    world.append(svgEl('polygon', { points: hexPts(92), class: 'core-hex-inner' }));
+    world.append(svgEl('polygon', { points: hexPts(164), class: 'core-hex' }));
+    world.append(svgEl('polygon', { points: hexPts(305), class: 'core-hex' }));
     for (const r of [140, 270, 420]) {
       world.append(svgEl('circle', {
         cx: 0, cy: 0, r,
-        fill: 'none', stroke: 'rgba(80,210,255,0.1)', 'stroke-width': 1, 'stroke-dasharray': '4 7',
+        fill: 'none', stroke: 'rgba(56,232,255,0.12)', 'stroke-width': 1, 'stroke-dasharray': '4 7',
       }));
     }
   }
@@ -586,7 +596,7 @@ function renderInteractiveBoard(
       filter: 'url(#holo-glow)',
     }));
     coreG.append(svgEl('rect', {
-      x: -88, y: -28, width: 176, height: 56, rx: 12,
+      x: -88, y: -28, width: 176, height: 56, rx: 2,
       class: `core-inner${org.mastermindKnown ? ' known' : org.orgNameKnown ? ' partial' : ''}`,
     }));
     coreG.append(svgEl('text', { x: 0, y: -11, 'text-anchor': 'middle', class: 'node-kicker' },
@@ -606,7 +616,7 @@ function renderInteractiveBoard(
     if (item.kind === 'contractor') {
       const isSel = sel?.kind === 'contractor' && sel.id === item.id;
       const g = svgEl('g', { class: `holo-node contractor clickable${isSel ? ' sel' : ''}` });
-      g.append(svgEl('rect', { x: p.x - 66, y: p.y - 21, width: 132, height: 42, rx: 8, class: 'node-box contractor-box' }));
+      g.append(svgEl('rect', { x: p.x - 66, y: p.y - 21, width: 132, height: 42, rx: 2, class: 'node-box contractor-box' }));
       g.append(svgEl('text', { x: p.x, y: p.y - 4, 'text-anchor': 'middle', class: 'node-kicker' }, caseboard.hiredRogueCaps));
       g.append(svgEl('text', { x: p.x, y: p.y + 11, 'text-anchor': 'middle', class: 'node-title' }, truncate(item.name, 19)));
       g.addEventListener('click', onNodeClick({ kind: 'contractor', id: item.id }));
@@ -621,9 +631,9 @@ function renderInteractiveBoard(
     const count = f ? factionMembers(c, f).length : 0;
     const g = svgEl('g', { class: `holo-node wing clickable${isSel ? ' sel' : ''}` });
     g.append(svgEl('rect', {
-      x: p.x - 78, y: p.y - 27, width: 156, height: 54, rx: 9,
+      x: p.x - 78, y: p.y - 27, width: 156, height: 54, rx: 2,
       class: 'node-box',
-      stroke: isSel ? '#ffffff' : w.status === 'suspected' ? '#7fd8ff' : '#5de8ff',
+      stroke: isSel ? '#ffffff' : w.status === 'suspected' ? '#7fd8ff' : '#5ef0ff',
     }));
     g.append(svgEl('circle', { cx: p.x - 64, cy: p.y - 12, r: 4, fill: color }));
     const badge = w.strongholdId ? caseboard.baseLocated : caseboard.superhumans(count);
@@ -641,7 +651,7 @@ function renderInteractiveBoard(
     const isSel = sel?.kind === 'faction' && sel.id === f.id;
     const count = factionMembers(c, f).length;
     const g = svgEl('g', { class: `holo-node outer clickable${isSel ? ' sel' : ''}` });
-    g.append(svgEl('rect', { x: p.x - 72, y: p.y - 22, width: 144, height: 44, rx: 8, class: 'node-box outer-box' }));
+    g.append(svgEl('rect', { x: p.x - 72, y: p.y - 22, width: 144, height: 44, rx: 2, class: 'node-box outer-box' }));
     g.append(svgEl('circle', { cx: p.x - 58, cy: p.y - 7, r: 3.5, fill: ELEMENT_INFO[f.element].color }));
     g.append(svgEl('text', { x: p.x + 4, y: p.y - 4, 'text-anchor': 'middle', class: 'node-kicker' },
       caseboard.superhumans(count)));

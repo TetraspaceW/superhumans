@@ -65,11 +65,25 @@ function enterHub(focus?: { x: number; y: number }): void {
 function showTitle(): void {
   const c = campaign;
   const { title } = strings;
+  const holo = h('div', {
+    class: 'title-holo',
+    'aria-hidden': 'true',
+    html: `<svg viewBox="0 0 240 240" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="120" cy="120" r="108" stroke="rgba(56,232,255,0.38)" stroke-width="0.9" stroke-dasharray="4 6"/>
+      <circle cx="120" cy="120" r="82" stroke="rgba(220,252,255,0.28)" stroke-width="0.7"/>
+      <polygon points="120,18 208,69 208,171 120,222 32,171 32,69" stroke="#38e8ff" stroke-width="1.3"/>
+      <polygon points="120,42 188,81 188,159 120,198 52,159 52,81" stroke="#b8fbff" stroke-width="1" stroke-dasharray="6 4"/>
+      <polygon points="120,68 165,94 165,146 120,172 75,146 75,94" stroke="#38e8ff" stroke-width="1.2" fill="rgba(56,232,255,0.06)"/>
+      <line x1="120" y1="18" x2="120" y2="222" stroke="rgba(56,232,255,0.28)" stroke-width="0.8"/>
+      <line x1="32" y1="69" x2="208" y2="171" stroke="rgba(56,232,255,0.28)" stroke-width="0.8"/>
+      <line x1="208" y1="69" x2="32" y2="171" stroke="rgba(56,232,255,0.28)" stroke-width="0.8"/>
+    </svg>`,
+  });
   const body = h(
     'div',
     { class: 'title' },
+    holo,
     h('h1', null, title.name),
-    h('p', { class: 'lead' }, title.lead),
     h(
       'div',
       { class: 'card-foot center' },

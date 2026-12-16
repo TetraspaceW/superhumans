@@ -7,17 +7,17 @@ export const arcs = {
     arms: {
       name: 'Arms Patron',
       short: 'Shared gear pipeline',
-      desc: 'Quietly funnels a signature piece of equipment to its wings.',
+      desc: 'Quietly funnels a signature piece of equipment to its branches.',
     },
     cutouts: {
       name: 'Cutouts',
       short: 'Compartmentalised cells',
-      desc: 'Wings operate blind to each other, still fight over turf, and plant false trails when pressed.',
+      desc: 'Branches operate unware of each other.',
     },
     pipeline: {
       name: 'Prison Pipeline',
       short: 'Coordinated breakouts',
-      desc: 'Springs captured wing bosses and key superhumans out of custody.',
+      desc: 'Springs captured branch bosses and key superhumans out of prison.',
     },
     contractors: {
       name: 'Contractors',
@@ -32,17 +32,17 @@ export const arcs = {
     coercive: {
       name: 'Coercive',
       short: 'Hostile absorption',
-      desc: 'Leans on independent gangs to fall in line, absorbing new wings if old ones break.',
+      desc: 'Leans on independent gangs to fall in line, absorbing new branches if old ones are taken down.',
     },
     'low-profile': {
       name: 'Low Profile',
       short: 'Tight operational security',
-      desc: 'Dampens sighting signatures on linked jobs and burns dead drops quickly once alerted.',
+      desc: 'Hard to trace and quick to shut down operations once detected.',
     },
     zealous: {
       name: 'Hardliners',
       short: 'Fierce internal discipline',
-      desc: 'Wing superhumans rarely flip sides and defend their strongholds fanatically.',
+      desc: 'Superhumans in branches rarely flip sides and fanatically defend their territory.',
     },
   } satisfies Record<OrgTraitId, { name: string; short: string; desc: string }>,
   eras: { street: 'Street', city: 'City', regional: 'Regional', endgame: 'Endgame', postgame: 'Postgame' } satisfies Record<ArcEra, string>,
@@ -73,14 +73,14 @@ export const arcs = {
   ],
   /** What a lead is, by the trait it gives away. */
   leadTitles: {
-    arms: ['Unmarked weapons batch', 'Serial-stripped gear crate', 'Quartermaster requisition slip'],
-    cutouts: ['Coded dead-drop note', 'Burner phone call log', 'Cutout courier manifest'],
+    arms: ['Unmarked weapons batch', 'Gear crate with the serial numbers filed off'],
+    cutouts: ['Coded dead-drop note', 'Burner phone call log'],
     pipeline: ['Bribed guard transfer sheet', 'Off-the-books bail ledger', 'Breakout route map'],
     contractors: ['Anonymous escrow payout', 'Hired-gun briefing packet', 'Intermediary contract stub'],
     pockets: ['Shell-company payroll', 'Laundered cash ledger', 'Private security invoice'],
     coercive: ['Tribute demand letter', 'Territory ultimatum note', 'Coerced crew ledger'],
-    'low-profile': ['Scrubbed surveillance tape', 'Encrypted radio burst', 'Ghost-frequency log'],
-    zealous: ['Coded internal directive', 'Cadre muster sheet', 'Cell oath ledger'],
+    'low-profile': ['Scrubbed surveillance tape', 'Encrypted radio burst'],
+    zealous: ['Coded internal directive'],
     generic: ['Coded shipping manifest', 'Encrypted burner phone', 'Suspicious broker ledger', 'Intercepted courier chatter', 'Stash-house keycard'],
   } as Record<OrgTraitId | 'generic', string[]>,
 
@@ -92,22 +92,22 @@ export const arcs = {
 
   // Leads that turn up after a fight. `gang` is missing if the gang has broken up since.
   upstream: 'Encrypted upstream routing',
-  upstreamDetail: (gang: string | undefined) => `Pulled from ${gang ?? 'the wing'}'s stronghold — points above the local bosses.`,
-  crossReferenced: (gang: string | undefined) => `Cross-referenced contacts recovered from ${gang ?? 'the broken wing'}'s stronghold.`,
+  upstreamDetail: (gang: string | undefined) => `Pulled from ${gang ?? 'the branch'}'s stronghold — points above the local bosses.`,
+  crossReferenced: (gang: string | undefined) => `Cross-referenced contacts recovered from ${gang ?? 'the broken branch'}'s stronghold.`,
   handlerComms: 'Ambush handler comms',
   handlerDetail: (place: string) => `Recovered off the hit squad in ${place}.`,
-  safehouse: (gang: string | undefined) => `${gang ?? 'Wing'} safehouse trail`,
+  safehouse: (gang: string | undefined) => `${gang ?? 'Branch'} safehouse trail`,
   interceptDetail: (place: string) => `Recovered from the intercept in ${place}.`,
   burnerFrom: (boss: string) => `Encrypted burner from ${boss}`,
-  tooEasy: (gang: string | undefined, place: string) => `Left behind by ${gang ?? 'the crew'} in ${place} — almost too easy to find.`,
+  tooEasy: (gang: string | undefined, place: string) => `Left behind by ${gang ?? 'the crew'} in ${place}.`,
   crossTown: 'Cross-town drop coordinates',
-  crossTownDetail: (gang: string | undefined, place: string) => `Found on ${gang ?? 'the crew'} in ${place} — points somewhere unexpected.`,
+  crossTownDetail: (gang: string | undefined, place: string) => `Found on ${gang ?? 'the crew'} in ${place}.`,
   recovered: (crew: string, place: string) => `Recovered after stopping ${crew} in ${place}.`,
   paid: (name: string, place: string) => `${name} wasn't working alone — someone paid them for the job in ${place}.`,
   fence: 'Suspicious fence contact',
   fenceDetail: (gang: string, place: string) => `${gang} was spotted moving unusual hardware in ${place}.`,
   topBrass: 'Chatter about the top brass',
-  topBrassDetail: (place: string) => `Word on the street after the fight in ${place} — the people behind the wings are relocating.`,
+  topBrassDetail: (place: string) => `Word on the street after the fight in ${place} is that the gang bosses are relocating.`,
   streetTalk: (crew: string) => `Picked up from street talk after stopping ${crew}.`,
   newLead: (title: string, days: number) => `New lead: "${title}" (goes cold in ${days}d).`,
 
@@ -291,7 +291,7 @@ export const caseboard = {
   // Leads, the log and the archive.
   activeLeads: (n: number) => `Active leads (${n})`,
   leadsHelp: 'Assign someone to analyse a lead before it goes cold. Assigned members stay off combat duty; Thinkers work much faster.',
-  noLeads: 'No active leads on the desk. Fight crimes or investigate a gang from Underworld.',
+  noLeads: 'No active leads on the desk. Fight crimes or investigate a gang from the Underworld tab.',
   log: 'Investigation log',
   noEntries: 'No entries yet.',
   day: (n: number) => `D${n}`,
