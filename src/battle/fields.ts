@@ -122,6 +122,9 @@ interface Shape {
   cracks: Crack[];
   half: number;
   forks: P[];
+  /** Cached full-size outlines keyed by vertex count, and cached crag rectangles. */
+  outlines?: Map<number, P[]>;
+  rects?: { x0: number; y0: number; x1: number; y1: number; tone: number }[];
 }
 
 const shapes = new WeakMap<Field, Shape>();
@@ -169,6 +172,23 @@ export function inField(f: Field, x: number, y: number): boolean {
 
 /** Points along the edge in cell coordinates, for drawing. `grow` shrinks it toward the centre. */
 export function outline(f: Field, steps = 96, grow = 1): P[] {
+  if (grow === 1) {
+    const sh = shape(f);
+    let map = sh.outlines;
+    if (!map) sh.outlines = map = new Map();
+    const cached = map.get(steps);
+    if (cached) return cached;
+    const out: P[] = [];
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const k = (f.r * edgeAt(f, a)) / Math.sqrt(Math.sqrt(c * c * c * c + s * s * s * s));
+      out.push({ x: f.x + 0.5 + c * k, y: f.y + 0.5 + s * k });
+    }
+    map.set(steps, out);
+    return out;
+  }
   const out: P[] = [];
   for (let i = 0; i < steps; i++) {
     const a = (i / steps) * Math.PI * 2;
@@ -213,6 +233,7 @@ function crags(f: Field, sh: Shape): Uint8Array {
 /** The crags as squares of cells: [x0, x1) × [y0, y1). */
 export function cragRects(f: Field): { x0: number; y0: number; x1: number; y1: number; tone: number }[] {
   const sh = shape(f);
+  if (sh.rects) return sh.rects;
   const out: { x0: number; y0: number; x1: number; y1: number; tone: number }[] = [];
   if (!sh.rock) return out;
   const lim = f.x + f.r + 1;
@@ -226,6 +247,7 @@ export function cragRects(f: Field): { x0: number; y0: number; x1: number; y1: n
       });
     }
   }
+  sh.rects = out;
   return out;
 }
 

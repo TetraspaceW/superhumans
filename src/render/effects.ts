@@ -130,7 +130,13 @@ function line(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number,
   ctx.stroke();
 }
 
+const rgbCache = new Map<string, string>();
 export function withAlpha(hex: string, a: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a.toFixed(3)})`;
+  let rgb = rgbCache.get(hex);
+  if (!rgb) {
+    const n = parseInt(hex.slice(1), 16);
+    rgb = `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+    rgbCache.set(hex, rgb);
+  }
+  return `rgba(${rgb},${a.toFixed(3)})`;
 }

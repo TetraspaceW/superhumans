@@ -172,7 +172,7 @@ export class Playback {
     return new Promise((r) => setTimeout(r, ms / this.view.speed));
   }
 
-  private tween(ms: number, f: (t: number) => void): Promise<void> {
+  private tween(ms: number, f: (t: number) => boolean | void): Promise<void> {
     if (this.skipping) {
       f(1);
       return Promise.resolve();
@@ -182,8 +182,8 @@ export class Playback {
       const t0 = performance.now();
       const step = (now: number) => {
         const t = Math.max(0, Math.min(1, (now - t0) / dur));
-        f(this.skipping ? 1 : easeInOut(t));
-        this.view.requestRender();
+        const ground = f(this.skipping ? 1 : easeInOut(t)) === true;
+        this.view.requestRender(ground);
         if (t < 1 && !this.skipping) requestAnimationFrame(step);
         else res();
       };
@@ -216,7 +216,7 @@ export class Playback {
   }
 
   private seen(u: Unit, d: Display | undefined): boolean {
-    return u.team === 0 || !!d?.vis || visibleTo(this.b, 0, u);
+    return u.team === 0 || !!d?.vis || this.visible(u);
   }
 
   private async play(events: BattleEvent[], snap: Map<string, Display>): Promise<void> {
@@ -265,6 +265,9 @@ export class Playback {
           const lens = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y));
           const total = lens.reduce((x, y) => x + y, 0) || 1;
           this.view.addEffect(trailPath(wpts, e.t === 'knockback' ? '#a6e88a' : sideColor(u)));
+          let lastRx = Math.round(d.x);
+          let lastRy = Math.round(d.y);
+          const movesFog = u.team === 0;
           await this.tween(Math.min(1100, 260 + (total / cam.mpp) * 0.9) * (e.t === 'knockback' ? 0.6 : 1), (t) => {
             if (turnBy) d.facing = turnFrom + turnBy * t;
             let along = t * total;
@@ -275,10 +278,17 @@ export class Playback {
                 d.y = pts[i].y + (pts[i + 1].y - pts[i].y) * k;
                 // Vehicles turn to follow the road.
                 if (u.kind === 'vehicle' && e.t === 'move' && lens[i]) d.facing = Math.atan2(pts[i + 1].y - pts[i].y, pts[i + 1].x - pts[i].x);
-                return;
+                break;
               }
               along -= lens[i];
             }
+            if (!movesFog) return false;
+            const rx = Math.round(d.x);
+            const ry = Math.round(d.y);
+            if (rx === lastRx && ry === lastRy) return false;
+            lastRx = rx;
+            lastRy = ry;
+            return true;
           });
           if (e.t === 'knockback') this.view.shake(8);
           break;

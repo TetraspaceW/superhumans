@@ -33,8 +33,17 @@ export interface FieldDrawOpts {
   grow?: (f: Field) => number;
 }
 
-/** Do any of these fields move by themselves (fire flickers, water ripples, storms flash), or do they all sit still? */
-export const fieldsMove = (fields: readonly Field[]): boolean => fields.some((f) => f.kind !== 'crags' && f.kind !== 'rift');
+/** Do any of these fields move by themselves (fire flickers, water ripples, storms flash) within `cam` (if given)? */
+export const fieldsMove = (fields: readonly Field[], cam?: Camera): boolean =>
+  fields.some((f) => {
+    if (f.ended || f.kind === 'crags' || f.kind === 'rift') return false;
+    if (!cam) return true;
+    const R = (f.r + 1) / cam.mpp;
+    if (R < 0.5) return false;
+    const cx = cam.sx(f.x + 0.5);
+    const cy = cam.sy(f.y + 0.5);
+    return cx + R >= 0 && cy + R >= 0 && cx - R <= cam.w && cy - R <= cam.h;
+  });
 
 export class FieldLayer {
   private patterns = new Map<Tex, CanvasPattern>();
@@ -62,9 +71,15 @@ export class FieldLayer {
 
   private edge(f: Field, cam: Camera, grow: number): Path2D {
     const path = new Path2D();
-    // Big fields up close need more points to keep their edge smooth.
-    const steps = Math.min(360, Math.max(48, Math.round((f.r / cam.mpp) / 6)));
-    outline(f, steps, grow).forEach((p, i) => (i ? path.lineTo(cam.sx(p.x), cam.sy(p.y)) : path.moveTo(cam.sx(p.x), cam.sy(p.y))));
+    // Quantize vertex count to powers of two so static outlines stay cached across zoom levels.
+    const want = (f.r / cam.mpp) / 6;
+    const steps = want <= 64 ? 64 : want <= 128 ? 128 : 256;
+    const pts = outline(f, steps, grow);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i) path.lineTo(cam.sx(p.x), cam.sy(p.y));
+      else path.moveTo(cam.sx(p.x), cam.sy(p.y));
+    }
     path.closePath();
     return path;
   }
@@ -188,19 +203,25 @@ export class FieldLayer {
     ctx.clip(ring.path);
     ctx.fillStyle = 'rgba(166,214,150,0.12)';
     ctx.fill(ring.path);
-    // Streaks of wind and debris wheeling out from the eye.
+    // Streaks of wind and debris wheeling out from the eye, batched into two paths.
     ctx.lineCap = 'round';
+    const wind = new Path2D();
+    const debris = new Path2D();
     for (let i = 0; i < 70; i++) {
       const rad = (0.08 + 0.95 * Math.sqrt(hash2(f.seed, i, 81))) * ring.R;
       const spin = (1.6 / (0.3 + rad / ring.R)) * 0.35;
       const a = hash2(f.seed, i, 82) * Math.PI * 2 + t * spin;
       const len = 0.25 + 0.3 * hash2(f.seed, i, 83);
-      ctx.strokeStyle = i % 5 ? 'rgba(226,246,214,0.42)' : 'rgba(120,104,80,0.6)';
-      ctx.lineWidth = i % 5 ? 1.4 : 2.4;
-      ctx.beginPath();
-      ctx.arc(ring.cx, ring.cy, rad, a, a + len);
-      ctx.stroke();
+      const p = i % 5 ? wind : debris;
+      p.moveTo(ring.cx + Math.cos(a) * rad, ring.cy + Math.sin(a) * rad);
+      p.arc(ring.cx, ring.cy, rad, a, a + len);
     }
+    ctx.strokeStyle = 'rgba(226,246,214,0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke(wind);
+    ctx.strokeStyle = 'rgba(120,104,80,0.6)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke(debris);
     ctx.strokeStyle = 'rgba(200,240,190,0.45)';
     ctx.lineWidth = Math.max(1, 0.5 / cam.mpp);
     ctx.setLineDash([10, 8]);
@@ -219,18 +240,18 @@ export class FieldLayer {
     g.addColorStop(1, `rgba(255,210,120,${0.12 * pulse})`);
     ctx.fillStyle = g;
     ctx.fill(ring.path);
-    // Slow-turning rays.
+    // Slow-turning rays, batched into one path.
     ctx.fillStyle = `rgba(255,244,200,${0.07 * pulse})`;
     const rays = 10;
     const spin = t * 0.15 + hash2(f.seed, 1, 91) * 6;
+    ctx.beginPath();
     for (let i = 0; i < rays; i++) {
       const a = spin + (i / rays) * Math.PI * 2;
-      ctx.beginPath();
       ctx.moveTo(ring.cx, ring.cy);
       ctx.arc(ring.cx, ring.cy, ring.R * 1.5, a, a + 0.12);
       ctx.closePath();
-      ctx.fill();
     }
+    ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
     ctx.strokeStyle = `rgba(255,236,170,${0.6 * pulse})`;
     ctx.lineWidth = 2;
@@ -269,6 +290,7 @@ export class FieldLayer {
       const off = Math.max(1.5, w * (0.18 + 0.3 * c.tone)) * k;
       ctx.fillRect(cam.sx(c.x0) + off, cam.sy(c.y0) + off, w, (c.y1 - c.y0) * px);
     }
+    let stonePat: CanvasPattern | null = null;
     for (const c of lit) {
       const k = rise(c);
       if (!k) continue;
@@ -290,7 +312,8 @@ export class FieldLayer {
         ctx.fillRect(sx, sy + h - bev, w, bev);
         ctx.fillRect(sx + w - bev, sy, bev, h);
         if (w >= 10) {
-          ctx.fillStyle = this.pattern(ctx, cam, 'stone');
+          stonePat ??= this.pattern(ctx, cam, 'stone');
+          ctx.fillStyle = stonePat;
           ctx.fillRect(sx + bev, sy + bev, w - 2 * bev, h - 2 * bev);
         }
       }
@@ -367,23 +390,22 @@ export class FieldLayer {
     return path;
   }
 
-  /** Soft round blobs placed around the field (mist, flames, smoke). Offsets and sizes are shares of its radius. */
+  /** Soft round blobs placed around the field (mist, flames, smoke), drawn from cached radial sprites. */
   private blobs(
     ctx: CanvasRenderingContext2D, f: Field, ring: Ring, n: number, rMin: number, rMax: number,
     at: (i: number) => { dx: number; dy: number; alpha: number; color: string; scale?: number },
   ): void {
+    const prevAlpha = ctx.globalAlpha;
     for (let i = 0; i < n; i++) {
       const b = at(i);
       const r = ring.R * (rMin + (rMax - rMin) * hash2(f.seed, i, 31)) * (b.scale ?? 1);
       if (r < 1 || b.alpha <= 0) continue;
       const x = ring.cx + b.dx * ring.R;
       const y = ring.cy + b.dy * ring.R;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, `rgba(${b.color},${b.alpha.toFixed(3)})`);
-      g.addColorStop(1, `rgba(${b.color},0)`);
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+      ctx.globalAlpha = prevAlpha * b.alpha;
+      ctx.drawImage(blobSprite(b.color), x - r, y - r, 2 * r, 2 * r);
     }
+    ctx.globalAlpha = prevAlpha;
   }
 
   /**
@@ -408,6 +430,23 @@ export class FieldLayer {
 }
 
 const textures = new Map<Tex, HTMLCanvasElement>();
+const blobSprites = new Map<string, HTMLCanvasElement>();
+
+/** Cached 64×64 radial glow sprite for `color` ("r,g,b"), drawn with globalAlpha instead of per-frame gradients. */
+function blobSprite(color: string): HTMLCanvasElement {
+  let c = blobSprites.get(color);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, `rgba(${color},1)`);
+  grad.addColorStop(1, `rgba(${color},0)`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  blobSprites.set(color, c);
+  return c;
+}
 
 /** Small wrapping textures, drawn once. */
 function texture(kind: Tex): HTMLCanvasElement {

@@ -71,8 +71,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
 - **Buildings** (`src/world/city.ts`, `src/battle/structures.ts`, `src/battle/nav.ts`): every building on the map is a
   real footprint with a 1 m outer wall, doors, and a floor plan inside (`planOf`) split into rooms with interior
   doorways, load-bearing walls and plasterboard partitions, drawn in place of the roof once you zoom in close
-  (`s <= 0.5`) for the rooms your side has seen or mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes and Breakers
-  in breaker state crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
+  (`s <= 0.5`) for the rooms your side has seen or mapped. Walkers path around walls (A* on the 1 m grid) and through doors; Movers fly over; Brutes crash through walls they can break in one blow. Outer and load-bearing walls stop movement, sight
   and shots; partitions (80 HP, 20% soak) stop movement and sight, while doorways (30 HP, 20% soak)
   hide the next room (though from a doorway you can see into the rooms either side), with shots going through both at
   anyone you can see or hear. A Thinker close enough to pinpoint you still gets full sight through walls, while hearing

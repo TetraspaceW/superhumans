@@ -40,9 +40,11 @@ export class TileManager {
   private inflight = new Set<string>();
   private workers: Worker[] = [];
   private idle: Worker[] = [];
+  /** Last world centre each worker rendered, so adjacent tiles stay on the same worker's caches. */
+  private workerPos = new Map<Worker, { x: number; y: number }>();
   private frame = 0;
   /** >1 renders coarser (faster, blurrier) tiles. */
-  quality = 1.15;
+  quality = 1;
 
   private seed: number;
   private onUpdate: () => void;
@@ -50,7 +52,8 @@ export class TileManager {
   constructor(seed: number, onUpdate: () => void) {
     this.seed = seed;
     this.onUpdate = onUpdate;
-    const n = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    const cores = navigator.hardwareConcurrency || 2;
+    const n = cores <= 2 ? 1 : Math.min(6, cores - 1);
     for (let i = 0; i < n; i++) {
       const w = new TileWorker();
       w.onmessage = (e: MessageEvent<{ key: string; bmp: ImageBitmap }>) => this.receive(w, e.data.key, e.data.bmp);
@@ -139,12 +142,27 @@ export class TileManager {
 
   private pump(): void {
     while (this.idle.length) {
-      const req = this.baseQueue.shift() ?? this.queue.shift();
+      // Visible viewport tiles first; pre-rendered regional base tiles fill in while idle.
+      const req = this.queue.shift() ?? this.baseQueue.shift();
       if (!req) return;
       if (this.cache.has(req.key) || this.inflight.has(req.key)) continue;
-      const w = this.idle.pop()!;
-      this.inflight.add(req.key);
       const span = TILE * 2 ** req.k;
+      const cx = (req.tx + 0.5) * span;
+      const cy = (req.ty + 0.5) * span;
+      let bestIdx = this.idle.length - 1;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.idle.length; i++) {
+        const pos = this.workerPos.get(this.idle[i]);
+        if (!pos) continue;
+        const d = (pos.x - cx) * (pos.x - cx) + (pos.y - cy) * (pos.y - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      const w = this.idle.splice(bestIdx, 1)[0];
+      this.workerPos.set(w, { x: cx, y: cy });
+      this.inflight.add(req.key);
       w.postMessage({ key: req.key, x0: req.tx * span, y0: req.ty * span, s: 2 ** req.k, size: TILE, seed: this.seed, plans: req.plans });
     }
   }

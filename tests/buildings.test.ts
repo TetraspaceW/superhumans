@@ -98,7 +98,7 @@ describe('buildings in battle', () => {
     expect(standError(b, u, bd.x0, bd.y0 + 1)).toBe('Wall');
   });
 
-  it('Brutes and Breakers can be told to path around walls instead of smashing through them', () => {
+  it('Brutes can be told to path around walls instead of smashing through them, and Breakers only smash if their state grants Brute', () => {
     const { b, u, v, bd, my } = setup(H('Wrecker', P('Brute', 8)), H('Foe', P('Blaster', 3)));
     const from = { x: bd.x0 - 2, y: my };
     const to = { x: bd.x1 + 1, y: my };
@@ -109,11 +109,16 @@ describe('buildings in battle', () => {
     expect(canBreakWalls(v)).toBe(false);
     // Movers fly over buildings so the wall-smashing toggle does not apply to them.
     expect(canBreakWalls({ ...u, powers: [P('Brute', 8), P('Mover', 3)] })).toBe(false);
-    // Breakers only break walls while in breaker state.
-    const brk = { ...u, powers: [P('Breaker', 8)], breaker: false };
+    // A Breaker without a Brute sub-power cannot smash walls even in breaker state.
+    const brk = { ...u, powers: [{ ...P('Breaker', 8), sub: [P('Blaster', 6)] }], breaker: false };
     expect(canBreakWalls(brk)).toBe(false);
     brk.breaker = true;
-    expect(canBreakWalls(brk)).toBe(true);
+    expect(canBreakWalls(brk)).toBe(false);
+    // A Breaker whose breaker state grants Brute can smash walls only once in breaker state.
+    const bruteBrk = { ...u, powers: [{ ...P('Breaker', 8), sub: [P('Brute', 7)] }], breaker: false };
+    expect(canBreakWalls(bruteBrk)).toBe(false);
+    bruteBrk.breaker = true;
+    expect(canBreakWalls(bruteBrk)).toBe(true);
 
     const through = routeTo(b, u, to)!;
     expect(through.breaks.length).toBe(2);

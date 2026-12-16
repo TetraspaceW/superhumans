@@ -63,6 +63,10 @@ export class BattleScreen implements Scene {
   /** How many more times to say so. */
   private static tapHints = 3;
   private ended = false;
+  /** Memoized tooltip state so pointermove doesn't rebuild DOM & force layout on every pixel. */
+  private tipKey = '';
+  private tipW = 0;
+  private tipH = 0;
   /** Called whenever the HUD is redrawn: the battle has moved on, or the selection has changed. */
   onHud?: (b: Battle) => void;
 
@@ -113,11 +117,11 @@ export class BattleScreen implements Scene {
   }
 
   pulsing(): boolean {
-    return this.selected !== null || fieldsMove(this.b.city.ground);
+    return this.selected !== null || fieldsMove(this.b.city.ground, this.view.cam);
   }
 
   groundMoves(): boolean {
-    return this.playback.animating() || fieldsMove(this.b.city.ground);
+    return this.playback.animating() || (!this.view.calm && fieldsMove(this.b.city.ground, this.view.cam));
   }
 
   showPlans(): boolean {
@@ -705,135 +709,170 @@ export class BattleScreen implements Scene {
 
   private updateTip(): void {
     const tip = this.els.tip;
-    const place = () => {
-      tip.style.display = 'block';
-      tip.style.left = `${Math.max(4, Math.min(this.hover!.sx + 18, window.innerWidth - tip.offsetWidth - 4))}px`;
-      tip.style.top = `${Math.max(4, Math.min(this.hover!.sy + 18, window.innerHeight - tip.offsetHeight - 4))}px`;
-    };
-    const stack = !this.busy && this.hover ? this.board.hit(this.hover.sx, this.hover.sy) : null;
-    if (stack && stack.members.length > 1) {
-      clear(tip).append(
-        h('div', { class: 'tip-name' }, hud.stack(stack.members.length)),
-        ...stack.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: sideColor(m.u) } }, '● '), m.u.name)),
-        h('div', { class: 'hint' }, hud.zoomIn),
-      );
-      place();
+    if (this.busy || !this.hover) {
+      if (this.tipKey) {
+        this.tipKey = '';
+        tip.style.display = 'none';
+      }
       return;
     }
-    const u = this.busy ? null : this.board.unitAt(this.hover);
-    const blip = !u && this.hover && !this.busy ? this.board.blipAt(this.hover) : null;
+    const moveTip = () => {
+      tip.style.left = `${Math.max(4, Math.min(this.hover!.sx + 18, window.innerWidth - this.tipW - 4))}px`;
+      tip.style.top = `${Math.max(4, Math.min(this.hover!.sy + 18, window.innerHeight - this.tipH - 4))}px`;
+    };
+    const show = (key: string, build: () => void) => {
+      if (this.tipKey !== key) {
+        this.tipKey = key;
+        build();
+        tip.style.display = 'block';
+        this.tipW = tip.offsetWidth;
+        this.tipH = tip.offsetHeight;
+      }
+      moveTip();
+    };
+    const modeId = this.mode.kind === 'action' ? this.mode.a.id : '';
+    const stateTag = `${this.b.version}:${this.selected?.id ?? ''}:${this.selected?.moveLeft ?? ''}:${modeId}:${this.canPlay() ? 1 : 0}`;
+    const hit = this.board.hit(this.hover.sx, this.hover.sy);
+    if (hit && hit.members.length > 1) {
+      const key = `stack:${hit.members.map((m) => m.u.id).join(',')}`;
+      show(key, () => {
+        clear(tip).append(
+          h('div', { class: 'tip-name' }, hud.stack(hit.members.length)),
+          ...hit.members.map((m) => h('div', { class: 'small' }, h('span', { style: { color: sideColor(m.u) } }, '● '), m.u.name)),
+          h('div', { class: 'hint' }, hud.zoomIn),
+        );
+      });
+      return;
+    }
+    const u = hit && hit.members.length === 1 ? hit.members[0].u : null;
+    const blip = !u ? this.board.blipAt(this.hover) : null;
     if (blip) {
       const a = this.mode.kind === 'action' ? this.mode.a : null;
-      const n = blip.people;
-      clear(tip).append(
-        h('div', { class: 'tip-name' }, hud.sensed(n)),
-        h('div', { class: 'small' }, hud.sensedWhere(formatMeters(blip.size))),
-        h('div', { class: a?.kind === 'analyze' ? 'hint' : 'muted small' }, a?.kind === 'analyze' ? hud.sensedClick(a.label) : hud.sensedAnalyze),
-      );
-      place();
+      const key = `blip:${blip.x},${blip.y},${blip.size},${blip.people}:${a?.id ?? ''}`;
+      show(key, () => {
+        clear(tip).append(
+          h('div', { class: 'tip-name' }, hud.sensed(blip.people)),
+          h('div', { class: 'small' }, hud.sensedWhere(formatMeters(blip.size))),
+          h('div', { class: a?.kind === 'analyze' ? 'hint' : 'muted small' }, a?.kind === 'analyze' ? hud.sensedClick(a.label) : hud.sensedAnalyze),
+        );
+      });
       return;
     }
-    const ground = !u && this.hover && !this.busy ? fieldsAt(this.b.city.ground, Math.floor(this.hover.wx), Math.floor(this.hover.wy)) : [];
+    const cx = Math.floor(this.hover.wx);
+    const cy = Math.floor(this.hover.wy);
+    const ground = !u && this.b.city.ground.length ? fieldsAt(this.b.city.ground, cx, cy) : [];
     if (ground.length) {
-      clear(tip).append(
-        ...ground.map((f) => h('div', null, h('div', { class: 'tip-name', style: { color: ELEMENT_INFO[f.element].color } }, FIELD_INFO[f.kind].name), h('div', { class: 'small' }, fieldTip(f, this.b.turn)))),
-      );
-      place();
+      const key = `fld:${cx},${cy}:${this.b.turn}:${ground.length}`;
+      show(key, () => {
+        clear(tip).append(
+          ...ground.map((f) => h('div', null, h('div', { class: 'tip-name', style: { color: ELEMENT_INFO[f.element].color } }, FIELD_INFO[f.kind].name), h('div', { class: 'small' }, fieldTip(f, this.b.turn)))),
+        );
+      });
       return;
     }
-    if (!u && this.hover && !this.busy && (this.view.cam.mpp < 1 / 2 || this.view.plans())) {
-      const cx = Math.floor(this.hover.wx);
-      const cy = Math.floor(this.hover.wy);
+    if (!u && (this.view.cam.mpp < 1 / 2 || this.view.plans())) {
+      const plans = this.view.plans();
+      const cellKey = `cell:${cx},${cy}:${plans ? 1 : 0}:${stateTag}`;
+      if (this.tipKey === cellKey) {
+        moveTip();
+        return;
+      }
       const cell = this.b.city.cell(cx, cy);
       const bd = cell.building;
       if (bd) {
-        const dmg = this.b.city.damageOn(bd);
-        const a = this.mode.kind === 'action' ? this.mode.a : null;
-        const outside = onRing(bd, cx, cy);
-        const known = knowsCell(this.b, 0, bd, cx, cy);
-        const shown = outside || (known && this.view.plans()) || cell.kind === 'rubble' ? cell.kind : 'floor';
-        const { terrain } = strings;
-        const wall = cell.partition ? hud.partitionWall : outside ? hud.outsideWall : hud.loadBearingWall;
-        const state = shown === 'rubble' ? hud.rubble : shown === 'hole' ? hud.breach : shown === 'door' ? hud.doorway : shown === 'wall' ? wall : hud.interior;
-        const what = shown === 'door' ? terrain.door : cell.partition ? terrain.partition : terrain.wall;
-        const note =
-          shown === 'door' ? hud.doorNote
-          : shown !== 'wall' ? null
-          : cell.partition ? hud.partitionNote
-          : hud.wallNote;
-        const scene = this.b.scene?.building === bd ? capital(this.b.scene.label) : null;
-        clear(tip).append(
-          ...[
-          h('div', { class: 'tip-name' }, hud.building(scene, bd.house, bd.height)),
-          h('div', { class: 'small' }, hud.buildingStats(state, formatNum(bd.wallHp), PARTITION_HP, DOOR_HP, formatNum(bd.structHp), dmg ? Math.min(100, Math.round((100 * dmg) / bd.structHp)) : null)),
-          note ? h('div', { class: 'muted small' }, note) : null,
-          !known && cell.kind !== 'rubble' && this.view.plans() ? h('div', { class: 'muted small' }, hud.notSeenInside) : null,
-          a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, hud.hitThis(what, a.label)) : null,
-          ].filter((e): e is HTMLDivElement => e !== null),
-        );
-        place();
+        show(cellKey, () => {
+          const dmg = this.b.city.damageOn(bd);
+          const a = this.mode.kind === 'action' ? this.mode.a : null;
+          const outside = onRing(bd, cx, cy);
+          const known = knowsCell(this.b, 0, bd, cx, cy);
+          const shown = outside || (known && plans) || cell.kind === 'rubble' ? cell.kind : 'floor';
+          const { terrain } = strings;
+          const wall = cell.partition ? hud.partitionWall : outside ? hud.outsideWall : hud.loadBearingWall;
+          const state = shown === 'rubble' ? hud.rubble : shown === 'hole' ? hud.breach : shown === 'door' ? hud.doorway : shown === 'wall' ? wall : hud.interior;
+          const what = shown === 'door' ? terrain.door : cell.partition ? terrain.partition : terrain.wall;
+          const note =
+            shown === 'door' ? hud.doorNote
+            : shown !== 'wall' ? null
+            : cell.partition ? hud.partitionNote
+            : hud.wallNote;
+          const scene = this.b.scene?.building === bd ? capital(this.b.scene.label) : null;
+          clear(tip).append(
+            ...[
+              h('div', { class: 'tip-name' }, hud.building(scene, bd.house, bd.height)),
+              h('div', { class: 'small' }, hud.buildingStats(state, formatNum(bd.wallHp), PARTITION_HP, DOOR_HP, formatNum(bd.structHp), dmg ? Math.min(100, Math.round((100 * dmg) / bd.structHp)) : null)),
+              note ? h('div', { class: 'muted small' }, note) : null,
+              !known && cell.kind !== 'rubble' && plans ? h('div', { class: 'muted small' }, hud.notSeenInside) : null,
+              a && (a.kind === 'melee' || a.kind === 'ranged') && (shown === 'wall' || shown === 'door') ? h('div', { class: 'hint' }, hud.hitThis(what, a.label)) : null,
+            ].filter((e): e is HTMLDivElement => e !== null),
+          );
+        });
         return;
       }
       const cover = this.b.city.cover(cx, cy);
       if (cover) {
-        const name = strings.terrain.covers[cover];
-        const standing = this.b.city.coverStanding(cx, cy);
-        const left = COVER_HP[cover] - (this.b.city.hits.length ? this.b.city.damageAt(cx, cy) : 0);
-        const a = this.mode.kind === 'action' ? this.mode.a : null;
-        clear(tip).append(
-          ...[
-          h('div', { class: 'tip-name' }, standing ? capital(name) : hud.cleared(capital(name))),
-          h('div', { class: 'small' }, standing ? hud.coverHp(formatNum(left), formatNum(COVER_HP[cover])) : hud.hidesNobody),
-          standing ? h('div', { class: 'muted small' }, hud.shotsThrough) : null,
-          standing && a && (a.kind === 'melee' || a.kind === 'ranged') ? h('div', { class: 'hint' }, hud.hitThis(name, a.label)) : null,
-          ].filter((e): e is HTMLDivElement => e !== null),
-        );
-        place();
+        show(cellKey, () => {
+          const name = strings.terrain.covers[cover];
+          const standing = this.b.city.coverStanding(cx, cy);
+          const left = COVER_HP[cover] - (this.b.city.hits.length ? this.b.city.damageAt(cx, cy) : 0);
+          const a = this.mode.kind === 'action' ? this.mode.a : null;
+          clear(tip).append(
+            ...[
+              h('div', { class: 'tip-name' }, standing ? capital(name) : hud.cleared(capital(name))),
+              h('div', { class: 'small' }, standing ? hud.coverHp(formatNum(left), formatNum(COVER_HP[cover])) : hud.hidesNobody),
+              standing ? h('div', { class: 'muted small' }, hud.shotsThrough) : null,
+              standing && a && (a.kind === 'melee' || a.kind === 'ranged') ? h('div', { class: 'hint' }, hud.hitThis(name, a.label)) : null,
+            ].filter((e): e is HTMLDivElement => e !== null),
+          );
+        });
         return;
       }
     }
-    if (!u || !this.hover) {
-      tip.style.display = 'none';
-      return;
-    }
-    const st = unitStats(u);
-    const mine = u.team === 0;
-    const lines: (HTMLElement | string)[] = [
-      h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))),
-      h('div', { class: 'small' }, hud.hpAnd(formatNum(hpOf(u)), formatNum(st.maxHp), unitSummary(u))),
-    ];
-    if (u.kind === 'vehicle') {
-      const k = vehicleKind(u);
-      const inside = riders(this.b, u);
-      lines.push(h('div', { class: 'muted small' }, hud.seatsTaken(speedNote(u), inside.length, k.seats)));
-      if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
-      if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? hud.aboard(mine, strings.list(inside.map((r) => r.name))) : hud.empty));
-      const sel = this.selected;
-      if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
-        if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, hud.getsIn(sel.name)));
-        else if (sel.kind !== 'vehicle' && sel.aboard !== u.id) lines.push(h('div', { class: 'hint' }, boardError(this.b, sel, u) ?? hud.outOfTheirReach(sel.name)));
+    if (!u) {
+      if (this.tipKey) {
+        this.tipKey = '';
+        tip.style.display = 'none';
       }
-      clear(tip).append(...lines);
-      place();
       return;
     }
-    const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
-    if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
-    else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, hud.threatShort(st.maxRating)) : null));
-    const sel = this.selected;
-    if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
-      lines.push(h('div', { class: 'hint' }, this.previews.attackHint(sel, u)));
-    }
-    if (!mine) {
-      const aw = sel && sel.team === 0 && sel.kind !== 'vehicle' && !sel.down ? awarenessOf(this.b, sel, u) : teamAwareness(this.b, 0, u);
-      if (aw === 'heard') lines.push(h('div', { class: 'muted small' }, hud.heardOnly));
-      else if (aw === 'none' && sel && sel.team === 0 && sel.kind !== 'vehicle') lines.push(h('div', { class: 'muted small' }, hud.outOfUnitSight(sel.name)));
-    }
-    if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, hud.pinned));
-    if (sheltering(this.b, u)) lines.push(h('div', { class: 'muted small' }, hud.sheltering));
-    for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, hud.inField(FIELD_INFO[f.kind].name)));
-    clear(tip).append(...lines);
-    place();
+    const unitKey = `u:${u.id}:${stateTag}`;
+    show(unitKey, () => {
+      const st = unitStats(u);
+      const mine = u.team === 0;
+      const lines: (HTMLElement | string)[] = [
+        h('div', { class: 'tip-name' }, u.name, h('span', { class: `team t${u.team}${u.crew === 1 ? ' rival' : ''}` }, sideName(this.b, u))),
+        h('div', { class: 'small' }, hud.hpAnd(formatNum(hpOf(u)), formatNum(st.maxHp), unitSummary(u))),
+      ];
+      if (u.kind === 'vehicle') {
+        const k = vehicleKind(u);
+        const inside = riders(this.b, u);
+        lines.push(h('div', { class: 'muted small' }, hud.seatsTaken(speedNote(u), inside.length, k.seats)));
+        if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
+        if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? hud.aboard(mine, strings.list(inside.map((r) => r.name))) : hud.empty));
+        const sel = this.selected;
+        if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
+          if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, hud.getsIn(sel.name)));
+          else if (sel.kind !== 'vehicle' && sel.aboard !== u.id) lines.push(h('div', { class: 'hint' }, boardError(this.b, sel, u) ?? hud.outOfTheirReach(sel.name)));
+        }
+        clear(tip).append(...lines);
+        return;
+      }
+      const known = effectivePowers(u).filter((p) => mine || u.analyzed || u.known.has(p.id));
+      if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
+      else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, hud.threatShort(st.maxRating)) : null));
+      const sel = this.selected;
+      if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
+        lines.push(h('div', { class: 'hint' }, this.previews.attackHint(sel, u)));
+      }
+      if (!mine) {
+        const aw = sel && sel.team === 0 && sel.kind !== 'vehicle' && !sel.down ? awarenessOf(this.b, sel, u) : teamAwareness(this.b, 0, u);
+        if (aw === 'heard') lines.push(h('div', { class: 'muted small' }, hud.heardOnly));
+        else if (aw === 'none' && sel && sel.team === 0 && sel.kind !== 'vehicle') lines.push(h('div', { class: 'muted small' }, hud.outOfUnitSight(sel.name)));
+      }
+      if (this.b.located[0].has(u.id)) lines.push(h('div', { class: 'muted small' }, hud.pinned));
+      if (sheltering(this.b, u)) lines.push(h('div', { class: 'muted small' }, hud.sheltering));
+      for (const f of groundAt(this.b, u.x, u.y)) lines.push(h('div', { class: 'muted small' }, hud.inField(FIELD_INFO[f.kind].name)));
+      clear(tip).append(...lines);
+    });
   }
 
   private civilianNote(u: Unit): string {

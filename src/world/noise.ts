@@ -39,7 +39,12 @@ export function fbm(x: number, y: number, seed: number, wl: number, minWl: numbe
   let amp = 0.5;
   let norm = 0;
   for (let o = 0; o < octaves; o++) {
-    sum += amp * (wl >= minWl ? vnoise(x / wl + o * 17.3, y / wl - o * 9.1, seed + o * 131) : 0.5);
+    if (wl < minWl) {
+      const fullNorm = 1 - 1 / (1 << octaves);
+      sum += 0.5 * (fullNorm - norm);
+      return sum / fullNorm;
+    }
+    sum += amp * vnoise(x / wl + o * 17.3, y / wl - o * 9.1, seed + o * 131);
     norm += amp;
     amp *= 0.5;
     wl *= 0.5;

@@ -677,17 +677,21 @@ export class FogLayer {
    * marsh mist, hearing, Thinker pinpointing, airborne sight, and glare) using cached 1 m DDA visibility fans.
    */
   private drawZoomedOut(ctx: CanvasRenderingContext2D, cam: Camera, city: CityState, observers: readonly FogObserver[], upto: number): void {
+    const scale = ctx.getTransform().a || 1;
     const w = Math.max(1, Math.ceil(cam.w));
     const h = Math.max(1, Math.ceil(cam.h));
-    if (this.farCanvas.width !== w || this.farCanvas.height !== h) {
-      this.farCanvas.width = w;
-      this.farCanvas.height = h;
+    const pw = Math.max(1, Math.round(w * scale));
+    const ph = Math.max(1, Math.round(h * scale));
+    if (this.farCanvas.width !== pw || this.farCanvas.height !== ph) {
+      this.farCanvas.width = pw;
+      this.farCanvas.height = ph;
     }
     const g = this.farCtx;
-    g.globalCompositeOperation = 'source-over';
-    g.clearRect(0, 0, w, h);
+    g.setTransform(scale, 0, 0, scale, 0, 0);
+    g.globalCompositeOperation = 'copy';
     g.fillStyle = FOG_CSS;
     g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = 'source-over';
 
     const fieldKey = this.blockerKey(upto, city.ground);
     const heardPath = new Path2D();
@@ -857,7 +861,7 @@ export class FogLayer {
       g.fill(seenPath);
       g.globalCompositeOperation = 'source-over';
     }
-    ctx.drawImage(this.farCanvas, 0, 0);
+    ctx.drawImage(this.farCanvas, 0, 0, w, h);
   }
 
   private fanFor(city: CityState, upto: number, o: FogObserver, fieldKey: string): Float64Array {

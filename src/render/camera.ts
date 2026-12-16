@@ -38,7 +38,9 @@ export class Camera implements View {
    */
   recover(): boolean {
     if (finiteView(this)) {
-      this.good = this.view;
+      this.good.x = this.x;
+      this.good.y = this.y;
+      this.good.mpp = this.mpp;
       return false;
     }
     this.set(this.good);

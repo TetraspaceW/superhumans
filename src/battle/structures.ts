@@ -127,13 +127,14 @@ export class CityState {
   }
 
   /**
-   * Sum `f(hit)` over hits that might touch the rectangle, each counted once.
-   * A hit registered in several buckets is only counted in the first bucket
-   * shared by the hit and the rectangle, so no allocation is needed.
+   * Call `f(hit)` once for each hit in `[from, upto)` whose bucket overlaps `[x0, x1] × [y0, y1]`.
+   * A hit registered in several buckets is only visited in the first shared bucket, so no allocation is needed.
    */
-  private sum(x0: number, y0: number, x1: number, y1: number, upto: number, f: (h: StructHit) => number): number {
-    let total = 0;
-    for (const h of this.big) if (h.i! < upto) total += f(h);
+  forHitsInRect(x0: number, y0: number, x1: number, y1: number, upto: number, f: (h: StructHit) => void, from = 0): void {
+    for (let i = 0; i < this.big.length; i++) {
+      const h = this.big[i];
+      if (h.i! >= from && h.i! < upto) f(h);
+    }
     const bx0 = Math.floor(x0 / BUCKET);
     const by0 = Math.floor(y0 / BUCKET);
     const bx1 = Math.floor(x1 / BUCKET);
@@ -142,14 +143,15 @@ export class CityState {
       for (let by = by0; by <= by1; by++) {
         const list = this.buckets.get(bx * 100_003 + by);
         if (!list) continue;
-        for (const h of list) {
-          if (h.i! >= upto) continue;
+        for (let i = 0; i < list.length; i++) {
+          const h = list[i];
+          const hi = h.i!;
+          if (hi < from || hi >= upto) continue;
           if (Math.max(Math.floor((h.x - h.r) / BUCKET), bx0) !== bx || Math.max(Math.floor((h.y - h.r) / BUCKET), by0) !== by) continue;
-          total += f(h);
+          f(h);
         }
       }
     }
-    return total;
   }
 
   addField(f: Field): void {
@@ -165,12 +167,17 @@ export class CityState {
 
   /** Total structural damage delivered to a building. */
   damageOn(b: Building, upto = this.hits.length): number {
+    if (!upto || !this.hits.length) return 0;
     const all = upto >= this.hits.length;
     const cached = all ? this.collapseCache.get(b.id) : undefined;
     if (cached && cached.n === this.hits.length) return cached.dmg;
-    const dmg = this.sum(b.x0, b.y0, b.x1, b.y1, upto, (h) => (touchesRect(h, b) ? h.dmg : 0));
-    if (all) this.collapseCache.set(b.id, { n: this.hits.length, dmg });
-    return dmg;
+    let total = cached ? cached.dmg : 0;
+    const from = cached ? cached.n : 0;
+    this.forHitsInRect(b.x0, b.y0, b.x1, b.y1, upto, (h) => {
+      if (touchesRect(h, b)) total += h.dmg;
+    }, from);
+    if (all) this.collapseCache.set(b.id, { n: this.hits.length, dmg: total });
+    return total;
   }
 
   collapsed(b: Building, upto = this.hits.length): boolean {
@@ -179,7 +186,20 @@ export class CityState {
 
   /** Damage delivered to one wall cell. */
   damageAt(x: number, y: number, upto = this.hits.length): number {
-    return this.sum(x, y, x, y, upto, (h) => (covers(h, x, y) ? h.dmg : 0));
+    if (!upto || !this.hits.length) return 0;
+    let total = 0;
+    for (let i = 0; i < this.big.length; i++) {
+      const h = this.big[i];
+      if (h.i! < upto && covers(h, x, y)) total += h.dmg;
+    }
+    const list = this.buckets.get(Math.floor(x / BUCKET) * 100_003 + Math.floor(y / BUCKET));
+    if (list) {
+      for (let i = 0; i < list.length; i++) {
+        const h = list[i];
+        if (h.i! < upto && covers(h, x, y)) total += h.dmg;
+      }
+    }
+    return total;
   }
 
   /** Damage that knocks a hole in the wall or door at cell (x, y) of the building. */
@@ -345,7 +365,7 @@ export class CityState {
       const k = (kx + 4096) * 8192 + (ky + 4096);
       chunk = this.layouts.get(k) ?? null;
       if (!chunk) {
-        if (this.layouts.size > 2_048) this.layouts.clear();
+        if (this.layouts.size > 1_024) this.layouts.clear();
         chunk = this.buildLayout(kx, ky);
         this.layouts.set(k, chunk);
       }
@@ -393,7 +413,17 @@ export class CityState {
 
   /** The intact building a cell is inside of (floor, doorway or breach), if any. */
   inside(x: number, y: number, upto = this.hits.length): Building | null {
-    const c = this.cell(x, y, upto);
+    if ((x | 0) === x && (y | 0) === y) {
+      const code = this.layout(x, y);
+      if (!code) return null;
+      const b = this.layoutBuilding(code);
+      if (this.collapsed(b, upto)) return null;
+      const kind = code & KIND;
+      if (kind === FLOOR || kind === DOOR) return b;
+      const hp = kind === WALL ? b.wallHp : PARTITION_HP;
+      return this.hits.length && this.damageAt(x, y, upto) >= hp ? b : null;
+    }
+    const c = this.cellAt(x, y, upto);
     return c.kind === 'floor' || c.kind === 'door' || c.kind === 'hole' ? c.building : null;
   }
 
@@ -410,7 +440,7 @@ export class CityState {
       const k = (kx + 4096) * 8192 + (ky + 4096);
       chunk = this.water.get(k);
       if (!chunk) {
-        if (this.water.size > 20_000) this.water.clear();
+        if (this.water.size > 4_096) this.water.clear();
         chunk = new Uint8Array(64 * 64);
         this.water.set(k, chunk);
       }

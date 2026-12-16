@@ -21,7 +21,7 @@ const ELEV_FALLOFF = 55_000;
 const elevMinWl = (s: number) => Math.max(120, 2 * s);
 
 export function elevation(x: number, y: number, seed: number, s = 1): number {
-  const r = Math.hypot(x, y);
+  const r = Math.sqrt(x * x + y * y);
   const e = fbm(x, y, seed, ELEV_WL, elevMinWl(s), ELEV_OCTAVES);
   // Keep the centre mostly dry and let the sea creep in near the edges.
   return e + 0.1 - 0.2 * Math.min(1, r / ELEV_FALLOFF);
@@ -53,31 +53,37 @@ function zoneAt(x: number, y: number, seed: number): Zone {
 // Small caches keyed by 100 m block. Workers and the main thread each keep their own.
 const bkey = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
 let cacheSeed = NaN;
-// Zones in a direct-mapped table: a slot holds whichever block last hashed to it (zone + 1; 0 if empty).
-const ZONE_BITS = 18;
+// Zones and block-wide dryness/forest proofs in a direct-mapped table (zone + 1; 0 if empty).
+const ZONE_BITS = 15;
 const zoneBx = new Int32Array(1 << ZONE_BITS);
 const zoneBy = new Int32Array(1 << ZONE_BITS);
 const zoneVal = new Uint8Array(1 << ZONE_BITS);
+/** Bitmask per cached block: 1=dry checked, 2=all dry (no sea/beach/river), 4=forest checked, 8=forest uniform, 16=all forest. */
+const blockMeta = new Uint8Array(1 << ZONE_BITS);
 const buildingCache = new Map<number, Building[]>();
 // The last lookups, since the renderer and pathfinding ask about the same block many times running.
 let lastZoneK = NaN;
 let lastZone: Zone = Zone.Rural;
+let lastZoneSlot = 0;
 let lastBuildingsK = NaN;
 let lastBuildings: Building[] = [];
 function checkSeed(seed: number): void {
   if (seed === cacheSeed) return;
   cacheSeed = seed;
   zoneVal.fill(0);
+  blockMeta.fill(0);
   buildingCache.clear();
+  plans.clear();
   lastZoneK = NaN;
   lastBuildingsK = NaN;
+  lastPlanned = null;
+  lastPlan = null;
 }
 
-/** Zones are decided per city block, so a block is entirely core, suburb or countryside. */
-export function blockZone(bx: number, by: number, seed: number): Zone {
+function zoneSlot(bx: number, by: number, seed: number): number {
   checkSeed(seed);
   const k = bkey(bx, by);
-  if (k === lastZoneK) return lastZone;
+  if (k === lastZoneK) return lastZoneSlot;
   const i = (Math.imul(bx, 0x9e3779b1) ^ Math.imul(by, 0x85ebca77)) >>> (32 - ZONE_BITS);
   let z: Zone;
   if (zoneVal[i] && zoneBx[i] === bx && zoneBy[i] === by) {
@@ -87,10 +93,38 @@ export function blockZone(bx: number, by: number, seed: number): Zone {
     zoneBx[i] = bx;
     zoneBy[i] = by;
     zoneVal[i] = z + 1;
+    blockMeta[i] = 0;
   }
   lastZoneK = k;
   lastZone = z;
-  return z;
+  lastZoneSlot = i;
+  return i;
+}
+
+/** Zones are decided per city block, so a block is entirely core, suburb or countryside. */
+export function blockZone(bx: number, by: number, seed: number): Zone {
+  if (seed === cacheSeed) {
+    const k = (bx + 4096) * 8192 + (by + 4096);
+    if (k === lastZoneK) return lastZone;
+  }
+  zoneSlot(bx, by, seed);
+  return lastZone;
+}
+
+/** True if the entire 100 m block (bx, by) is proven clear of sea, beach and rivers at 1 m resolution. */
+export function blockAllDry(bx: number, by: number, seed: number): boolean {
+  const i = zoneSlot(bx, by, seed);
+  let m = blockMeta[i];
+  if (!(m & 1)) {
+    const cx = bx * BLOCK + 50;
+    const cy = by * BLOCK + 50;
+    const dry =
+      elevation(cx, cy, seed) >= SEA_LEVEL + BEACH_MARGIN + BLOCK_ELEV_DRIFT &&
+      riverValue(cx, cy, seed, 1) >= RIVER_HALF_WIDTH + BLOCK_RIVER_DRIFT;
+    m |= dry ? 3 : 1;
+    blockMeta[i] = m;
+  }
+  return (m & 2) !== 0;
 }
 
 export const zoneOf = (x: number, y: number, seed: number): Zone => blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
@@ -113,7 +147,7 @@ export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
   const r2 = x * x + y * y;
   const lo = RING_ROAD - ring - 1;
   const hi = RING_ROAD + ring + 1;
-  if ((lo <= 0 || r2 > lo * lo) && r2 < hi * hi && Math.abs(Math.hypot(x, y) - RING_ROAD) < ring) return Road.Highway;
+  if ((lo <= 0 || r2 > lo * lo) && r2 < hi * hi && Math.abs(Math.sqrt(r2) - RING_ROAD) < ring) return Road.Highway;
   if (Math.abs(x) < 24 + pad || Math.abs(y) < 24 + pad) return Road.Highway;
   if (zone !== Zone.Rural && s <= 120) {
     if (gridDist(x, 1_000) < 13 + pad || gridDist(y, 1_000) < 13 + pad) return Road.Arterial;
@@ -124,6 +158,7 @@ export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
 }
 
 export function isWater(x: number, y: number, seed: number): boolean {
+  if (blockAllDry(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed)) return false;
   const sea = elevation(x, y, seed) < SEA_LEVEL;
   if (!sea && riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH) return false;
   // Highways cross anything on causeways; arterials only bridge rivers.
@@ -203,8 +238,10 @@ const overlapsBand = (a0: number, a1: number, period: number, half: number): boo
 
 const ELEV_SLOPE_1 = elevationSlope(1);
 const RIVER_SLOPE_1 = riverSlope(1);
+const FOREST_SLOPE_1 = fbmSlope(4_000, 250, 4);
 const BLOCK_ELEV_DRIFT = ELEV_SLOPE_1 * BLOCK + 1e-9;
 const BLOCK_RIVER_DRIFT = RIVER_SLOPE_1 * BLOCK + 1e-9;
+const BLOCK_FOREST_DRIFT = FOREST_SLOPE_1 * BLOCK + 1e-9;
 
 function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
   const { x0, y0, x1, y1 } = b;
@@ -345,7 +382,7 @@ export function buildingsInBlock(bx: number, by: number, seed: number): Building
   if (k === lastBuildingsK) return lastBuildings;
   let list = buildingCache.get(k);
   if (!list) {
-    if (buildingCache.size > 60_000) buildingCache.clear();
+    if (buildingCache.size > 8_000) buildingCache.clear();
     list = makeBlock(bx, by, seed);
     buildingCache.set(k, list);
   }
@@ -365,7 +402,11 @@ export function buildingAt(x: number, y: number, seed: number): Building | null 
 export const onRing = (b: Building, x: number, y: number): boolean =>
   x === b.x0 || y === b.y0 || x === b.x1 - 1 || y === b.y1 - 1;
 
-export const isDoor = (b: Building, x: number, y: number): boolean => b.doors.some((d) => d.x === x && d.y === y);
+export function isDoor(b: Building, x: number, y: number): boolean {
+  const doors = b.doors;
+  for (let i = 0; i < doors.length; i++) if (doors[i].x === x && doors[i].y === y) return true;
+  return false;
+}
 
 /** Every building whose footprint overlaps the rectangle [x0, x1] × [y0, y1]. */
 export function buildingsInRect(x0: number, y0: number, x1: number, y1: number, seed: number, limit = Infinity): Building[] {
@@ -430,7 +471,7 @@ export function planOf(b: Building): Plan {
   if (b === lastPlanned) return lastPlan!;
   let p = plans.get(b);
   if (!p) {
-    if (plans.size >= 4_096) plans.clear();
+    if (plans.size >= 1_024) plans.clear();
     plans.set(b, (p = makePlan(b)));
   }
   lastPlanned = b;
@@ -572,7 +613,23 @@ export function treeAt(x: number, y: number, seed: number, cell: number, density
 }
 
 /** Woods in the countryside, sampled `s` metres at a time. */
-export const forestAt = (x: number, y: number, seed: number, s = 1): boolean => fbm(x, y, seed + 20, 4_000, Math.max(250, 2 * s), 4) > 0.6;
+export function forestAt(x: number, y: number, seed: number, s = 1): boolean {
+  if (s <= 125) {
+    const bx = Math.floor(x / BLOCK);
+    const by = Math.floor(y / BLOCK);
+    const i = zoneSlot(bx, by, seed);
+    let m = blockMeta[i];
+    if (!(m & 4)) {
+      const f = fbm(bx * BLOCK + 50, by * BLOCK + 50, seed + 20, 4_000, 250, 4);
+      m |= 4;
+      if (f > 0.6 + BLOCK_FOREST_DRIFT) m |= 24; // uniform + all-forest
+      else if (f <= 0.6 - BLOCK_FOREST_DRIFT) m |= 8; // uniform + no-forest
+      blockMeta[i] = m;
+    }
+    if (m & 8) return (m & 16) !== 0;
+  }
+  return fbm(x, y, seed + 20, 4_000, Math.max(250, 2 * s), 4) > 0.6;
+}
 
 /** The countryside is farmed in squares this many metres across, with hedgerows round them. */
 export const FIELD = 400;
@@ -651,6 +708,7 @@ export function coverAt(x: number, y: number, seed: number): Cover {
     }
   }
   if (!c) return c;
+  if (blockAllDry(bx, by, seed)) return c;
   // Nothing grows in the water or on the beach.
   if (elevation(px, py, seed) < SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN)) return Cover.None;
   return riverValue(px, py, seed, 1) < RIVER_HALF_WIDTH ? Cover.None : c;

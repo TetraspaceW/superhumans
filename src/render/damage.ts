@@ -112,7 +112,8 @@ export class DamageLayer {
   /** Painted tiles by level/x/y, least recently drawn first; null where there's nothing to paint. */
   private tiles = new Map<string, { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>();
   private pool: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }[] = [];
-  private holeCache = new Map<string, { n: number; holes: P[] }>();
+  private holeCache = new Map<string, { dmg: number; holes: P[] }>();
+  private tileCam = new Camera();
   private patterns: { dust: CanvasPattern; heap: CanvasPattern } | null = null;
   /** The map under it shows floor plans rather than roofs. */
   private plans = false;
@@ -147,11 +148,11 @@ export class DamageLayer {
         ctx.drawImage(tile, x0, y0, snap(cam.sx((tx + 1) * span)) - x0, y1 - y0);
       }
     }
-    const keep = Math.max(48, 1.5 * (tx1 - tx0 + 1) * (ty1 - ty0 + 1));
+    const keep = Math.max(32, Math.ceil(1.5 * (tx1 - tx0 + 1) * (ty1 - ty0 + 1)));
     for (const [key, entry] of this.tiles) {
       if (this.tiles.size <= keep) break;
       this.tiles.delete(key);
-      if (entry && this.pool.length < 64) this.pool.push(entry);
+      if (entry && this.pool.length < 24) this.pool.push(entry);
     }
   }
 
@@ -161,7 +162,7 @@ export class DamageLayer {
       this.city = city;
       this.upto = 0;
       this.ruins.clear();
-      for (const entry of this.tiles.values()) if (entry && this.pool.length < 64) this.pool.push(entry);
+      for (const entry of this.tiles.values()) if (entry && this.pool.length < 24) this.pool.push(entry);
       this.tiles.clear();
       this.holeCache.clear();
       this.far = null;
@@ -256,7 +257,7 @@ export class DamageLayer {
       const span = TILE * 2 ** k;
       if (tx * span < (bx1 + 1) * BLOCK && (tx + 1) * span > bx0 * BLOCK && ty * span < (by1 + 1) * BLOCK && (ty + 1) * span > by0 * BLOCK) {
         this.tiles.delete(key);
-        if (entry && this.pool.length < 64) this.pool.push(entry);
+        if (entry && this.pool.length < 24) this.pool.push(entry);
       }
     }
   }
@@ -287,7 +288,7 @@ export class DamageLayer {
       this.tiles.set(key, cached);
       return cached ? cached.canvas : null;
     }
-    const cam = new Camera();
+    const cam = this.tileCam;
     cam.w = cam.h = TILE;
     cam.mpp = 2 ** k;
     cam.x = (tx + 0.5) * TILE * cam.mpp;
@@ -419,8 +420,7 @@ export class DamageLayer {
     const h = Math.ceil(cam.wy(cam.h)) - y0;
     const out: P[] = [];
     let seen: Uint8Array | null = null;
-    for (let i = 0; i < this.upto; i++) {
-      const hit = city.hits[i];
+    city.forHitsInRect(x0, y0, x0 + w - 1, y0 + h - 1, this.upto, (hit) => {
       const hx0 = Math.max(x0, Math.floor(hit.x - hit.r));
       const hx1 = Math.min(x0 + w - 1, Math.floor(hit.x + hit.r));
       const hy0 = Math.max(y0, Math.floor(hit.y - hit.r));
@@ -438,19 +438,20 @@ export class DamageLayer {
           if (hit.dmg >= COVER_HP[c] || city.damageAt(x, y, this.upto) >= COVER_HP[c]) out.push({ x, y });
         }
       }
-    }
+    });
     return out;
   }
 
   private holes(city: CityState, bd: Building, upto: number): P[] {
+    const dmg = city.damageOn(bd, upto);
     const cached = this.holeCache.get(bd.id);
-    if (cached && cached.n === upto) return cached.holes;
+    if (cached && cached.dmg === dmg) return cached.holes;
     const holes: P[] = [];
     const { parts } = planOf(bd);
     for (let y = bd.y0, i = 0; y < bd.y1; y++) {
       for (let x = bd.x0; x < bd.x1; x++, i++) if (parts[i] !== Part.Floor && city.wallBroken(bd, x, y, upto)) holes.push({ x, y });
     }
-    this.holeCache.set(bd.id, { n: upto, holes });
+    this.holeCache.set(bd.id, { dmg, holes });
     return holes;
   }
 

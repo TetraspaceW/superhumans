@@ -249,21 +249,37 @@ export function reachOf(k: VehicleKind, start: Pose, ground: Terrain | null): Re
           const dh = k.air ? steer * lock * DT : steer * lock * ds;
           let x = px;
           let y = py;
-          let j = 1;
-          for (; j <= n; j++) {
-            const h = ph + dh * ((j - 0.5) / n);
-            if (h !== lh) {
-              lh = h;
-              cos = Math.cos(h);
-              sin = Math.sin(h);
+          if (!ground) {
+            if (Math.abs(dh) < 1e-9) {
+              if (ph !== lh) {
+                lh = ph;
+                cos = Math.cos(ph);
+                sin = Math.sin(ph);
+              }
+              x = px + cos * ds;
+              y = py + sin * ds;
+            } else {
+              const r = ds / dh;
+              x = px + r * (Math.sin(ph + dh) - Math.sin(ph));
+              y = py + r * (Math.cos(ph) - Math.cos(ph + dh));
             }
-            const nx = x + (cos * ds) / n;
-            const ny = y + (sin * ds) / n;
-            if (ground && !ground.at(nx, ny)) break;
-            x = nx;
-            y = ny;
+          } else {
+            let j = 1;
+            for (; j <= n; j++) {
+              const h = ph + dh * ((j - 0.5) / n);
+              if (h !== lh) {
+                lh = h;
+                cos = Math.cos(h);
+                sin = Math.sin(h);
+              }
+              const nx = x + (cos * ds) / n;
+              const ny = y + (sin * ds) / n;
+              if (!ground.at(nx, ny)) break;
+              x = nx;
+              y = ny;
+            }
+            if (j <= n) continue;
           }
-          if (j <= n) continue;
           const h = ph + dh;
           const bx = Math.floor((x - start.x) / bs) + 4096;
           const by = Math.floor((y - start.y) / bs) + 4096;

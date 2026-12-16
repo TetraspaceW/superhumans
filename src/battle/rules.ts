@@ -56,6 +56,7 @@ export function mimicSource(u: Unit): Power | undefined {
  */
 export function effectivePowers(u: Unit): Power[] {
   const delta = trumpProofUnit(u) ? 0 : ratingDelta(u);
+  if (delta === 0 && !u.breaker && !u.changed && !u.mimic) return u.powers;
   const out: Power[] = [];
   const add = (p: Power): boolean => {
     if (trumpProof(p)) {
@@ -103,7 +104,10 @@ export function unitStats(u: Unit): Stats {
     };
   }
   const ps = effectivePowers(u);
-  const best = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<PowerClass, number>;
+  const best: Record<PowerClass, number> = {
+    Mover: 0, Shaker: 0, Brute: 0, Breaker: 0, Master: 0, Tinker: 0,
+    Blaster: 0, Thinker: 0, Striker: 0, Changer: 0, Trump: 0, Stranger: 0,
+  };
   let maxRating = 0;
   // Training and equipment count towards what a unit can do, but not towards being a parahuman.
   let powered = 0;
@@ -141,20 +145,20 @@ export function unitStats(u: Unit): Stats {
 
 export const hpOf = (u: Unit): number => Math.max(0, u.health * unitStats(u).maxHp);
 
-/** Structural damage multipliers: Shakers bring buildings down, Brutes and Breakers punch through walls. */
-const STRUCT_MULT = { breaker: 3, melee: 1, ranged: 0.5, aoe: 6 };
+/** Structural damage multipliers: Shakers bring buildings down, Brutes punch through walls. */
+const STRUCT_MULT = { brute: 3, melee: 1, ranged: 0.5, aoe: 6 };
 
-/** Damage a unit does to a wall it barrels into (Brutes, or Breakers in breaker state); 0 if it can't. */
+/** Damage a unit does to a wall it barrels into (non-mundane Brutes only); 0 if it can't. */
 function wallBreakPower(u: Unit): number {
   let r = 0;
   for (const p of effectivePowers(u)) {
     if (p.mundane) continue; // however tough the training or the armour, people use the door
-    if (p.cls === 'Brute' || (p.cls === 'Breaker' && u.breaker)) r = Math.max(r, p.rating);
+    if (p.cls === 'Brute') r = Math.max(r, p.rating);
   }
-  return r > 0 ? S.damageFor(r) * STRUCT_MULT.breaker : 0;
+  return r > 0 ? S.damageFor(r) * STRUCT_MULT.brute : 0;
 }
 
-/** Can this unit smash through walls while moving (walking Brute, or Breaker in breaker state)? */
+/** Can this unit smash through walls while moving (walking Brute)? */
 export const canBreakWalls = (u: Unit): boolean => unitStats(u).best.Mover === 0 && wallBreakPower(u) > 0;
 
 /** Toggle whether `u` paths around walls instead of crashing through them. */
@@ -175,7 +179,7 @@ export function moveProfile(u: Unit): MoveProfile {
 
 function structMult(u: Unit, a: ActionDef): number {
   const base =
-    a.kind === 'aoe' ? STRUCT_MULT.aoe : a.kind === 'ranged' ? STRUCT_MULT.ranged : wallBreakPower(u) > 0 ? STRUCT_MULT.breaker : STRUCT_MULT.melee;
+    a.kind === 'aoe' ? STRUCT_MULT.aoe : a.kind === 'ranged' ? STRUCT_MULT.ranged : wallBreakPower(u) > 0 ? STRUCT_MULT.brute : STRUCT_MULT.melee;
   return base * (a.element === '地' ? 1.5 : 1);
 }
 export const hasStatus = (u: Unit, kind: Status['kind']): Status | undefined => u.statuses.find((s) => s.kind === kind);
@@ -259,9 +263,11 @@ function covers(v: Unit, x: number, y: number): boolean {
   if (airborne(v)) return false;
   const k = vehicleKind(v);
   const f = v.facing ?? 0;
+  const ca = Math.cos(f);
+  const sa = Math.sin(f);
   const dx = x - v.x;
   const dy = y - v.y;
-  return Math.abs(dx * Math.cos(f) + dy * Math.sin(f)) <= k.length / 2 + BODY_PAD && Math.abs(dy * Math.cos(f) - dx * Math.sin(f)) <= k.width / 2 + BODY_PAD;
+  return Math.abs(dx * ca + dy * sa) <= k.length / 2 + BODY_PAD && Math.abs(dy * ca - dx * sa) <= k.width / 2 + BODY_PAD;
 }
 
 /** Every cell `v` covers, where it is (or would be, at `at` facing `facing`). */
@@ -427,8 +433,8 @@ export function driveOptions(b: Battle, v: Unit): DriveOptions {
   const k = handling(v);
   const far = vehicleSpeed(vehicleKind(v)) + 10;
   const reach = reachOf(k, poseOf(v), k.air ? null : new Terrain(b.city, moveProfile(v), v, far));
-  // Where all of it fits: open ground, dry unless it can hover over the water.
-  const ground = new Terrain(b.city, { fly: false, aquatic: k.air, breakPower: 0, wheels: true }, v, far);
+  // Where all of it fits: open ground, dry unless it can hover over the water (lazy so flying aircraft skip allocating it).
+  let ground: Terrain | null = null;
   const fit = new Map<number, boolean>();
   const fits = (x: number, y: number, h: number, speed: number): boolean => {
     if (k.air && Math.abs(speed) > STOPPED) return true;
@@ -436,7 +442,8 @@ export function driveOptions(b: Battle, v: Unit): DriveOptions {
     const key = (Math.round(h / (Math.PI / 12)) * 8192 + x - v.x + 4096) * 8192 + y - v.y + 4096;
     let ok = fit.get(key);
     if (ok === undefined) {
-      ok = bodyCells(k, h).every((c) => ground.at(x + c.x + 0.5, y + c.y + 0.5) !== 0);
+      ground ??= new Terrain(b.city, { fly: false, aquatic: k.air, breakPower: 0, wheels: true }, v, far);
+      ok = bodyCells(k, h).every((c) => ground!.at(x + c.x + 0.5, y + c.y + 0.5) !== 0);
       fit.set(key, ok);
     }
     return ok;
@@ -736,7 +743,7 @@ export const groundAt = (b: Battle, x: number, y: number): Field[] =>
   b.city.ground.length ? fieldsAt(b.city.ground, x, y, !!b.city.inside(x, y)) : [];
 
 /** Is (x, y) out in a glare, where nobody can hide or dodge? */
-const inGlare = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].exposes);
+export const inGlare = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].exposes);
 
 /** Does standing at (x, y) hurt at the start of a turn (fire, lightning)? */
 export const hazardAt = (b: Battle, x: number, y: number): boolean => groundAt(b, x, y).some((f) => FIELD_INFO[f.kind].hazard);
@@ -858,10 +865,14 @@ export function hasVisual(b: Battle, o: Unit, t: Unit, from: P = o): boolean {
 /** What `o` directly notices of `t` from `from` by its own senses alone (visual, Thinker pinpoint, hearing or loud shot). */
 function ownAwareness(b: Battle, o: Unit, t: Unit, from: P = o): Awareness {
   if (o.down || o.kind === 'vehicle') return 'none';
-  if (hasVisual(b, o, t, from)) return 'seen';
   const d = dist(from, t);
   const range = noticeRange(b, o, t);
-  if (thinks(o) && d <= range / PINPOINT) return 'seen';
+  if (d <= range / PINPOINT && thinks(o)) return 'seen';
+  if (d <= range || t.revealed > 0) {
+    const up = aloft(b, t);
+    const vis = aloft(b, o) ? up || skyClear(b.city, t, from, false) : up ? skyClear(b.city, from, t, false) : lineOfSight(b.city, from, t);
+    if (vis) return 'seen';
+  }
   if (d <= Math.min(range, hearingRange(o, t))) return 'heard';
   // A loud shot/attack behind walls or cover gives away roughly where they are, within un-stealthed earshot.
   if (t.revealed > 0 && d <= unitStats(o).vision + unitStats(t).signature) return 'heard';
@@ -970,10 +981,21 @@ export function teamAwareness(b: Battle, team: Side, u: Unit): Awareness {
   if (u.team === team) return 'seen';
   if (u.down || u.aboard) return 'none';
   if (inGlare(b, u.x, u.y)) return 'seen';
+  // Any linked Thinker / shouting ally can only propagate sight that an alive teammate already directly has or pinned.
+  if (team !== NEUTRAL) {
+    const pinners = b.located[team].get(u.id);
+    if (pinners?.size) {
+      for (const id of pinners) {
+        const k = unitById(b, id);
+        if (k && !k.down && k.kind !== 'vehicle' && k.team === team && thinks(k)) return 'seen';
+      }
+    }
+  }
   let best: Awareness = 'none';
-  for (const o of b.units) {
+  for (let i = 0; i < b.units.length; i++) {
+    const o = b.units[i];
     if (o.team !== team || o.down || o.kind === 'vehicle') continue;
-    const a = awarenessOf(b, o, u);
+    const a = ownAwareness(b, o, u);
     if (a === 'seen') return 'seen';
     if (a === 'heard') best = 'heard';
   }

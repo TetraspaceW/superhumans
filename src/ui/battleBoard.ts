@@ -77,6 +77,7 @@ export class Board {
   private damage = new DamageLayer();
   private ground = new FieldLayer();
   private fog = new FogLayer();
+  private awCache: { key: string; team: Map<string, string>; sel: Map<string, string> } | null = null;
 
   constructor(view: MapView, b: Battle, playback: Playback, previews: Previews) {
     this.view = view;
@@ -108,6 +109,7 @@ export class Board {
     for (const s of this.playback.sensed()) this.drawBlip(ctx, s);
 
     this.drawVehicles(ctx, now, sel);
+    const hovered = this.unitAt(sel.hover);
     const placed: Placed[] = [];
     for (const u of this.b.units) {
       if (u.kind === 'vehicle' || !this.playback.shown(u)) continue;
@@ -140,7 +142,15 @@ export class Board {
     }
     this.clusters = clusters;
     const zoomedIn = cam.mpp < 1 / 25;
-    for (const c of [...clusters].reverse()) {
+    const selViewer = sel.overlays && sel.selected && sel.selected.kind !== 'vehicle' ? sel.selected : null;
+    const awKey = `${this.b.version}:${this.b.city.hits.length}:${this.b.city.ground.length}:${selViewer?.id ?? ''}`;
+    let aw = this.awCache;
+    if (!aw || aw.key !== awKey) {
+      aw = { key: awKey, team: new Map(), sel: new Map() };
+      this.awCache = aw;
+    }
+    for (let ci = clusters.length - 1; ci >= 0; ci--) {
+      const c = clusters[ci];
       if (c.members.length > 1) {
         const counts: [number, number, number] = [0, 0, 0];
         for (const m of c.members) counts[m.u.team]++;
@@ -151,8 +161,24 @@ export class Board {
       const { u, sx, sy, r } = c.members[0];
       const d = this.playback.unit(u)!;
       const flags = [hasS(u, 'stun') ? '⚡' : '', hasS(u, 'burn') ? '🔥' : '', hasS(u, 'suppress') ? '−' : '', hasS(u, 'empower') ? '+' : '', hasS(u, 'exposed') ? '◎' : ''].join('');
-      const heardOnly = u.team !== 0 && teamAwareness(this.b, 0, u) === 'heard';
-      const unseenBySel = u.team !== 0 && sel.overlays && sel.selected && sel.selected.kind !== 'vehicle' && awarenessOf(this.b, sel.selected, u) !== 'seen';
+      let heardOnly = false;
+      let unseenBySel = false;
+      if (u.team !== 0) {
+        let ta = aw.team.get(u.id);
+        if (ta === undefined) {
+          ta = teamAwareness(this.b, 0, u);
+          aw.team.set(u.id, ta);
+        }
+        heardOnly = ta === 'heard';
+        if (selViewer) {
+          let sa = aw.sel.get(u.id);
+          if (sa === undefined) {
+            sa = awarenessOf(this.b, selViewer, u);
+            aw.sel.set(u.id, sa);
+          }
+          unseenBySel = sa !== 'seen';
+        }
+      }
       drawToken(ctx, sx, sy, {
         r,
         fill: unitColor(u),
@@ -163,7 +189,7 @@ export class Board {
         alpha: d.hidden ? 0.6 : heardOnly ? 0.72 : unseenBySel ? 0.8 : 1,
         selected: u === sel.selected,
         hp: d.health,
-        label: zoomedIn || u === sel.selected || this.unitAt(sel.hover) === u ? u.name : undefined,
+        label: zoomedIn || u === sel.selected || hovered === u ? u.name : undefined,
         badge: u.team === 0 && this.b.active === 0 && !u.acted ? '●' : undefined,
         dim: u.team === 0 && u.acted && u.moveLeft < 1,
         inside: !!this.b.city.inside(Math.round(d.x), Math.round(d.y)),
@@ -184,7 +210,8 @@ export class Board {
       if (Math.hypot(c.sx - sx, c.sy - sy) <= r) return c;
     }
     // Vehicles are under everyone else.
-    for (const v of [...this.vehicles].reverse()) {
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
       if (onVehicle(sx, sy, v.sx, v.sy, v.style)) return { sx: v.sx, sy: v.sy, members: [{ u: v.u, sx: v.sx, sy: v.sy, r: Math.max(12, v.style.len / 2) }] };
     }
     return null;
@@ -229,6 +256,7 @@ export class Board {
   /** Vehicles go under everyone's tokens: wrecks where they were wrecked, the rest with a badge for who's inside. */
   private drawVehicles(ctx: CanvasRenderingContext2D, now: number, sel: Selection): void {
     const cam = this.view.cam;
+    const hovered = this.unitAt(sel.hover);
     this.vehicles = [];
     const zoomedIn = cam.mpp < 1 / 25;
     for (const u of this.b.units) {
@@ -244,10 +272,11 @@ export class Board {
         continue;
       }
       if (!this.playback.shown(u)) continue;
-      const inside = this.b.units.filter((o) => o.aboard === u.id && !o.down && (u.team !== 1 || u.analyzed)).length;
+      let inside = 0;
+      for (const o of this.b.units) if (o.aboard === u.id && !o.down && (u.team !== 1 || u.analyzed)) inside++;
       const full = {
         ...style, now, hp: d.health, selected: u === sel.selected, riders: inside || undefined, lifted: airborne(u),
-        label: zoomedIn || u === sel.selected || this.unitAt(sel.hover) === u ? u.name : undefined,
+        label: zoomedIn || u === sel.selected || hovered === u ? u.name : undefined,
         dim: u.team === 0 && (u.moveLeft < 1 || !inside),
       };
       drawVehicle(ctx, sx, sy, full);

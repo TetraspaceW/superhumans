@@ -69,9 +69,9 @@ export class HubScreen implements Scene {
   }
 
   /** Is this sighting's presence big enough to show at this zoom? Only for looks: it doesn't find anything. */
-  private presenceShows(s: CitySighting): boolean {
+  private presenceShows(s: CitySighting, boost = spotBoost(this.c)): boolean {
     if (s.kind === 'threat' && s.missionKind) return true;
-    return (sightingSignature(s, this.c) / this.view.cam.mpp) * spotBoost(this.c) >= PRESENCE_PX;
+    return (sightingSignature(s, this.c) / this.view.cam.mpp) * boost >= PRESENCE_PX;
   }
 
   /** The city's unrepaired damage as it stands today. */
@@ -91,7 +91,7 @@ export class HubScreen implements Scene {
   }
 
   groundMoves(): boolean {
-    return fieldsMove(this.scars().city.ground);
+    return !this.view.calm && fieldsMove(this.scars().city.ground, this.view.cam);
   }
 
   craters(): Crater[] {
@@ -113,9 +113,10 @@ export class HubScreen implements Scene {
     this.drawTurf(ctx, cam);
     drawToken(ctx, cam.sx(0), cam.sy(0), { r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: hub.hq });
     this.placed = [];
+    const boost = spotBoost(this.c);
     for (const s of this.c.sightings) {
       if (!s.found) continue;
-      const loud = this.presenceShows(s);
+      const loud = this.presenceShows(s, boost);
       const x = cam.sx(s.x);
       const y = cam.sy(s.y);
       if (x < -500 || y < -500 || x > cam.w + 500 || y > cam.h + 500) continue;
@@ -204,9 +205,11 @@ export class HubScreen implements Scene {
     return best;
   }
 
-  onHover(p: PointerInfo | null): void {
+  onHover(p: PointerInfo | null): boolean {
     const s = p && this.hit(p);
-    this.view.canvas.style.cursor = s && this.pickable(s) ? 'pointer' : '';
+    const cursor = s && this.pickable(s) ? 'pointer' : '';
+    if (this.view.canvas.style.cursor !== cursor) this.view.canvas.style.cursor = cursor;
+    return false;
   }
 
   onClick(p: PointerInfo): void {

@@ -51,11 +51,12 @@ export class Previews {
   private b: Battle;
   private view: MapView;
   private moveCache: (MovePreview & { key: string }) | null = null;
-  /** The spot a long move's preview is waiting to settle on, and since when. */
-  private previewWait: { key: string; since: number } | null = null;
+  /** The spot a move's preview is waiting to settle on, since when, and its timer. */
+  private previewWait: { key: string; since: number; timer: number } | null = null;
   private reachCache: (ReachImage & { key: string }) | null = null;
+  private reachCanvas: HTMLCanvasElement | null = null;
   private hintCache: { key: string; text: string } | null = null;
-  private boardCache: { key: string; ok: boolean } | null = null;
+  private boardCache = new Map<string, boolean>();
   private turretCache: { key: string; at: P; err: string | null } | null = null;
   private toppleCache: { key: string; n: number } | null = null;
 
@@ -71,8 +72,9 @@ export class Previews {
    * make sweeping the pointer across the map stutter.
    */
   move(u: Unit, p: PointerInfo, preview = false): MovePreview | null {
-    if (moveBudget(this.b, u) < 1) return null;
-    const R = Math.floor(moveBudget(this.b, u));
+    const budget = moveBudget(this.b, u);
+    if (budget < 1) return null;
+    const R = Math.floor(budget);
     const s = this.view.snap(p.wx, p.wy);
     const dest = { x: Math.max(u.x - R, Math.min(u.x + R, s.x)), y: Math.max(u.y - R, Math.min(u.y + R, s.y)) };
     if (dest.x === u.x && dest.y === u.y) return null;
@@ -86,11 +88,13 @@ export class Previews {
       return this.moveCache;
     }
     let err = standError(this.b, u, dest.x, dest.y);
-    if (!err && preview && u.moveLeft > LONG_MOVE && !moveProfile(u).fly) {
+    const debounceAbove = this.view.calm ? 24 : 80;
+    if (!err && preview && u.moveLeft > debounceAbove && !moveProfile(u).fly) {
       const now = performance.now();
       if (this.previewWait?.key !== key) {
-        this.previewWait = { key, since: now };
-        setTimeout(() => this.view.requestRender(false), PREVIEW_WAIT_MS);
+        if (this.previewWait) clearTimeout(this.previewWait.timer);
+        const timer = window.setTimeout(() => this.view.requestRender(false), PREVIEW_WAIT_MS);
+        this.previewWait = { key, since: now, timer };
       }
       if (now - this.previewWait.since < PREVIEW_WAIT_MS) return { dest, route: null, err: null };
     }
@@ -121,8 +125,13 @@ export class Previews {
   canBoard(u: Unit, v: Unit): boolean {
     if (u.team !== 0 || u.kind === 'vehicle' || boardError(this.b, u, v)) return false;
     const key = `${u.id}:${v.id}:${this.b.version}:${u.moveLeft}`;
-    if (this.boardCache?.key !== key) this.boardCache = { key, ok: !!boardingSpot(this.b, u, v) };
-    return this.boardCache.ok;
+    let ok = this.boardCache.get(key);
+    if (ok === undefined) {
+      if (this.boardCache.size >= 32) this.boardCache.clear();
+      ok = !!boardingSpot(this.b, u, v);
+      this.boardCache.set(key, ok);
+    }
+    return ok;
   }
 
   /** How many buildings `u`'s area attack `a` would bring down, aimed at `at`. */
@@ -154,7 +163,7 @@ export class Previews {
     const key = `${u.id}:${this.b.version}:${budget}`;
     if (this.reachCache?.key !== key) {
       const f = flood(this.b.city, prof, u, budget);
-      const c = document.createElement('canvas');
+      const c = (this.reachCanvas ??= document.createElement('canvas'));
       c.width = c.height = f.size;
       const g = c.getContext('2d')!;
       const img = g.createImageData(f.size, f.size);
@@ -212,7 +221,7 @@ export class Previews {
         const j1 = Math.floor((e.y + r - y0) / res);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (mark[j * w + i] < level) mark[j * w + i] = level;
       }
-      const c = document.createElement('canvas');
+      const c = (this.reachCanvas ??= document.createElement('canvas'));
       c.width = w;
       c.height = h;
       const g = c.getContext('2d')!;

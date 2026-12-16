@@ -74,29 +74,72 @@ export interface TokenStyle {
   now?: number;
 }
 
+const shadeCache = new Map<string, string>();
+const badgeWidthCache = new Map<string, number>();
+let shadowSprite: HTMLCanvasElement | null = null;
+const discSprites = new Map<string, HTMLCanvasElement>();
+
+/** Pre-rendered soft circular drop shadow, avoiding per-token Canvas shadowBlur Gaussian passes. */
+function shadowDisc(): HTMLCanvasElement {
+  if (shadowSprite) return shadowSprite;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 16, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(0,0,0,0.62)');
+  grad.addColorStop(0.55, 'rgba(0,0,0,0.34)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return (shadowSprite = c);
+}
+
+/** Pre-rendered radially shaded token body for `(fill, square)`, avoiding per-frame createRadialGradient. */
+function tokenDisc(fill: string, square: boolean): HTMLCanvasElement {
+  const key = square ? `s:${fill}` : fill;
+  let c = discSprites.get(key);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(64 - 64 * 0.3, 64 - 64 * 0.3, 64 * 0.1, 64, 64, 64);
+  grad.addColorStop(0, fill);
+  grad.addColorStop(1, shadeHex(fill, 0.45));
+  g.fillStyle = grad;
+  if (square) {
+    g.fillRect(0, 0, 128, 128);
+  } else {
+    g.beginPath();
+    g.arc(64, 64, 64, 0, Math.PI * 2);
+    g.fill();
+  }
+  discSprites.set(key, c);
+  return c;
+}
+
 export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s: TokenStyle): void {
   ctx.save();
   ctx.globalAlpha = s.alpha ?? 1;
   const r = s.r;
   if (s.selected) selectionRing(ctx, x, y, r + 6, s.now);
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 8;
+  if (s.square) {
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.fillRect(x - r - 3, y - r - 2, 2 * r + 6, 2 * r + 6);
+  } else {
+    const sr = r * 1.35 + 3;
+    ctx.drawImage(shadowDisc(), x - sr, y - sr, 2 * sr, 2 * sr);
+  }
   ctx.fillStyle = '#141820';
   shape(ctx, x, y, r, s.square);
   ctx.fill();
-  ctx.shadowBlur = 0;
-  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-  g.addColorStop(0, s.fill);
-  g.addColorStop(1, shadeHex(s.fill, 0.45));
-  ctx.fillStyle = g;
-  shape(ctx, x, y, r * 0.8, s.square);
-  ctx.fill();
+  const d = r * 0.8;
+  ctx.drawImage(tokenDisc(s.fill, !!s.square), x - d, y - d, 2 * d, 2 * d);
   ctx.strokeStyle = s.ring;
   ctx.lineWidth = Math.max(2.5, r * 0.18);
   if (s.dashed) ctx.setLineDash([4, 3]);
   shape(ctx, x, y, r * 0.9, s.square);
   ctx.stroke();
-  ctx.setLineDash([]);
+  if (s.dashed) ctx.setLineDash([]);
   ctx.font = `700 ${Math.round(r * 0.95)}px "DejaVu Sans", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -133,7 +176,11 @@ export function drawToken(ctx: CanvasRenderingContext2D, x: number, y: number, s
   if (s.label) nameLabel(ctx, s.label, x, by);
   if (s.badge) {
     ctx.font = '700 10px system-ui, sans-serif';
-    const w = ctx.measureText(s.badge).width + 8;
+    let w = badgeWidthCache.get(s.badge);
+    if (w === undefined) {
+      w = ctx.measureText(s.badge).width + 8;
+      badgeWidthCache.set(s.badge, w);
+    }
     ctx.fillStyle = 'rgba(0,0,0,0.8)';
     ctx.fillRect(x + r * 0.55, y - r - 6, w, 14);
     ctx.fillStyle = '#ffd76a';
@@ -152,15 +199,14 @@ export function drawStack(ctx: CanvasRenderingContext2D, x: number, y: number, c
     selectionRing(ctx, x, y, r + 6, now);
     nameLabel(ctx, `${selectedName} +${n - 1}`, x, y + r + 8);
   }
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 8;
+  const sr = r * 1.35 + 3;
+  ctx.drawImage(shadowDisc(), x - sr, y - sr, 2 * sr, 2 * sr);
   ctx.fillStyle = '#141820';
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.shadowBlur = 0;
   let a = -Math.PI / 2;
-  for (const team of [0, 1, 2] as const) {
+  for (let team = 0; team < 3; team++) {
     if (!counts[team]) continue;
     const span = (counts[team] / n) * Math.PI * 2;
     ctx.strokeStyle = TEAM_COLORS[team];
@@ -185,9 +231,14 @@ function shape(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, s
 }
 
 export function shadeHex(hex: string, f: number): string {
+  const key = `${hex}:${f}`;
+  const cached = shadeCache.get(key);
+  if (cached) return cached;
   const n = parseInt(hex.slice(1), 16);
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * f)));
-  return `rgb(${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)})`;
+  const out = `rgb(${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)})`;
+  shadeCache.set(key, out);
+  return out;
 }
 
 export interface VehicleStyle {
@@ -341,8 +392,8 @@ const needsMarker = (s: Pick<VehicleStyle, 'len'>): boolean => s.len < MARKER_BE
 
 export function drawVehicle(ctx: CanvasRenderingContext2D, x: number, y: number, s: VehicleStyle): void {
   const marker = needsMarker(s) && !s.wreck;
-  // Always its real size; zoomed out that's tiny, so a marker goes over it.
-  drawBody(ctx, x, y, { ...s, selected: s.selected && !marker });
+  // Always its real size; zoomed out that's tiny, so a marker goes over it (skip tiny bodies hidden under the marker).
+  if (!marker || Math.max(s.len, s.wid) >= 4) drawBody(ctx, x, y, { ...s, selected: s.selected && !marker });
   if (marker) drawMarker(ctx, x, y, s);
 
   // What doesn't turn with it: its health, its name, and how many are inside.
@@ -378,13 +429,12 @@ function drawMarker(ctx: CanvasRenderingContext2D, x: number, y: number, s: Vehi
   ctx.save();
   ctx.globalAlpha = s.alpha ?? 1;
   if (s.selected) selectionRing(ctx, x, y, MARKER_R + 5, s.now);
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 8;
+  const sr = MARKER_R * 1.35 + 3;
+  ctx.drawImage(shadowDisc(), x - sr, y - sr, 2 * sr, 2 * sr);
   ctx.fillStyle = '#141820';
   ctx.beginPath();
   ctx.arc(x, y, MARKER_R, 0, Math.PI * 2);
   ctx.fill();
-  ctx.shadowBlur = 0;
   ctx.strokeStyle = s.ring;
   ctx.lineWidth = 2.5;
   ctx.stroke();
@@ -430,12 +480,15 @@ function drawBody(ctx: CanvasRenderingContext2D, x: number, y: number, s: Vehicl
     ctx.stroke();
     pulseArea(ctx, 0, 0, Math.hypot(L, W) / 2 + 6);
   }
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 8;
+  ctx.save();
+  ctx.translate(1.5, 2.5);
+  vehiclePath(ctx, s.shape, L, W);
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  ctx.fill();
+  ctx.restore();
   vehiclePath(ctx, s.shape, L, W);
   ctx.fillStyle = s.wreck ? '#2a2724' : PAINT[s.shape];
   ctx.fill();
-  ctx.shadowBlur = 0;
   ctx.strokeStyle = s.wreck ? '#14110f' : s.ring;
   ctx.lineWidth = Math.max(1.5, Math.min(3, Math.min(L, W) * 0.08));
   ctx.stroke();
@@ -457,8 +510,10 @@ function vehicleHalfHeight(s: Pick<VehicleStyle, 'len' | 'wid' | 'angle'>): numb
 export function onVehicle(px: number, py: number, x: number, y: number, s: Pick<VehicleStyle, 'len' | 'wid' | 'angle'>): boolean {
   const dx = px - x;
   const dy = py - y;
-  if (needsMarker(s)) return Math.hypot(dx, dy) <= MARKER_R + 3;
-  const along = dx * Math.cos(s.angle) + dy * Math.sin(s.angle);
-  const across = -dx * Math.sin(s.angle) + dy * Math.cos(s.angle);
+  if (needsMarker(s)) return dx * dx + dy * dy <= (MARKER_R + 3) * (MARKER_R + 3);
+  const ca = Math.cos(s.angle);
+  const sa = Math.sin(s.angle);
+  const along = dx * ca + dy * sa;
+  const across = -dx * sa + dy * ca;
   return Math.abs(along) <= s.len / 2 + 4 && Math.abs(across) <= Math.max(s.wid / 2, 8) + 4;
 }

@@ -491,32 +491,71 @@ export interface Flood {
   cost: Float64Array;
 }
 
+// Reusable scratch buffers for `flood()` so repeated floods don't churn megabytes of typed arrays.
+let floodQcost = new Int32Array(0);
+let floodPass = new Int16Array(0);
+let floodHead = new Int32Array(0);
+let floodNext = new Int32Array(0);
+let floodNodeIdx = new Int32Array(0);
+
 /** Every cell reachable within maxCost (for drawing where a walker can go). */
 export function flood(city: CityState, prof: MoveProfile, a: P, maxCost: number): Flood {
   const R = Math.floor(maxCost);
   const maxQ = Math.floor(maxCost * COST_Q + 1e-9);
   const size = 2 * R + 1;
+  const cells = size * size;
   const x0 = a.x - R;
   const y0 = a.y - R;
-  const qcost = new Int32Array(size * size).fill(-1);
-  const buckets: number[][] = Array.from({ length: maxQ + 1 }, () => []);
-  qcost[R * size + R] = 0;
-  buckets[0].push(R * size + R);
-  const passable = new Int16Array(size * size).fill(-1);
+  if (floodQcost.length < cells) {
+    floodQcost = new Int32Array(cells);
+    floodPass = new Int16Array(cells);
+  }
+  const qcost = floodQcost;
+  const passable = floodPass;
+  qcost.fill(-1, 0, cells);
+  passable.fill(-1, 0, cells);
+  if (floodHead.length <= maxQ) floodHead = new Int32Array(maxQ + 1);
+  const head = floodHead;
+  head.fill(-1, 0, maxQ + 1);
+  // Intrusive singly-linked bucket lists over push entries (avoids maxQ+1 JS arrays).
+  let pushCap = Math.max(cells * 2, floodNext.length);
+  if (floodNext.length < pushCap) {
+    floodNext = new Int32Array(pushCap);
+    floodNodeIdx = new Int32Array(pushCap);
+  }
+  let pushCount = 0;
+  const pushBucket = (c: number, idx: number): void => {
+    if (pushCount === floodNext.length) {
+      const grownNext = new Int32Array(pushCount * 2);
+      const grownIdx = new Int32Array(pushCount * 2);
+      grownNext.set(floodNext);
+      grownIdx.set(floodNodeIdx);
+      floodNext = grownNext;
+      floodNodeIdx = grownIdx;
+    }
+    const e = pushCount++;
+    floodNodeIdx[e] = idx;
+    floodNext[e] = head[c];
+    head[c] = e;
+  };
+  const start = R * size + R;
+  qcost[start] = 0;
+  pushBucket(0, start);
   const pass = (cx: number, cy: number): number => {
     const idx = cy * size + cx;
-    if (passable[idx] < 0) passable[idx] = Math.round(stepCost(city, prof, x0 + cx, y0 + cy) * COST_Q);
-    return passable[idx];
+    let p = passable[idx];
+    if (p < 0) passable[idx] = p = Math.round(stepCost(city, prof, x0 + cx, y0 + cy) * COST_Q);
+    return p;
   };
   for (let c = 0; c <= maxQ; c++) {
-    const bucket = buckets[c];
-    for (let n = 0; n < bucket.length; n++) {
-      const idx = bucket[n];
+    for (let e = head[c]; e !== -1; e = floodNext[e]) {
+      const idx = floodNodeIdx[e];
       if (qcost[idx] !== c) continue;
       const cx = idx % size;
       const cy = (idx - cx) / size;
       for (let k = 0; k < 8; k++) {
-        const [dx, dy] = DIRS[k];
+        const dx = DX[k];
+        const dy = DY[k];
         const nx = cx + dx;
         const ny = cy + dy;
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
@@ -528,12 +567,12 @@ export function flood(city: CityState, prof: MoveProfile, a: P, maxCost: number)
         const nidx = ny * size + nx;
         if (qcost[nidx] !== -1 && qcost[nidx] <= nc) continue;
         qcost[nidx] = nc;
-        buckets[nc].push(nidx);
+        pushBucket(nc, nidx);
       }
     }
   }
-  const cost = new Float64Array(size * size);
-  for (let i = 0; i < qcost.length; i++) cost[i] = qcost[i] < 0 ? -1 : qcost[i] / COST_Q;
+  const cost = new Float64Array(cells);
+  for (let i = 0; i < cells; i++) cost[i] = qcost[i] < 0 ? -1 : qcost[i] / COST_Q;
   return { x0, y0, size, cost };
 }
 
@@ -640,6 +679,56 @@ export function concealing(city: CityState, a: P, b: P, up = false): P[] {
  * block too, and so does more than a few metres of mist. The endpoint cells
  * themselves never block.
  */
+function blockClear(city: CityState, a: P, ax: number, ay: number, dx: number, dy: number, n: number, bx: number, by: number, upto: number): boolean {
+  const list = buildingsInBlock(bx, by, city.seed);
+  for (let bi = 0; bi < list.length; bi++) {
+    const bd = list[bi];
+    // Inline slab test against padded footprint (avoids closure allocation per building).
+    let t0 = 0;
+    let t1 = 1;
+    if (Math.abs(dx) < 1e-12) {
+      if (ax < bd.x0 - 1 || ax > bd.x1 + 1) continue;
+    } else {
+      let u0 = (bd.x0 - 1 - ax) / dx;
+      let u1 = (bd.x1 + 1 - ax) / dx;
+      if (u0 > u1) {
+        const tmp = u0;
+        u0 = u1;
+        u1 = tmp;
+      }
+      if (u0 > t0) t0 = u0;
+      if (u1 < t1) t1 = u1;
+      if (t0 > t1) continue;
+    }
+    if (Math.abs(dy) < 1e-12) {
+      if (ay < bd.y0 - 1 || ay > bd.y1 + 1) continue;
+    } else {
+      let u0 = (bd.y0 - 1 - ay) / dy;
+      let u1 = (bd.y1 + 1 - ay) / dy;
+      if (u0 > u1) {
+        const tmp = u0;
+        u0 = u1;
+        u1 = tmp;
+      }
+      if (u0 > t0) t0 = u0;
+      if (u1 < t1) t1 = u1;
+      if (t0 > t1) continue;
+    }
+    if (city.collapsed(bd, upto)) continue;
+    const i0 = Math.max(1, Math.floor(t0 * n) - 1);
+    const i1 = Math.min(n - 1, Math.ceil(t1 * n) + 1);
+    const { parts } = planOf(bd);
+    const w = bd.x1 - bd.x0;
+    for (let i = i0; i <= i1; i++) {
+      const cx = a.x + Math.round((dx * i) / n);
+      const cy = a.y + Math.round((dy * i) / n);
+      if (cx < bd.x0 || cx >= bd.x1 || cy < bd.y0 || cy >= bd.y1 || parts[(cy - bd.y0) * w + cx - bd.x0] !== Part.Wall) continue;
+      if (!city.wallBroken(bd, cx, cy, upto)) return false;
+    }
+  }
+  return true;
+}
+
 export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length): boolean {
   const n = cheb(a.x, a.y, b.x, b.y);
   if (n <= 1) return true;
@@ -647,6 +736,14 @@ export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length):
   const ay = a.y + 0.5;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
+  const bx0 = Math.floor(ax / BLOCK);
+  const by0 = Math.floor(ay / BLOCK);
+  const bx1 = Math.floor((ax + dx) / BLOCK);
+  const by1 = Math.floor((ay + dy) / BLOCK);
+  if (bx0 === bx1 && by0 === by1) {
+    if (!blockClear(city, a, ax, ay, dx, dy, n, bx0, by0, upto)) return false;
+    return !(city.ground.length && groundBlocksSight(city.ground, a, b));
+  }
   // Split the segment where it crosses block boundaries, then test the buildings in each block.
   const ts = [0, 1];
   if (dx) for (let k = Math.ceil(Math.min(ax, ax + dx) / BLOCK); k * BLOCK <= Math.max(ax, ax + dx); k++) ts.push((k * BLOCK - ax) / dx);
@@ -655,32 +752,7 @@ export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length):
   for (let j = 0; j + 1 < ts.length; j++) {
     if (ts[j + 1] - ts[j] < 1e-9) continue;
     const tm = (ts[j] + ts[j + 1]) / 2;
-    const list = buildingsInBlock(Math.floor((ax + dx * tm) / BLOCK), Math.floor((ay + dy * tm) / BLOCK), city.seed);
-    for (const bd of list) {
-      // Slab test against the footprint, padded so we catch cells the grid line clips.
-      let t0 = 0;
-      let t1 = 1;
-      const slab = (o: number, d: number, lo: number, hi: number): boolean => {
-        if (Math.abs(d) < 1e-12) return o >= lo && o <= hi;
-        let u0 = (lo - o) / d;
-        let u1 = (hi - o) / d;
-        if (u0 > u1) [u0, u1] = [u1, u0];
-        t0 = Math.max(t0, u0);
-        t1 = Math.min(t1, u1);
-        return t0 <= t1;
-      };
-      if (!slab(ax, dx, bd.x0 - 1, bd.x1 + 1) || !slab(ay, dy, bd.y0 - 1, bd.y1 + 1)) continue;
-      if (city.collapsed(bd, upto)) continue;
-      const i0 = Math.max(1, Math.floor(t0 * n) - 1);
-      const i1 = Math.min(n - 1, Math.ceil(t1 * n) + 1);
-      const { parts } = planOf(bd);
-      const w = bd.x1 - bd.x0;
-      for (let i = i0; i <= i1; i++) {
-        const c = lineCell(a, b, n, i);
-        if (c.x < bd.x0 || c.x >= bd.x1 || c.y < bd.y0 || c.y >= bd.y1 || parts[(c.y - bd.y0) * w + c.x - bd.x0] !== Part.Wall) continue;
-        if (!city.wallBroken(bd, c.x, c.y, upto)) return false;
-      }
-    }
+    if (!blockClear(city, a, ax, ay, dx, dy, n, Math.floor((ax + dx * tm) / BLOCK), Math.floor((ay + dy * tm) / BLOCK), upto)) return false;
   }
   return !(city.ground.length && groundBlocksSight(city.ground, a, b));
 }

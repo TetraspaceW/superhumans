@@ -113,9 +113,30 @@ function planColor(b: Building, x: number, y: number, s: number): RGB {
   return s <= 0.25 && (b.house ? Math.floor(y * 4) & 1 : (cx + cy) & 1) ? shade(c, 0.95) : c;
 }
 
+/** Endianness check for fast packed RGBA writes into tile buffers. */
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+
+// Single-entry 1 m cell cache for treeAt during sub-metre tile rendering (4–64 samples hit the same 1 m cell).
+let lastTreeX = NaN;
+let lastTreeY = NaN;
+let lastTreeSeed = NaN;
+let lastTreeCell = 0;
+let lastTreeVal = false;
+function cachedTreeAt(x: number, y: number, seed: number, cell: number, density: number, s: number): boolean {
+  if (s >= 1) return treeAt(x, y, seed, cell, density);
+  if (x === lastTreeX && y === lastTreeY && seed === lastTreeSeed && cell === lastTreeCell) return lastTreeVal;
+  const v = treeAt(x, y, seed, cell, density);
+  lastTreeX = x;
+  lastTreeY = y;
+  lastTreeSeed = seed;
+  lastTreeCell = cell;
+  lastTreeVal = v;
+  return v;
+}
+
 /** Roof, wall or door colour if (x, y) is inside a building (or its floor plan, close in when `plans` is on), else null. */
-function buildingColor(x: number, y: number, seed: number, s: number, zone: Zone, plans = true): RGB | null {
-  const b = buildingHit(buildingsInBlock(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed), x, y);
+function buildingColor(list: Building[], x: number, y: number, seed: number, s: number, zone: Zone, plans = true): RGB | null {
+  const b = buildingHit(list, x, y);
   if (!b) return null;
   if (plans && s <= PLAN_S) return planColor(b, x, y, s);
   const roof = b.house ? HOUSE_ROOFS[b.roof % HOUSE_ROOFS.length] : ROOFS[b.roof % ROOFS.length];
@@ -130,9 +151,7 @@ function buildingColor(x: number, y: number, seed: number, s: number, zone: Zone
   return roof;
 }
 
-function coreBlock(x: number, y: number, seed: number, s: number): RGB {
-  const bx = Math.floor(x / BLOCK);
-  const by = Math.floor(y / BLOCK);
+function coreBlock(bx: number, by: number, blds: Building[] | null, x: number, y: number, seed: number, s: number): RGB {
   const lx = x - bx * BLOCK;
   const ly = y - by * BLOCK;
   const hb = hash2(bx, by, seed + 11);
@@ -141,28 +160,30 @@ function coreBlock(x: number, y: number, seed: number, s: number): RGB {
     return shade(ROOFS[Math.floor(hb * 997) % ROOFS.length], 0.72 + 0.25 * hash2(bx, by, seed + 12));
   }
   if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return C.sidewalk;
-  if (hb < 0.06) return treeAt(onCell(x, s), onCell(y, s), seed, 9, 0.5) ? C.canopy : C.park;
+  if (hb < 0.06) return cachedTreeAt(onCell(x, s), onCell(y, s), seed, 9, 0.5, s) ? C.canopy : C.park;
   if (hb < 0.09) return C.paved;
-  for (const o of buildingsInBlock(bx, by, seed)) {
+  const list = blds ?? buildingsInBlock(bx, by, seed);
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
     const shadow = 1.5 + (7 * (o.height - 10)) / 60;
     if (x - shadow >= o.x0 && x - shadow < o.x1 && y - shadow >= o.y0 && y - shadow < o.y1) return shade(C.paved, 0.62);
   }
   return C.paved;
 }
 
-function suburbBlock(x: number, y: number, seed: number, s: number): RGB {
-  const bx = Math.floor(x / BLOCK);
-  const by = Math.floor(y / BLOCK);
+function suburbBlock(bx: number, by: number, blds: Building[] | null, x: number, y: number, seed: number, s: number): RGB {
   const lx = x - bx * BLOCK;
   const ly = y - by * BLOCK;
   if (s > 6) return shade(C.suburbAvg, 0.85 + 0.25 * hash2(bx, by, seed + 21));
   if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN) return C.sidewalk;
   const cx = onCell(x, s);
   const cy = onCell(y, s);
-  for (const o of buildingsInBlock(bx, by, seed)) {
+  const list = blds ?? buildingsInBlock(bx, by, seed);
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
     if (cx > o.x0 + 1.5 && cx < o.x1 + 2 && cy > o.y0 + 1.5 && cy < o.y1 + 2) return shade(C.yard, 0.7);
   }
-  return yardEdgeColor(treeAt(cx, cy, seed, 8, 0.22) ? C.canopy : C.yard, bx, by, lx, ly, seed, s);
+  return yardEdgeColor(cachedTreeAt(cx, cy, seed, 8, 0.22, s) ? C.canopy : C.yard, bx, by, lx, ly, seed, s);
 }
 
 /**
@@ -190,7 +211,7 @@ function rural(x: number, y: number, seed: number, s: number): RGB {
   const cy = onCell(y, s);
   if (forestAt(cx, cy, seed, s)) {
     if (s > 2) return C.forest;
-    return treeAt(cx, cy, seed + 7, 6, 0.85) ? C.canopy : C.forest;
+    return cachedTreeAt(cx, cy, seed + 7, 6, 0.85, s) ? C.canopy : C.forest;
   }
   const fx = Math.floor(x / FIELD);
   const fy = Math.floor(y / FIELD);
@@ -230,14 +251,20 @@ export const COVER_COLOR: readonly RGB[] = [-1, C.canopy, C.hedge, C.fence];
 
 /** Colour of the world at (x, y) before the grain, with `facts` already known to hold there. */
 export function baseColor(x: number, y: number, seed: number, s: number, facts = 0, plans = true): RGB {
-  const zone = blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
+  const bx = Math.floor(x / BLOCK);
+  const by = Math.floor(y / BLOCK);
+  const zone = blockZone(bx, by, seed);
   const major = majorRoadAt(x, y, zone, s);
   if (major === Road.Highway) return roadColor(major, x, y, s);
   // Buildings are sited on dry land, but draw them before water and sand anyway so the
   // map can never show ground where the rules have a wall.
+  let blds: Building[] | null = null;
   if (s <= 6 && zone !== Zone.Rural) {
-    const bc = buildingColor(x, y, seed, s, zone, plans);
-    if (bc !== null) return bc;
+    blds = buildingsInBlock(bx, by, seed);
+    if (blds.length) {
+      const bc = buildingColor(blds, x, y, seed, s, zone, plans);
+      if (bc !== null) return bc;
+    }
   }
   const e = facts & DRY ? Infinity : facts & DEEP ? -Infinity : elevation(x, y, seed, s);
   // Arterials bridge rivers but stop at the sea.
@@ -250,9 +277,9 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
   if (e < SEA_LEVEL + BEACH_MARGIN && zone !== Zone.Core) return C.sand;
 
   if (zone === Zone.Rural) return rural(x, y, seed, s);
-  if (zone === Zone.Core && bigPark(Math.floor(x / BLOCK) * BLOCK + 50, Math.floor(y / BLOCK) * BLOCK + 50, seed)) {
+  if (zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed)) {
     if (s > 3) return C.park;
-    return treeAt(onCell(x, s), onCell(y, s), seed, 9, 0.45) ? C.canopy : C.park;
+    return cachedTreeAt(onCell(x, s), onCell(y, s), seed, 9, 0.45, s) ? C.canopy : C.park;
   }
 
   const streetW = streetHalfWidth(zone);
@@ -262,11 +289,11 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
   if (s > 30) {
     // Too coarse for buildings: shade per block so the city reads as texture, not flat grey.
     const avg = zone === Zone.Core ? C.coreAvg : C.suburbAvg;
-    const block = hash2(Math.floor(x / 100), Math.floor(y / 100), seed + 3);
+    const block = hash2(bx, by, seed + 3);
     const district = hash2(Math.floor(x / 1_000), Math.floor(y / 1_000), seed + 4);
     c = shade(avg, 0.9 + 0.1 * block + 0.08 * district);
   } else {
-    c = zone === Zone.Core ? coreBlock(x, y, seed, s) : suburbBlock(x, y, seed, s);
+    c = zone === Zone.Core ? coreBlock(bx, by, blds, x, y, seed, s) : suburbBlock(bx, by, blds, x, y, seed, s);
   }
   // Streets thinner than a sample are blended in by coverage instead of dropped.
   if (onStreet && s < 60) c = mix(c, C.street, Math.min(1, (2 * streetW) / s) * 0.8);
@@ -277,7 +304,7 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
 const PATCH = 16;
 const SUBPATCH = 4;
 /** Don't bother proving a fact over a patch where the field could drift further than this. */
-const MAX_DRIFT = 0.06;
+const MAX_DRIFT = 0.08;
 
 interface Slopes {
   elevation: number;
@@ -311,6 +338,7 @@ function patchFacts(x: number, y: number, n: number, s: number, seed: number, sl
 /** Fill an RGBA buffer for a square tile: `size` samples of `s` metres from (x0, y0). */
 export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number, plans = true): void {
   const slopes = { elevation: elevationSlope(s), river: riverSlope(s) };
+  const u32 = LITTLE_ENDIAN && (buf.byteOffset & 3) === 0 ? new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength >> 2) : null;
   // Most of the map is nowhere near water: prove that a patch at a time, then the samples needn't check.
   for (let py = 0; py < size; py += PATCH) {
     for (let px = 0; px < size; px += PATCH) {
@@ -318,7 +346,7 @@ export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: nu
       const h = Math.min(PATCH, size - py);
       const facts = patchFacts(x0 + (px + 0.5) * s, y0 + (py + 0.5) * s, Math.max(w, h), s, seed, slopes, 0);
       if (settled(facts) || Math.max(w, h) <= SUBPATCH) {
-        renderPatch(buf, x0, y0, s, size, seed, px, py, w, h, facts, plans);
+        renderPatch(buf, u32, x0, y0, s, size, seed, px, py, w, h, facts, plans);
         continue;
       }
       for (let qy = py; qy < py + h; qy += SUBPATCH) {
@@ -326,7 +354,7 @@ export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: nu
           const qw = Math.min(SUBPATCH, px + w - qx);
           const qh = Math.min(SUBPATCH, py + h - qy);
           const sub = patchFacts(x0 + (qx + 0.5) * s, y0 + (qy + 0.5) * s, Math.max(qw, qh), s, seed, slopes, facts);
-          renderPatch(buf, x0, y0, s, size, seed, qx, qy, qw, qh, sub, plans);
+          renderPatch(buf, u32, x0, y0, s, size, seed, qx, qy, qw, qh, sub, plans);
         }
       }
     }
@@ -334,9 +362,20 @@ export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: nu
 }
 
 function renderPatch(
-  buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number,
+  buf: Uint8ClampedArray, u32: Uint32Array | null, x0: number, y0: number, s: number, size: number, seed: number,
   px0: number, py0: number, w: number, h: number, facts: number, plans: boolean,
 ): void {
+  if (u32) {
+    for (let py = py0; py < py0 + h; py++) {
+      const y = y0 + (py + 0.5) * s;
+      let i = py * size + px0;
+      for (let px = px0; px < px0 + w; px++) {
+        const c = sampleColor(x0 + (px + 0.5) * s, y, seed, s, facts, plans);
+        u32[i++] = 0xff000000 | ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
+      }
+    }
+    return;
+  }
   for (let py = py0; py < py0 + h; py++) {
     const y = y0 + (py + 0.5) * s;
     let i = (py * size + px0) * 4;

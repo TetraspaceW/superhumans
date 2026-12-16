@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { planFor, runUnit, aiTurn } from '../src/battle/ai';
-import { beginTurn, createBattle, dist, endTurn, findStandable, reachDist, riders, unitStats, updateSightings, visibleTo, type Ride } from '../src/battle/rules';
+import {
+  awarenessOf, beginTurn, createBattle, dist, doAction, endTurn, findStandable, hazardAt, reachDist, riders, unitStats, updateSightings, visibleTo,
+  type Ride,
+} from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
 import type { Element } from '../src/core/elements';
-import { generateMook, generatePower, type Hero } from '../src/core/generate';
+import { gearKind, gearPower, generateMook, generatePower, type Hero } from '../src/core/generate';
 import type { PowerClass } from '../src/core/powers';
 import { makeRng } from '../src/core/rng';
 import { buildingsInRect } from '../src/world/city';
@@ -107,5 +110,116 @@ describe('the AI', () => {
     // The enemy heads after the hero rather than toward the empty jet.
     expect(dist(goon, spark)).toBeLessThan(before);
     expect(dist(goon, v)).toBeGreaterThan(beforeJet);
+  });
+
+  it('values Heaven sure-hit against high-dodge Movers and Shock against unstunned threats', () => {
+    const b = battle(
+      [person('Versatile', [['Blaster', 4, '天'], ['Blaster', 4, '山']])],
+      [person('Zip', [['Mover', 8, '風']])],
+    );
+    const [vers, zip] = b.units;
+    place(b, zip, vers, 35, 0);
+    expect(planFor(b, vers)?.action?.element).toBe('天');
+
+    const b2 = battle(
+      [person('Tactician', [['Blaster', 4, '雷'], ['Blaster', 4, '風']])],
+      [person('Boss', [['Brute', 6, '山']])],
+    );
+    const [tac, boss] = b2.units;
+    place(b2, boss, tac, 30, 0);
+    expect(planFor(b2, tac)?.action?.element).toBe('雷');
+  });
+
+  it('offsets AoE placement to catch multiple enemies and avoid friendly fire', () => {
+    const b = battle(
+      [person('Quake', [['Shaker', 4, '火']]), person('Buddy', [['Brute', 4, '山']])],
+      [person('Foe1', [['Blaster', 4, '山']]), person('Foe2', [['Blaster', 4, '山']])],
+    );
+    const [shaker, buddy, f1, f2] = b.units;
+    // Place f1 and f2 separated by more than R but less than 2*R so midpoint catches both.
+    const r = Math.max(1, Math.round(1.5 * Math.pow(10_000 / 1.5, 0.4)));
+    place(b, f1, shaker, 20, 0);
+    place(b, f2, f1, r + 2, 0);
+    place(b, buddy, shaker, -10, 0);
+    const planBoth = planFor(b, shaker);
+    expect(planBoth?.action?.kind).toBe('aoe');
+    const ptBoth = { x: planBoth!.target!.x!, y: planBoth!.target!.y! };
+    expect(reachDist(ptBoth, f1)).toBeLessThanOrEqual(planBoth!.action!.radius!);
+    expect(reachDist(ptBoth, f2)).toBeLessThanOrEqual(planBoth!.action!.radius!);
+
+    // Now put Buddy right next to Foe1 (and move Foe2 away): Shaker should offset away from Buddy to avoid friendly fire.
+    place(b, f2, shaker, 500, 0);
+    place(b, buddy, f1, -2, 0);
+    const planSafe = planFor(b, shaker);
+    expect(planSafe?.action?.kind).toBe('aoe');
+    const ptSafe = { x: planSafe!.target!.x!, y: planSafe!.target!.y! };
+    expect(reachDist(ptSafe, f1)).toBeLessThanOrEqual(planSafe!.action!.radius!);
+    expect(reachDist(ptSafe, buddy)).toBeGreaterThan(planSafe!.action!.radius!);
+  });
+
+  it('steps out of a fire hazard even when no visible enemy threatens it', () => {
+    const b = battle([person('Walker', [['Blaster', 3, '山']])], [person('Far', [['Brute', 3, '山']])]);
+    const [u, far] = b.units;
+    place(b, far, u, 2_000, 0);
+    b.city.addField({ kind: 'fire', element: '火', x: u.x, y: u.y, r: 4, rating: 4, seed: 1, until: 5 });
+    expect(hazardAt(b, u.x, u.y)).toBeTruthy();
+    u.acted = true; // already acted, only regroup/fallBack runs
+    runUnit(b, u);
+    expect(hazardAt(b, u.x, u.y)).toBe(false);
+  });
+
+  it('sidesteps around a doorway to get direct sight instead of firing blind', () => {
+    const b = battle([person('Shooter', [['Blaster', 4, '山']])], [person('Inside', [['Brute', 4, '山']])]);
+    const [shooter, inside] = b.units;
+    const bd = buildingsInRect(shooter.x - 250, shooter.y - 250, shooter.x + 250, shooter.y + 250, b.worldSeed).find(
+      (k) => k.x1 - k.x0 >= 10 && k.y1 - k.y0 >= 10 && k.doors.length > 0,
+    )!;
+    const door = bd.doors[0];
+    const dx = door.x === bd.x0 ? -1 : door.x === bd.x1 - 1 ? 1 : 0;
+    const dy = door.y === bd.y0 ? -1 : door.y === bd.y1 - 1 ? 1 : 0;
+    // Place Shooter 2 m outside the doorway and Inside 2 m inside: heard through the door, clear sight from the doorway!
+    shooter.x = door.x + dx * 2;
+    shooter.y = door.y + dy * 2;
+    inside.x = door.x - dx * 2;
+    inside.y = door.y - dy * 2;
+    expect(awarenessOf(b, shooter, inside)).toBe('heard');
+    const ev = runUnit(b, shooter);
+    const atkIdx = ev.findIndex((e) => e.t === 'attack' && e.targetId === inside.id);
+    const moveIdx = ev.findIndex((e) => e.t === 'move');
+    expect(atkIdx).toBeGreaterThan(-1);
+    // Shooter moved BEFORE attacking to establish direct sight rather than blind-firing through the closed doorway.
+    expect(moveIdx).toBeGreaterThan(-1);
+    expect(moveIdx).toBeLessThan(atkIdx);
+  });
+
+  it('does not waste a turn vanishing while standing in glare', () => {
+    const b = battle([person('Ghost', [['Stranger', 4, '地']])], [person('Foe', [['Brute', 3, '山']])]);
+    const [ghost, foe] = b.units;
+    place(b, foe, ghost, 40, 0);
+    b.city.addField({ kind: 'glare', element: '天', x: ghost.x, y: ghost.y, r: 5, rating: 4, seed: 1, until: 5 });
+    expect(planFor(b, ghost)?.action?.kind).not.toBe('vanish');
+  });
+
+  it('runs a Recon drone before its Master in aiTurn so the drone scouts first', () => {
+    const b = createBattle({
+      worldSeed: 1234, seed: 7, center: { x: 1_000, y: 500 },
+      player: [{ hero: person('Operator', [['Blaster', 4, '山']]), kit: [gearPower(gearKind('Recon drone')!, 'd1')] }],
+      enemy: [{ hero: person('Target', [['Brute', 4, '山']]) }],
+    });
+    const op = b.units.find((u) => u.name === 'Operator')!;
+    const tgt = b.units.find((u) => u.name === 'Target')!;
+    // Launch the Recon drone, then start a fresh turn with Target far away so both act/move.
+    const launch = planFor(b, op)!;
+    expect(launch.action?.kind).toBe('summon');
+    doAction(b, op, launch.action!, {});
+    const drone = b.units.find((u) => u.kind === 'minion' && u.ownerId === op.id)!;
+    place(b, tgt, op, 300, 0);
+    beginTurn(b, 0);
+    const order: string[] = [];
+    for (const ev of aiTurn(b, 0)) {
+      const id = ev.find((e) => 'id' in e)?.id;
+      if (id) order.push(id);
+    }
+    expect(order.indexOf(drone.id)).toBeLessThan(order.indexOf(op.id));
   });
 });

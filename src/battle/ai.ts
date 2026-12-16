@@ -1,9 +1,10 @@
 import * as S from '../core/scale';
-import { findPath, flood, lineOfFire, walkPath, type PathOpts } from './nav';
+import { FIELD_INFO, FIELD_OF } from './fields';
+import { findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type PathOpts } from './nav';
 import {
-  BLIND_MISS, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, dodgeAt, driveToward, empowerAmount, evasion, getOut, hardest,
-  linkedToThinker, mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
-  reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Blip,
+  BLIND_MISS, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, doAction, dodgeAt, driveToward, empowerAmount, evasion, getOut, hardest,
+  hasVisual, inGlare, linkedToThinker, mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
+  reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Approach, type Blip,
 } from './rules';
 import { NEUTRAL, type ActionDef, type Battle, type BattleEvent, type P, type Status, type Target, type Team, type Unit } from './types';
 
@@ -11,21 +12,89 @@ export interface Plan {
   action?: ActionDef;
   target?: Target;
   score: number;
+  /** Pre-validated approach from `planFor`, reused by `tryAct` to avoid re-running `approachFor`. */
+  approach?: Approach;
 }
 
 /** How many of the best-scoring plans get checked against real paths and sight lines. */
 const VALIDATE = 8;
 
-function expectedDamage(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false): number {
+function hitChance(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false): number {
+  const sa = unitStats(u);
+  const st = unitStats(t);
+  const el = a.element;
   // The closer in a shot is, the less chance there is of dodging it; and a moving vehicle is hard to hit.
   const frac = a.kind === 'ranged' ? gap(u, t) / a.range : 0.5;
-  const dodge = Math.max(0, unitStats(t).dodge - 0.03 * unitStats(u).best.Thinker) * (a.kind === 'ranged' ? dodgeAt(frac) : 1);
-  const evade = a.element === '天' ? 0 : evasion(t, a.kind, unitStats(u).best.Thinker, frac);
-  const blind = assumeSeen || a.element === '天' || a.kind === 'aoe' || awarenessOf(b, u, t) === 'seen' ? 0 : BLIND_MISS;
+  let dodge = Math.max(0, Math.min(0.6, st.dodge - 0.03 * sa.best.Thinker));
+  if (a.kind === 'aoe') dodge *= 0.5;
+  if (a.kind === 'ranged') dodge *= dodgeAt(frac);
+  if (el === '天' || hasStatus(t, 'stun') || inGlare(b, t.x, t.y)) dodge = 0;
+  const evade = el === '天' ? 0 : evasion(t, a.kind, sa.best.Thinker, frac);
+  const blind = assumeSeen || el === '天' || a.kind === 'aoe' || awarenessOf(b, u, t) === 'seen' ? 0 : BLIND_MISS;
+  return (1 - dodge) * (1 - evade) * (1 - blind);
+}
+
+function expectedDamage(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false): number {
+  const sa = unitStats(u);
   const exposed = hasStatus(t, 'exposed');
-  const hit = S.damageFor(a.rating) * (a.mult ?? 1) * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
+  const critMult = 1 + 0.75 * sa.crit;
+  const exaltMult = a.element === '天' ? 1 + 0.5 * (a.proc ?? 0) : 1;
+  const hit = S.damageFor(a.rating) * (a.mult ?? 1) * critMult * exaltMult * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
   // Against a vehicle, what counts is what gets through to its structure.
-  return structureHit(t, hit) * (1 - dodge) * (1 - evade) * (1 - blind);
+  return structureHit(t, hit) * hitChance(b, u, t, a, assumeSeen);
+}
+
+/** Extra tactical value from an attack's elemental on-hit effect (Shock, Burn, Bulwark, Drain, Mire, Gust, Quake). */
+function elementBonus(
+  b: Battle, u: Unit, t: Unit, a: ActionDef, exp: number, w: number,
+  value: (o: Unit, d: number) => number, assumeSeen = false,
+): number {
+  const el = a.element;
+  const proc = a.proc ?? 0;
+  if (!el || proc <= 0 || exp <= 0) return 0;
+  const ep = hitChance(b, u, t, a, assumeSeen) * proc;
+  if (ep <= 0) return 0;
+  const hp = Math.max(1, hpOf(t));
+  const survives = exp < hp;
+  switch (el) {
+    case '火':
+      // Burn deals +50% of the hit over 2 turns if the target survives the initial blow.
+      return survives ? (hitValue(t, exp * (1 + 0.5 * ep), w, hp) - hitValue(t, exp, w, hp)) * worth(b, t) : 0;
+    case '雷':
+      // Shock denies the target's entire next action: huge against unstunned dangerous foes.
+      return survives && t.kind !== 'vehicle' && !hasStatus(t, 'stun') ? ep * w * 3.0 : 0;
+    case '澤':
+      // Mire quarters movement: most valuable against fast or melee foes.
+      return survives && t.kind !== 'vehicle' && !hasStatus(t, 'mire') ? ep * w * 1.1 : 0;
+    case '山':
+      // Bulwark grants a 40% damage shield to the attacker.
+      return ep * Math.min(1, (exp * 0.4) / Math.max(1, hpOf(u))) * 2.0;
+    case '水': {
+      // Drain heals the attacker for 30% of damage dealt.
+      const missing = Math.max(0, 1 - u.health);
+      if (missing < 0.05) return 0;
+      const healFrac = Math.min(missing, (exp * 0.3) / Math.max(1, unitStats(u).maxHp));
+      return ep * healFrac * 3.5;
+    }
+    case '風':
+      // Gust knocks threats away and slams them into walls.
+      return survives && t.kind !== 'vehicle' && gap(u, t) <= 12 ? ep * w * 0.7 : 0;
+    case '地': {
+      // Quake splashes 30% damage to everyone nearby (careful with allies and civilians).
+      const r = Math.max(2, S.craterRadius(a.rating) * 3);
+      let bonus = 0;
+      for (const o of alive(b)) {
+        if (o === u || o === t || reachDist(t, o) > r) continue;
+        const splashDmg = exp * 0.3 * ep;
+        const v = value(o, splashDmg) * worth(b, o);
+        const ours = isAlly(u, o) || (o.team === NEUTRAL && u.team === 0);
+        bonus += ours ? -2 * v - (splashDmg >= hpOf(o) ? 10 : 0) : o.team === NEUTRAL ? 0 : v;
+      }
+      return bonus;
+    }
+    default:
+      return 0;
+  }
 }
 
 /** How much a target is worth hitting at all: an empty vehicle is just a vehicle. */
@@ -86,23 +155,65 @@ function hitValue(t: Unit, exp: number, w: number, hp = hpOf(t)): number {
   return (frac * 10 + kill) * w;
 }
 
-/** Where `u` sets a turret down: right beside them, on the side facing the nearest enemy if there is one. */
+/** Where `u` sets a turret down: right beside them, out of hazards, on the side facing the nearest enemy if there is one. */
 function turretSpot(b: Battle, u: Unit, a: ActionDef, enemies: Unit[]): P | null {
   const foe = enemies.length ? enemies.reduce((p, q) => (dist(u, q) < dist(u, p) ? q : p)) : null;
   let best: P | null = null;
-  let bestD = Infinity;
+  let bestScore = Infinity;
   for (let dx = -1; dx <= 1; dx++) {
     for (let dy = -1; dy <= 1; dy++) {
       const c = { x: u.x + dx, y: u.y + dy };
       if ((!dx && !dy) || turretSpotError(b, u, a.power!, c.x, c.y)) continue;
-      const d = foe ? Math.hypot(c.x - foe.x, c.y - foe.y) : 0;
-      if (d < bestD) {
+      const d = (foe ? Math.hypot(c.x - foe.x, c.y - foe.y) : 0) + (hazardAt(b, c.x, c.y) ? 50 : 0);
+      if (d < bestScore) {
         best = c;
-        bestD = d;
+        bestScore = d;
       }
     }
   }
   return best;
+}
+
+/** Candidate aim centres for an AoE: direct on enemies, midpoints between enemy pairs, and ally-avoiding offsets. */
+function aoeCenters(
+  b: Battle, u: Unit, a: ActionDef, enemies: Unit[], reach: (a: ActionDef, t: Unit) => boolean,
+): { p: P; foe: Unit }[] {
+  const R = a.radius ?? 1;
+  const out: { p: P; foe: Unit }[] = [];
+  const seen = new Set<string>();
+  const add = (x: number, y: number, foe: Unit) => {
+    const key = `${x},${y}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ p: { x, y }, foe });
+  };
+  const targets = enemies.filter((c) => !emptyVehicle(b, c) && reach(a, c));
+  const friendlies = alive(b).filter((o) => o !== u && (isAlly(u, o) || (o.team === NEUTRAL && u.team === 0)));
+  for (let i = 0; i < targets.length; i++) {
+    const c = targets[i];
+    add(c.x, c.y, c);
+    // Midpoints to catch clustered enemies in one blast.
+    for (let j = i + 1; j < targets.length && j < i + 6; j++) {
+      const d = targets[j];
+      if (S.cheb(c.x, c.y, d.x, d.y) <= 2 * R) {
+        add(Math.round((c.x + d.x) / 2), Math.round((c.y + d.y) / 2), c);
+      }
+    }
+    // If an ally/civilian stands inside R of `c`, try shifting the centre away from them while still catching `c`.
+    for (const f of friendlies) {
+      const df = S.cheb(c.x, c.y, f.x, f.y);
+      if (df > R || df === 0) continue;
+      const dx = c.x - f.x;
+      const dy = c.y - f.y;
+      const shift = R + 1 - df;
+      const sx = dx === 0 ? 0 : Math.sign(dx) * Math.min(R, Math.abs(dx) >= Math.abs(dy) ? shift : 0);
+      const sy = dy === 0 ? 0 : Math.sign(dy) * Math.min(R, Math.abs(dy) >= Math.abs(dx) ? shift : 0);
+      const nx = c.x + sx;
+      const ny = c.y + sy;
+      if (S.cheb(nx, ny, c.x, c.y) <= R && S.cheb(nx, ny, f.x, f.y) > R) add(nx, ny, c);
+    }
+  }
+  return out;
 }
 
 export function planFor(b: Battle, u: Unit): Plan | null {
@@ -173,25 +284,40 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'melee':
       case 'ranged':
         for (const t of enemies) {
-          if (reach(a, t)) consider({ action: a, target: { unit: t }, score: value(t, expectedDamage(b, u, t, a)) * worth(b, t) }, t);
+          if (!reach(a, t)) continue;
+          const exp = expectedDamage(b, u, t, a);
+          const score = value(t, exp) * worth(b, t) + elementBonus(b, u, t, a, exp, weight(t), value);
+          consider({ action: a, target: { unit: t }, score }, t);
         }
         break;
-      case 'aoe':
-        for (const c of enemies) {
-          if (emptyVehicle(b, c) || !reach(a, c)) continue;
+      case 'aoe': {
+        const R = a.radius ?? 1;
+        const fieldKind = a.element ? FIELD_OF[a.element] : undefined;
+        const fieldInfo = fieldKind ? FIELD_INFO[fieldKind] : undefined;
+        for (const { p: c, foe } of aoeCenters(b, u, a, enemies, reach)) {
+          if (dist(u, c) - a.range > (sideshow(foe) ? 0 : budget)) continue;
           let score = 0;
           for (const o of alive(b)) {
-            if (o === u || reachDist(c, o) > (a.radius ?? 1)) continue;
+            if (o === u || reachDist(c, o) > R) continue;
             const exp = expectedDamage(b, u, o, a);
             const v = value(o, exp) * worth(b, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
             const ours = isAlly(u, o) || (o.team === NEUTRAL && u.team === 0);
-            score += ours ? -2 * v - (exp >= hpOf(o) ? 12 : 0) : o.team === NEUTRAL ? 0 : v;
+            if (ours) {
+              score += -2 * v - (exp >= hpOf(o) ? 12 : 0);
+            } else if (o.team !== NEUTRAL) {
+              score += v + elementBonus(b, u, o, a, exp, weight(o), value) * 0.5;
+              // Value persistent Shaker fields: glare exposes hidden/obscured foes; fire/storm/gale deny area.
+              if (fieldInfo?.exposes && (o.hidden || awarenessOf(b, u, o) !== 'seen')) score += 1.2 * weight(o);
+              else if (fieldInfo?.hazard) score += 0.45 * weight(o);
+              else if (fieldInfo?.deflects) score += 0.35 * weight(o);
+            }
           }
-          consider({ action: a, target: { x: c.x, y: c.y }, score }, c);
+          consider({ action: a, target: { x: c.x, y: c.y }, score }, foe);
         }
         break;
+      }
       case 'summon':
         consider({ action: a, target: {}, score: 7 });
         break;
@@ -244,19 +370,28 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           const s: Status = { kind: 'empower', turns: 2, value: empowerAmount(a.rating) };
           let gain = 0;
           for (const now of [true, false]) gain += (now ? 1 : 0.5) * (under(t, s, () => bestHit(t, now)) - bestHit(t, now));
-          consider({ action: a, target: { unit: t }, score: 1 + gain });
+          if (gain > 0.25) consider({ action: a, target: { unit: t }, score: 1 + gain });
         }
         break;
       case 'mimic':
         for (const t of enemies) {
-          if (trumpAffected(t) && mimicSource(t) && reach(a, t)) {
-            consider({ action: a, target: { unit: t }, score: 3 + unitStats(t).maxRating * 0.4 });
-          }
+          if (!trumpAffected(t) || !reach(a, t)) continue;
+          const src = mimicSource(t);
+          if (!src) continue;
+          // Don't waste a turn copying a power equal to or weaker than what we already mimic.
+          if (u.mimic && u.mimic.rating >= Math.min(src.rating, a.rating)) continue;
+          consider({ action: a, target: { unit: t }, score: 3 + Math.min(src.rating, a.rating) * 0.45 });
         }
         break;
-      case 'vanish':
-        consider({ action: a, target: {}, score: 4.5 });
+      case 'vanish': {
+        // Don't waste an action hiding in glare or right under an enemy Thinker's pinpoint range.
+        const pinpointed = enemies.some((e) => unitStats(e).best.Thinker > 0 && dist(u, e) <= pinpointRange(b, e, u));
+        if (!inGlare(b, u.x, u.y) && !pinpointed) {
+          const score = enemies.length ? 5.5 : 4.5;
+          consider({ action: a, target: {}, score });
+        }
         break;
+      }
       case 'breaker':
       case 'changer':
         consider({ action: a, target: {}, score: 9 });
@@ -269,7 +404,10 @@ export function planFor(b: Battle, u: Unit): Plan | null {
     const tp = p.target?.unit ?? (p.target?.x !== undefined ? { x: p.target.x, y: p.target.y! } : null);
     if (!tp || p.action!.target === 'self') return p;
     const at = approachFor(b, u, p.action!, tp);
-    if (at && !(at.path && inPassing.has(p))) return p;
+    if (at && !(at.path && inPassing.has(p))) {
+      p.approach = at;
+      return p;
+    }
     if (++checked >= VALIDATE) break;
   }
   return null;
@@ -345,11 +483,14 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const d = dist(u, g);
   const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
+  // Non-attacking scouts (e.g. Recon drones) stop as soon as they establish visual sight instead of flying into melee.
   const range = a && goal.visible ? a.range : 1;
-  const inPosition = (p: P) =>
-    dist(p, g) <= range &&
-    (a?.kind !== 'ranged' || lineOfFire(b.city, p, g, goal.aloft)) &&
-    (!goal.target || awarenessAt(b, u, p, goal.target) === 'seen');
+  const inPosition = !a
+    ? (p: P) => (goal.target ? hasVisual(b, u, goal.target, p) : dist(p, g) <= Math.max(8, Math.floor(unitStats(u).vision * 0.2)))
+    : (p: P) =>
+        dist(p, g) <= range &&
+        (a.kind !== 'ranged' || lineOfFire(b.city, p, g, goal.aloft)) &&
+        (!goal.target || awarenessAt(b, u, p, goal.target) === 'seen');
   if (inPosition(u)) return [];
   const prof = moveProfile(u);
   // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
@@ -397,6 +538,10 @@ interface Menace {
   range: number;
   /** Its longest reach is a shot, which needs a clear line of fire. */
   ranged: boolean;
+  /** Its longest ranged attack is Heaven (sure-hit, ignores blind-fire miss from breaking sight). */
+  sureHit: boolean;
+  /** Has an area attack (encourages spreading out). */
+  hasAoe: boolean;
   /** The share of `u`'s health its hardest hit would take, expected. */
   hit: number;
 }
@@ -409,41 +554,52 @@ function menaces(b: Battle, u: Unit): Menace[] {
     if (!goesAfter(b, e, u) || hasStatus(e, 'stun') || !visibleTo(b, u.team, e)) continue;
     let range = 0;
     let ranged = false;
+    let sureHit = false;
+    let hasAoe = false;
     let hit = 0;
     // A vehicle strikes with whoever is riding in it, once they're out.
     for (const r of e.kind === 'vehicle' ? riders(b, e) : [e]) {
       for (const a of actionsFor(b, r)) {
         if (!isAttack(a)) continue;
+        if (a.kind === 'aoe') hasAoe = true;
         hit = Math.max(hit, expectedDamage(b, r, u, a) / hp);
         const reach = a.range + (a.radius ?? 0);
-        if (reach > range) [range, ranged] = [reach, a.kind === 'ranged'];
+        if (reach > range) [range, ranged, sureHit] = [reach, a.kind === 'ranged', a.element === '天'];
       }
     }
-    if (hit > 0) out.push({ foe: e, move: unitStats(e).move * (hasStatus(e, 'mire') ? 0.25 : 1), range, ranged, hit });
+    if (hit > 0) out.push({ foe: e, move: unitStats(e).move * (hasStatus(e, 'mire') ? 0.25 : 1), range, ranged, sureHit, hasAoe, hit });
   }
   return out;
 }
 
 /**
- * Could `m` strike someone standing at `p`? Anyone who can get right up to them can; a shot needs a clear line from
- * where the shooter stands, or from somewhere it can step to: nobody can see round a building they can't get past.
+ * How effectively `m` could strike someone standing at `p`: 0 (safe), 1 (clear hit), or (1 - BLIND_MISS) if a
+ * non-Heaven ranged attacker can only fire blind through concealment (trees, hedges, doorways, partitions).
  */
-function canHit(b: Battle, m: Menace, p: P): boolean {
+function hitFactor(b: Battle, m: Menace, p: P): number {
   const d = reachDist(p, m.foe);
-  if (d > m.move + m.range) return false;
-  if (!m.ranged || d <= m.move + 1) return true;
-  if (d <= m.range && lineOfFire(b.city, m.foe, p)) return true;
-  if (m.move < 1) return false;
+  if (d > m.move + m.range) return 0;
+  if (!m.ranged || d <= m.move + 1) return 1;
+  const checkFrom = (q: P): number => {
+    if (!lineOfFire(b.city, q, p)) return 0;
+    if (m.sureHit || lineOfSight(b.city, q, p)) return 1;
+    return 1 - BLIND_MISS;
+  };
+  let best = d <= m.range ? checkFrom(m.foe) : 0;
+  if (best >= 1 || m.move < 1) return best;
   const ang = Math.atan2(p.y - m.foe.y, p.x - m.foe.x);
   for (const turn of [0, Math.PI / 2, -Math.PI / 2]) {
     const q = { x: Math.round(m.foe.x + Math.cos(ang + turn) * m.move), y: Math.round(m.foe.y + Math.sin(ang + turn) * m.move) };
-    if (dist(q, p) <= m.range && lineOfFire(b.city, q, p)) return true;
+    if (dist(q, p) <= m.range) {
+      best = Math.max(best, checkFrom(q));
+      if (best >= 1) return 1;
+    }
   }
-  return false;
+  return best;
 }
 
 /** The share of its health a unit standing at `p` could lose to `ms` (it can come to more than all of it). */
-const riskAt = (b: Battle, ms: Menace[], p: P): number => ms.reduce((s, m) => (canHit(b, m, p) ? s + m.hit : s), 0);
+const riskAt = (b: Battle, ms: Menace[], p: P): number => ms.reduce((s, m) => s + m.hit * hitFactor(b, m, p), 0);
 
 /** How far off `u` could be and still hit someone next turn. */
 function strikeReach(b: Battle, u: Unit): number {
@@ -481,12 +637,16 @@ const BACK: PathOpts = { nodeLimit: 15_000 };
 function fallBack(b: Battle, u: Unit): BattleEvent[] {
   if (u.moveLeft < 1 || u.aboard || u.down || b.winner !== null) return [];
   const ms = menaces(b, u);
-  if (!ms.length) return [];
+  const inHazard = !!hazardAt(b, u.x, u.y);
+  if (!ms.length && !inHazard) return [];
   const reach = strikeReach(b, u);
+  const shakerOut = ms.some((m) => m.hasAoe);
+  const allies = shakerOut ? alive(b).filter((o) => o !== u && isAlly(u, o)) : [];
+  const clump = (p: P) => (allies.length ? allies.reduce((s, o) => s + (dist(p, o) <= 4 ? 0.12 : 0), 0) : 0);
   const score = (p: P, moved: number) =>
-    riskAt(b, ms, p) + (ms.some((m) => reachDist(p, m.foe) <= reach) ? 0 : ALOOF) + (hazardAt(b, p.x, p.y) ? 1 : 0) + 0.05 * moved;
+    riskAt(b, ms, p) + (ms.length && !ms.some((m) => reachDist(p, m.foe) <= reach) ? ALOOF : 0) + (hazardAt(b, p.x, p.y) ? 1 : 0) + clump(p) + 0.05 * moved;
   const stay = score(u, 0);
-  if (stay < WARY) return [];
+  if (!inHazard && stay < WARY) return [];
   const prof = moveProfile(u);
   const R = Math.floor(u.moveLeft);
   const f = prof.fly || R > FALLBACK_FLOOD ? null : flood(b.city, prof, u, R);
@@ -513,6 +673,26 @@ function fallBack(b: Battle, u: Unit): BattleEvent[] {
 }
 
 /**
+ * Before firing a non-Heaven single-target ranged attack blind at a target we only hear (e.g. behind a hedge, tree,
+ * doorway or partition), check if a short sidestep gives direct `'seen'` sight to avoid the 60% blind-fire penalty.
+ */
+function sidestepToSee(b: Battle, u: Unit, a: ActionDef, tgt: Unit): BattleEvent[] {
+  if (u.aboard || u.moveLeft < 1 || a.kind !== 'ranged' || a.element === '天' || awarenessOf(b, u, tgt) === 'seen') return [];
+  const R = Math.min(8, Math.floor(u.moveLeft));
+  const prof = moveProfile(u);
+  const up = airborne(tgt);
+  for (const c of reachable(b.city, prof, u, R)) {
+    if ((c.x === u.x && c.y === u.y) || standError(b, u, c.x, c.y) || hazardAt(b, c.x, c.y)) continue;
+    if (reachDist(c, tgt) > a.range) continue;
+    if (!lineOfFire(b.city, c, tgt, up) || awarenessAt(b, u, c, tgt) !== 'seen') continue;
+    const route = findPath(b.city, prof, u, c, u.moveLeft, { nodeLimit: 2_000 });
+    if (route) return moveUnit(b, u, c, route);
+    break;
+  }
+  return [];
+}
+
+/**
  * Carry out the best plan, if it's worth doing. Before moving, a feeble one can wait in case there's something better
  * further on; once `settled` (moved as far as it's going), anything that does some good beats standing about, even
  * chipping at a car the heroes are sitting in. Nobody bothers chipping at an empty one, though.
@@ -522,7 +702,17 @@ function tryAct(b: Battle, u: Unit, settled = false): BattleEvent[] | null {
   const min = settled && !emptyVehicle(b, plan?.target?.unit) ? 0 : 1;
   if (!plan?.action || plan.score <= min) return null;
   try {
-    return approachAndAct(b, u, plan.action, plan.target ?? {});
+    const t = plan.target ?? {};
+    const ev: BattleEvent[] = [];
+    if (plan.approach) {
+      if (plan.approach.path) ev.push(...moveUnit(b, u, plan.approach, plan.approach.path));
+      if (t.unit) ev.push(...sidestepToSee(b, u, plan.action, t.unit));
+      ev.push(...doAction(b, u, plan.action, t));
+      return ev;
+    }
+    if (t.unit) ev.push(...sidestepToSee(b, u, plan.action, t.unit));
+    ev.push(...approachAndAct(b, u, plan.action, t));
+    return ev;
   } catch {
     return null; // plan went stale (e.g. target knocked away)
   }
@@ -624,10 +814,17 @@ export function runUnit(b: Battle, u: Unit): BattleEvent[] {
 
 /** Yields each unit's events in turn so the UI can animate between steps. */
 export function* aiTurn(b: Battle, team: Team): Generator<BattleEvent[]> {
-  // Whoever can Analyze, Suppress or Empower goes first, so the others' hits land on the exposed and the weakened.
-  const support = (u: Unit) => actionsFor(b, u).some((a) => a.kind === 'analyze' || a.kind === 'suppress' || a.kind === 'empower');
-  const order = (u: Unit) => (u.kind === 'hero' ? 0 : u.kind === 'mook' ? 1 : u.kind === 'vehicle' ? 3 : 2) - (support(u) ? 4 : 0);
-  const units = b.units.filter((u) => u.team === team && !u.down).sort((a, c) => order(a) - order(c));
+  // Support (Analyze, Suppress, Empower) and non-attacking scouts (e.g. Recon drones) act first so their sight and
+  // debuffs open up targets for the rest of the side on the same turn.
+  const pri = new Map<Unit, number>();
+  const units = b.units.filter((u) => u.team === team && !u.down);
+  for (const u of units) {
+    const acts = actionsFor(b, u);
+    const sup = acts.some((a) => a.kind === 'analyze' || a.kind === 'suppress' || a.kind === 'empower');
+    const scout = u.kind === 'minion' && !acts.some(isAttack);
+    pri.set(u, (u.kind === 'hero' ? 0 : u.kind === 'mook' ? 1 : u.kind === 'vehicle' ? 3 : 2) - (sup || scout ? 4 : 0));
+  }
+  units.sort((a, c) => pri.get(a)! - pri.get(c)!);
   for (const u of units) {
     if (b.winner !== null) return;
     const ev = runUnit(b, u);

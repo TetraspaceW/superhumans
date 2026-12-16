@@ -24,7 +24,7 @@ export interface Scene {
   drawWorld?(ctx: CanvasRenderingContext2D, v: MapView, now: number): void;
   onClick?(p: PointerInfo): void;
   onContext?(p: PointerInfo): void;
-  onHover?(p: PointerInfo | null): void;
+  onHover?(p: PointerInfo | null): boolean | void;
   onViewChange?(): void;
   /** Keep rendering every frame: something is on its way somewhere (a field spreading out, say). */
   animating?(): boolean;
@@ -60,11 +60,33 @@ const SNAP_PX = 2;
 const PULSE_FPS = 30;
 /**
  * A machine whose frames that draw the ground afresh take longer than this (counting the browser's painting, in
- * ms) goes calm: it has no time to spare for things that only pulse.
+ * ms) goes calm: it has no time to spare for things that only pulse. If steady-state frames drop back below
+ * CALM_EXIT_MS, pulsing resumes (so a brief startup or GC spike never locks a fast laptop into calm mode).
  */
-const CALM_MS = 8;
-/** How many such frames to time before deciding. */
+const CALM_MS = 18;
+const CALM_EXIT_MS = 12;
+/** How many such frames to time before deciding, and how many cold startup frames to ignore first. */
 const CALM_SAMPLES = 20;
+const CALM_WARMUP = 12;
+
+const craterSprites = new Map<string, HTMLCanvasElement>();
+function craterSprite(tint: string): HTMLCanvasElement {
+  let c = craterSprites.get(tint);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(18,14,12,0.97)');
+  grad.addColorStop(0.55, 'rgba(40,32,28,0.93)');
+  grad.addColorStop(0.72, withAlpha(tint, 0.55));
+  grad.addColorStop(0.78, 'rgba(120,110,100,0.5)');
+  grad.addColorStop(1, 'rgba(90,80,70,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  craterSprites.set(tint, c);
+  return c;
+}
 
 export class MapView {
   readonly cam = new Camera();
@@ -94,6 +116,7 @@ export class MapView {
   private pulseWait = 0;
   /** How long recent frames that drew the ground took, to see if this machine should go calm. */
   private groundCosts: number[] = [];
+  private groundWarmup = CALM_WARMUP;
   /** When each frame still being timed started, and the channel that says when the browser has painted it. */
   private timing: number[] = [];
   private painted = new MessageChannel();
@@ -104,6 +127,9 @@ export class MapView {
    * terrain is smoothed more cheaply.
    */
   calm = false;
+  /** Cached viewport offset of the canvas so pointermove doesn't force synchronous layout. */
+  private rectLeft = 0;
+  private rectTop = 0;
   private lastPointer: PointerInfo | null = null;
   private drag: { x: number; y: number; cx: number; cy: number; moved: boolean; button: number } | null = null;
   /** Fingers (and other pointers) down on the map, for pinching. */
@@ -144,6 +170,8 @@ export class MapView {
 
   resize(): void {
     const r = this.canvas.getBoundingClientRect();
+    this.rectLeft = r.left;
+    this.rectTop = r.top;
     this.dpr = window.devicePixelRatio || 1;
     this.cam.w = Math.max(1, r.width);
     this.cam.h = Math.max(1, r.height);
@@ -299,7 +327,7 @@ export class MapView {
       this.drawnAt = now;
       this.groundDrawn = false;
       this.render(now, !moving);
-      if (this.groundDrawn && !this.calm) {
+      if (this.groundDrawn) {
         this.timing.push(start);
         this.painted.port2.postMessage(0);
       }
@@ -326,14 +354,22 @@ export class MapView {
 
   /** A frame that drew the ground afresh took `ms`: once there are enough of them, see whether to go calm. */
   private timedGround(ms: number): void {
-    if (this.calm) return;
+    if (this.groundWarmup > 0) {
+      this.groundWarmup--;
+      return;
+    }
     this.groundCosts.push(ms);
     if (this.groundCosts.length < CALM_SAMPLES) return;
     const median = [...this.groundCosts].sort((a, b) => a - b)[CALM_SAMPLES >> 1];
     this.groundCosts = [];
-    if (median > CALM_MS) {
+    if (!this.calm && median > CALM_MS) {
       this.calm = true;
+      document.documentElement.classList.add('calm');
       console.info(`Drawing the map takes ${median.toFixed(1)} ms a frame here: things that pulse will hold still.`);
+    } else if (this.calm && median < CALM_EXIT_MS) {
+      this.calm = false;
+      document.documentElement.classList.remove('calm');
+      if (this.pulsing()) this.pulseLater();
     }
   }
 
@@ -357,9 +393,21 @@ export class MapView {
     const moves = !!this.scene?.groundMoves?.();
     const kept = !this.groundStale && at === this.groundAt && !moves;
     if (onlyPulses && kept) {
-      // Everything else is as it was last frame: draw the frame again, but only where things pulse. A rectangle at a
-      // time: clipped to several at once, the canvas smooths the edges of what it draws a little differently.
-      for (const [x0, y0, x1, y1] of merged(this.pulses)) {
+      // Everything else is as it was last frame: draw the frame again, but only where things pulse. If more than
+      // two areas are pulsing at once (e.g. many Hub sightings), collapse them to one box so drawWorld only runs once.
+      const rects = merged(this.pulses);
+      const clips =
+        rects.length > 2
+          ? [
+              [
+                Math.min(...rects.map((r) => r[0])),
+                Math.min(...rects.map((r) => r[1])),
+                Math.max(...rects.map((r) => r[2])),
+                Math.max(...rects.map((r) => r[3])),
+              ] as [number, number, number, number],
+            ]
+          : rects;
+      for (const [x0, y0, x1, y1] of clips) {
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.beginPath();
@@ -479,16 +527,8 @@ export class MapView {
         ctx.strokeRect(x - r, y - r, 2 * r, 2 * r);
         continue;
       }
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.35);
-      g.addColorStop(0, 'rgba(18,14,12,0.97)');
-      g.addColorStop(0.55, 'rgba(40,32,28,0.93)');
-      g.addColorStop(0.72, withAlpha(tint, 0.55));
-      g.addColorStop(0.78, 'rgba(120,110,100,0.5)');
-      g.addColorStop(1, 'rgba(90,80,70,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, r * 1.35, 0, Math.PI * 2);
-      ctx.fill();
+      const rr = r * 1.35;
+      ctx.drawImage(craterSprite(tint), x - rr, y - rr, 2 * rr, 2 * rr);
     }
     ctx.globalAlpha = 1;
   }
@@ -524,9 +564,8 @@ export class MapView {
   // ------------------------------------------------------------ input
 
   private pointerInfo(e: MouseEvent): PointerInfo {
-    const r = this.canvas.getBoundingClientRect();
-    const sx = e.clientX - r.left;
-    const sy = e.clientY - r.top;
+    const sx = e.clientX - this.rectLeft;
+    const sy = e.clientY - this.rectTop;
     return { sx, sy, wx: this.cam.wx(sx), wy: this.cam.wy(sy), ev: e };
   }
 
@@ -555,11 +594,13 @@ export class MapView {
     const c = this.canvas;
     const pinchOf = () => {
       const [a, b] = [...this.touches.values()];
-      const r = c.getBoundingClientRect();
-      return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: (a.x + b.x) / 2 - r.left, my: (a.y + b.y) / 2 - r.top };
+      return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: (a.x + b.x) / 2 - this.rectLeft, my: (a.y + b.y) / 2 - this.rectTop };
     };
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('pointerdown', (e) => {
+      const r = c.getBoundingClientRect();
+      this.rectLeft = r.left;
+      this.rectTop = r.top;
       c.setPointerCapture(e.pointerId);
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touches.size === 2) {
@@ -585,6 +626,7 @@ export class MapView {
         this.requestRender(false);
         return;
       }
+      let panned = false;
       const d = this.drag;
       if (d) {
         const dx = e.clientX - d.x;
@@ -601,12 +643,13 @@ export class MapView {
           this.cam.y = d.cy - dy * this.cam.mpp;
           this.clampCamera();
           this.scene?.onViewChange?.();
+          panned = true;
         }
       }
       this.lastPointer = this.pointerInfo(e);
-      this.scene?.onHover?.(this.lastPointer);
-      // Dragging moves the camera, which redraws the ground anyway; hovering only changes what's on top.
-      this.requestRender(false);
+      const wantRender = this.scene?.onHover?.(this.lastPointer) !== false;
+      // Dragging moves the camera, which redraws the ground anyway; hovering only redraws if the scene cares.
+      if (panned || wantRender) this.requestRender(false);
     });
     const lift = (e: PointerEvent) => {
       this.touches.delete(e.pointerId);
@@ -644,8 +687,7 @@ export class MapView {
       // A finger "leaves" every time it lifts; keep what it last touched on show.
       if (e.pointerType === 'touch') return;
       this.lastPointer = null;
-      this.scene?.onHover?.(null);
-      this.requestRender(false);
+      if (this.scene?.onHover?.(null) !== false) this.requestRender(false);
     });
     c.addEventListener(
       'wheel',
