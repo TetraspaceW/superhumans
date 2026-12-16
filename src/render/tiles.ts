@@ -4,6 +4,7 @@
 
 import TileWorker from '../world/tileWorker?worker';
 import { REGION_HALF } from '../core/scale';
+import { PLAN_S } from '../world/city';
 import type { Camera } from './camera';
 
 const TILE = 128;
@@ -23,10 +24,13 @@ interface Req {
   k: number;
   tx: number;
   ty: number;
+  plans: boolean;
   pri: number;
 }
 
-const keyOf = (k: number, tx: number, ty: number) => `${k}/${tx}/${ty}`;
+const hasPlans = (k: number, plans: boolean) => plans && 2 ** k <= PLAN_S;
+const keyOf = (k: number, tx: number, ty: number, plans = false) =>
+  hasPlans(k, plans) ? `${k}/${tx}/${ty}/p` : `${k}/${tx}/${ty}`;
 
 export class TileManager {
   private cache = new Map<string, Entry>();
@@ -61,7 +65,7 @@ export class TileManager {
         for (let tx = lo; tx <= hi; tx++) {
           const key = keyOf(k, tx, ty);
           this.baseKeys.add(key);
-          this.baseQueue.push({ key, k, tx, ty, pri: 0 });
+          this.baseQueue.push({ key, k, tx, ty, plans: false, pri: 0 });
         }
       }
     }
@@ -87,9 +91,10 @@ export class TileManager {
    * 'low' looks all but the same (within a few levels of a colour) as the usual 'medium', and draws a third faster
    * without a GPU.
    */
-  draw(ctx: CanvasRenderingContext2D, cam: Camera, dpr: number, smooth: ImageSmoothingQuality = 'medium'): void {
+  draw(ctx: CanvasRenderingContext2D, cam: Camera, dpr: number, smooth: ImageSmoothingQuality = 'medium', plans = false): void {
     this.frame++;
     const k = this.levelFor(cam.mpp, dpr);
+    const p = hasPlans(k, plans);
     const span = TILE * 2 ** k;
     const { x0: tx0, x1: tx1, y0: ty0, y1: ty1 } = cam.tiles(span);
     const ctrX = cam.x / span - 0.5;
@@ -103,15 +108,15 @@ export class TileManager {
       for (let tx = tx0; tx <= tx1; tx++) {
         const X0 = Math.round(cam.sx(tx * span) * dpr);
         const X1 = Math.round(cam.sx((tx + 1) * span) * dpr);
-        const key = keyOf(k, tx, ty);
+        const key = keyOf(k, tx, ty, p);
         const e = this.cache.get(key);
         if (e) {
           e.used = this.frame;
           ctx.drawImage(e.bmp, X0, Y0, X1 - X0, Y1 - Y0);
           continue;
         }
-        if (!this.inflight.has(key)) wanted.push({ key, k, tx, ty, pri: (tx - ctrX) ** 2 + (ty - ctrY) ** 2 });
-        this.drawFallback(ctx, k, tx, ty, X0, Y0, X1 - X0, Y1 - Y0);
+        if (!this.inflight.has(key)) wanted.push({ key, k, tx, ty, plans: p, pri: (tx - ctrX) ** 2 + (ty - ctrY) ** 2 });
+        this.drawFallback(ctx, k, tx, ty, X0, Y0, X1 - X0, Y1 - Y0, p);
       }
     }
     wanted.sort((a, b) => a.pri - b.pri);
@@ -119,11 +124,11 @@ export class TileManager {
     this.pump();
   }
 
-  private drawFallback(ctx: CanvasRenderingContext2D, k: number, tx: number, ty: number, X: number, Y: number, W: number, H: number): void {
+  private drawFallback(ctx: CanvasRenderingContext2D, k: number, tx: number, ty: number, X: number, Y: number, W: number, H: number, plans: boolean): void {
     for (let j = 1; k + j <= MAX_K; j++) {
       const ptx = tx >> j;
       const pty = ty >> j;
-      const e = this.cache.get(keyOf(k + j, ptx, pty));
+      const e = this.cache.get(keyOf(k + j, ptx, pty, plans));
       if (!e) continue;
       e.used = this.frame;
       const sub = TILE / (1 << j);
@@ -140,7 +145,7 @@ export class TileManager {
       const w = this.idle.pop()!;
       this.inflight.add(req.key);
       const span = TILE * 2 ** req.k;
-      w.postMessage({ key: req.key, x0: req.tx * span, y0: req.ty * span, s: 2 ** req.k, size: TILE, seed: this.seed });
+      w.postMessage({ key: req.key, x0: req.tx * span, y0: req.ty * span, s: 2 ** req.k, size: TILE, seed: this.seed, plans: req.plans });
     }
   }
 

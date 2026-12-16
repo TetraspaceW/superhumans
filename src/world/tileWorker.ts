@@ -7,6 +7,7 @@ export interface TileJob {
   s: number;
   size: number;
   seed: number;
+  plans: boolean;
 }
 
 const ctx = self as unknown as {
@@ -18,12 +19,12 @@ let buf = new Uint8ClampedArray(0);
 let img: ImageData | null = null;
 
 ctx.onmessage = (e) => {
-  const { key, x0, y0, s, size, seed } = e.data;
+  const { key, x0, y0, s, size, seed, plans } = e.data;
   if (buf.length !== size * size * 4) {
     buf = new Uint8ClampedArray(size * size * 4);
     img = new ImageData(buf, size, size);
   }
-  renderTile(buf, x0, y0, s, size, seed);
+  renderTile(buf, x0, y0, s, size, seed, plans);
   void createImageBitmap(img!).then((bmp) => {
     ctx.postMessage({ key, bmp }, [bmp]);
   });

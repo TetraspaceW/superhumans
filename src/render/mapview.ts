@@ -39,6 +39,8 @@ export interface Scene {
    * craters, grid) is kept from one frame to the next until the camera moves or someone calls requestRender.
    */
   groundMoves?(): boolean;
+  /** Show what's inside buildings rather than their roofs once zoomed in close enough. */
+  showPlans?(): boolean;
 }
 
 interface CamAnim {
@@ -152,9 +154,9 @@ export class MapView {
     this.requestRender();
   }
 
-  /** Is the map in close enough to show what's inside buildings rather than their roofs? */
+  /** Is the map showing what's inside buildings rather than their roofs? */
   plans(): boolean {
-    return 2 ** this.tiles.levelFor(this.cam.mpp, this.dpr) <= PLAN_S;
+    return !!this.current?.showPlans?.() && 2 ** this.tiles.levelFor(this.cam.mpp, this.dpr) <= PLAN_S;
   }
 
   /**
@@ -408,7 +410,7 @@ export class MapView {
     ctx.fillStyle = '#15181d';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     // A machine slow enough to have stopped pulsing things is spared some of the cost of smoothing the terrain too.
-    this.tiles.draw(ctx, cam, this.dpr, this.calm ? 'low' : 'medium');
+    this.tiles.draw(ctx, cam, this.dpr, this.calm ? 'low' : 'medium', !!this.current?.showPlans?.());
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.scene?.drawGround?.(ctx, this, now);

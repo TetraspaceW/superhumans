@@ -113,11 +113,11 @@ function planColor(b: Building, x: number, y: number, s: number): RGB {
   return s <= 0.25 && (b.house ? Math.floor(y * 4) & 1 : (cx + cy) & 1) ? shade(c, 0.95) : c;
 }
 
-/** Roof, wall or door colour if (x, y) is inside a building (or its floor plan, close in), else null. */
-function buildingColor(x: number, y: number, seed: number, s: number, zone: Zone): RGB | null {
+/** Roof, wall or door colour if (x, y) is inside a building (or its floor plan, close in when `plans` is on), else null. */
+function buildingColor(x: number, y: number, seed: number, s: number, zone: Zone, plans = true): RGB | null {
   const b = buildingHit(buildingsInBlock(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed), x, y);
   if (!b) return null;
-  if (s <= PLAN_S) return planColor(b, x, y, s);
+  if (plans && s <= PLAN_S) return planColor(b, x, y, s);
   const roof = b.house ? HOUSE_ROOFS[b.roof % HOUSE_ROOFS.length] : ROOFS[b.roof % ROOFS.length];
   const edge = roofColor(b, roof, x, y, s);
   if (edge !== null) return edge;
@@ -214,8 +214,8 @@ const DEEP = 4; // so far below sea level that the water is at its darkest
 const SHELF = 0.08;
 
 /** Colour of the world at (x, y) sampled with footprint s metres. `facts` are things already known to hold there. */
-export function sampleColor(x: number, y: number, seed: number, s: number, facts = 0): RGB {
-  let c = baseColor(x, y, seed, s, facts);
+export function sampleColor(x: number, y: number, seed: number, s: number, facts = 0, plans = true): RGB {
+  let c = baseColor(x, y, seed, s, facts, plans);
   // Fine grain so flat areas don't look plastic.
   c = shade(c, 0.95 + 0.07 * hash2(Math.floor(x / s), Math.floor(y / s), seed + 77));
   if (Math.abs(x) > REGION_HALF || Math.abs(y) > REGION_HALF) c = mix(c, C.outside, 0.65);
@@ -229,14 +229,14 @@ export const PART_COLOR: readonly RGB[] = [-1, -1, C.wall, C.door, C.plaster];
 export const COVER_COLOR: readonly RGB[] = [-1, C.canopy, C.hedge, C.fence];
 
 /** Colour of the world at (x, y) before the grain, with `facts` already known to hold there. */
-export function baseColor(x: number, y: number, seed: number, s: number, facts = 0): RGB {
+export function baseColor(x: number, y: number, seed: number, s: number, facts = 0, plans = true): RGB {
   const zone = blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
   const major = majorRoadAt(x, y, zone, s);
   if (major === Road.Highway) return roadColor(major, x, y, s);
   // Buildings are sited on dry land, but draw them before water and sand anyway so the
   // map can never show ground where the rules have a wall.
   if (s <= 6 && zone !== Zone.Rural) {
-    const bc = buildingColor(x, y, seed, s, zone);
+    const bc = buildingColor(x, y, seed, s, zone, plans);
     if (bc !== null) return bc;
   }
   const e = facts & DRY ? Infinity : facts & DEEP ? -Infinity : elevation(x, y, seed, s);
@@ -309,7 +309,7 @@ function patchFacts(x: number, y: number, n: number, s: number, seed: number, sl
 }
 
 /** Fill an RGBA buffer for a square tile: `size` samples of `s` metres from (x0, y0). */
-export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number): void {
+export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number, plans = true): void {
   const slopes = { elevation: elevationSlope(s), river: riverSlope(s) };
   // Most of the map is nowhere near water: prove that a patch at a time, then the samples needn't check.
   for (let py = 0; py < size; py += PATCH) {
@@ -318,7 +318,7 @@ export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: nu
       const h = Math.min(PATCH, size - py);
       const facts = patchFacts(x0 + (px + 0.5) * s, y0 + (py + 0.5) * s, Math.max(w, h), s, seed, slopes, 0);
       if (settled(facts) || Math.max(w, h) <= SUBPATCH) {
-        renderPatch(buf, x0, y0, s, size, seed, px, py, w, h, facts);
+        renderPatch(buf, x0, y0, s, size, seed, px, py, w, h, facts, plans);
         continue;
       }
       for (let qy = py; qy < py + h; qy += SUBPATCH) {
@@ -326,7 +326,7 @@ export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: nu
           const qw = Math.min(SUBPATCH, px + w - qx);
           const qh = Math.min(SUBPATCH, py + h - qy);
           const sub = patchFacts(x0 + (qx + 0.5) * s, y0 + (qy + 0.5) * s, Math.max(qw, qh), s, seed, slopes, facts);
-          renderPatch(buf, x0, y0, s, size, seed, qx, qy, qw, qh, sub);
+          renderPatch(buf, x0, y0, s, size, seed, qx, qy, qw, qh, sub, plans);
         }
       }
     }
@@ -335,13 +335,13 @@ export function renderTile(buf: Uint8ClampedArray, x0: number, y0: number, s: nu
 
 function renderPatch(
   buf: Uint8ClampedArray, x0: number, y0: number, s: number, size: number, seed: number,
-  px0: number, py0: number, w: number, h: number, facts: number,
+  px0: number, py0: number, w: number, h: number, facts: number, plans: boolean,
 ): void {
   for (let py = py0; py < py0 + h; py++) {
     const y = y0 + (py + 0.5) * s;
     let i = (py * size + px0) * 4;
     for (let px = px0; px < px0 + w; px++) {
-      const c = sampleColor(x0 + (px + 0.5) * s, y, seed, s, facts);
+      const c = sampleColor(x0 + (px + 0.5) * s, y, seed, s, facts, plans);
       buf[i++] = (c >> 16) & 255;
       buf[i++] = (c >> 8) & 255;
       buf[i++] = c & 255;

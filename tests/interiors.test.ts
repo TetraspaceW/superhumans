@@ -124,6 +124,18 @@ describe('floor plans', () => {
       }
     }
   });
+
+  it('stay under their roofs when floor plans are off, however close in', () => {
+    for (const bd of buildings().slice(0, 60)) {
+      for (let y = bd.y0; y < bd.y1; y++) {
+        for (let x = bd.x0; x < bd.x1; x++) {
+          const roof = baseColor(x + 0.5, y + 0.5, SEED, 1);
+          expect(baseColor(x + 0.5, y + 0.5, SEED, PLAN_S, 0, false)).toBe(roof);
+          expect(baseColor(x + 0.5, y + 0.5, SEED, PLAN_S / 4, 0, false)).toBe(roof);
+        }
+      }
+    }
+  });
 });
 
 describe('clearing rooms', () => {

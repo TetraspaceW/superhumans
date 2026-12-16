@@ -120,6 +120,10 @@ export class BattleScreen implements Scene {
     return this.playback.animating() || fieldsMove(this.b.city.ground);
   }
 
+  showPlans(): boolean {
+    return true;
+  }
+
   onViewChange(): void {
     this.els.zoom.update();
     this.updateTip();
