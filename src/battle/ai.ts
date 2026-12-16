@@ -1,8 +1,9 @@
+import type { Power, PowerClass } from '../core/powers';
 import * as S from '../core/scale';
 import { FIELD_INFO, FIELD_OF } from './fields';
 import { findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type PathOpts } from './nav';
 import {
-  BLIND_MISS, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, doAction, dodgeAt, driveToward, empowerAmount, evasion, getOut, hardest,
+  BLIND_MISS, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, doAction, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut, hardest,
   hasVisual, inGlare, linkedToThinker, mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
   reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Approach, type Blip,
 } from './rules';
@@ -21,29 +22,84 @@ const VALIDATE = 8;
 /** How many validated plans are compared on post-action survival before picking the best. */
 const COMPARE_VALID = 4;
 
-function hitChance(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false): number {
-  const sa = unitStats(u);
-  const st = unitStats(t);
+// ------------------------------------------------------------------ fog-of-war intel helpers
+
+/** Whether `obs` has full intel on `t` (ally, analyzed, or unpowered bystander/vehicle). */
+const knowsAll = (obs: Unit, t: Unit): boolean =>
+  isAlly(obs, t) || t.analyzed || t.kind === 'civilian' || t.kind === 'vehicle';
+
+/** Powers of `t` legally known to `obs` (all effective powers for allies/analyzed units, otherwise only `t.known`). */
+function knownPowers(obs: Unit, t: Unit): Power[] {
+  const ps = effectivePowers(t);
+  return knowsAll(obs, t) ? ps : ps.filter((p) => t.known.has(p.id));
+}
+
+/** Whether `t` still has unrevealed powers (matches the `[?]` chip shown in the HUD). */
+const hasUnknownPowers = (obs: Unit, t: Unit): boolean =>
+  !knowsAll(obs, t) && t.kind !== 'turret' && effectivePowers(t).some((p) => !t.known.has(p.id));
+
+/** Highest known rating of class `cls` on `t` (0 if unrevealed). */
+function knownClassRating(obs: Unit, t: Unit, cls: PowerClass): number {
+  let best = 0;
+  for (const p of knownPowers(obs, t)) if (p.cls === cls && p.rating > best) best = p.rating;
+  return best;
+}
+
+/** Visible threat tier (`Threat N` shown in the HUD for every visible unit). */
+const visibleTier = (t: Unit): number => unitStats(t).maxRating;
+
+/** Known attack actions of `t` (all actions if `knowsAll`, otherwise only actions from known powers plus default Punch). */
+function knownAttacks(b: Battle, obs: Unit, t: Unit): ActionDef[] {
+  if (knowsAll(obs, t)) return actionsFor(b, t).filter(isAttack);
+  const kp = new Set(knownPowers(obs, t).map((p) => p.id));
+  return actionsFor(b, t).filter((a) => isAttack(a) && (!a.power || kp.has(a.power.id)));
+}
+
+/** Estimated movement of `t` using only intel legally available to `obs` (known powers + visible threat tier). */
+function knownMoveOf(obs: Unit, t: Unit): number {
+  if (t.kind === 'turret') return 0;
+  if (knowsAll(obs, t)) return unitStats(t).move;
+  let mover = 0;
+  let leap = 0;
+  for (const p of knownPowers(obs, t)) {
+    if (p.cls === 'Mover' && p.rating > mover) mover = p.rating;
+    if (!p.mundane && p.cls === 'Brute' && p.rating > leap) leap = p.rating;
+  }
+  const tier = visibleTier(t);
+  const para = t.kind === 'mook' ? 0 : tier;
+  let moveRating = Math.max(mover, leap - 2, para - 4, 0);
+  if (hasUnknownPowers(obs, t) && t.kind !== 'mook' && tier >= 2) {
+    // Unknown cape: assume moderate cape mobility without hallucinating Mover-level reach on high-tier capes.
+    moveRating = Math.max(moveRating, Math.max(1, tier - 3));
+  }
+  return S.moveRange(moveRating);
+}
+
+function hitChance(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false, obs: Unit = u): number {
+  const atkThinker = knowsAll(obs, u) ? unitStats(u).best.Thinker : knownClassRating(obs, u, 'Thinker');
+  const defDodge = knowsAll(obs, t)
+    ? unitStats(t).dodge
+    : Math.max(0.06 * knownClassRating(obs, t, 'Mover'), 0.03 * knownClassRating(obs, t, 'Thinker'));
   const el = a.element;
   // The closer in a shot is, the less chance there is of dodging it; and a moving vehicle is hard to hit.
   const frac = a.kind === 'ranged' ? gap(u, t) / a.range : 0.5;
-  let dodge = Math.max(0, Math.min(0.6, st.dodge - 0.03 * sa.best.Thinker));
+  let dodge = Math.max(0, Math.min(0.6, defDodge - 0.03 * atkThinker));
   if (a.kind === 'aoe') dodge *= 0.5;
   if (a.kind === 'ranged') dodge *= dodgeAt(frac);
   if (el === '天' || hasStatus(t, 'stun') || inGlare(b, t.x, t.y)) dodge = 0;
-  const evade = el === '天' ? 0 : evasion(t, a.kind, sa.best.Thinker, frac);
+  const evade = el === '天' ? 0 : evasion(t, a.kind, atkThinker, frac);
   const blind = assumeSeen || el === '天' || a.kind === 'aoe' || awarenessOf(b, u, t) === 'seen' ? 0 : BLIND_MISS;
   return (1 - dodge) * (1 - evade) * (1 - blind);
 }
 
-function expectedDamage(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false): number {
-  const sa = unitStats(u);
+function expectedDamage(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false, obs: Unit = u): number {
+  const atkCrit = knowsAll(obs, u) ? unitStats(u).crit : 0.04 * knownClassRating(obs, u, 'Thinker');
   const exposed = hasStatus(t, 'exposed');
-  const critMult = 1 + 0.75 * sa.crit;
+  const critMult = 1 + 0.75 * atkCrit;
   const exaltMult = a.element === '天' ? 1 + 0.5 * (a.proc ?? 0) : 1;
   const hit = S.damageFor(a.rating) * (a.mult ?? 1) * critMult * exaltMult * (exposed ? 1 + exposed.value : 1) * (u.hidden ? 2 : 1);
   // Against a vehicle, what counts is what gets through to its structure.
-  return structureHit(t, hit) * hitChance(b, u, t, a, assumeSeen);
+  return structureHit(t, hit) * hitChance(b, u, t, a, assumeSeen, obs);
 }
 
 /** Extra tactical value from an attack's elemental on-hit effect (Shock, Burn, Bulwark, Drain, Mire, Gust, Quake). */
@@ -54,14 +110,14 @@ function elementBonus(
   const el = a.element;
   const proc = a.proc ?? 0;
   if (!el || proc <= 0 || exp <= 0) return 0;
-  const ep = hitChance(b, u, t, a, assumeSeen) * proc;
+  const ep = hitChance(b, u, t, a, assumeSeen, u) * proc;
   if (ep <= 0) return 0;
   const hp = Math.max(1, hpOf(t));
   const survives = exp < hp;
   switch (el) {
     case '火':
       // Burn deals +50% of the hit over 2 turns if the target survives the initial blow.
-      return survives ? (hitValue(t, exp * (1 + 0.5 * ep), w, hp) - hitValue(t, exp, w, hp)) * worth(b, t) : 0;
+      return survives ? (hitValue(t, exp * (1 + 0.5 * ep), w, hp) - hitValue(t, exp, w, hp)) * worth(b, u, t) : 0;
     case '雷':
       // Shock denies the target's entire next action: huge against unstunned dangerous foes.
       return survives && t.kind !== 'vehicle' && !hasStatus(t, 'stun') ? ep * w * 3.0 : 0;
@@ -82,13 +138,14 @@ function elementBonus(
       // Gust knocks threats away and slams them into walls.
       return survives && t.kind !== 'vehicle' && gap(u, t) <= 12 ? ep * w * 0.7 : 0;
     case '地': {
-      // Quake splashes 30% damage to everyone nearby (careful with allies and civilians).
+      // Quake splashes 30% damage to everyone visible nearby (careful with allies and civilians).
       const r = Math.max(2, S.craterRadius(a.rating) * 3);
       let bonus = 0;
       for (const o of alive(b)) {
         if (o === u || o === t || reachDist(t, o) > r) continue;
+        if (!isAlly(u, o) && !visibleTo(b, u.team, o)) continue;
         const splashDmg = exp * 0.3 * ep;
-        const v = value(o, splashDmg) * worth(b, o);
+        const v = value(o, splashDmg) * worth(b, u, o);
         const ours = isAlly(u, o) || (o.team === NEUTRAL && u.team === 0);
         bonus += ours ? -2 * v - (splashDmg >= hpOf(o) ? 10 : 0) : o.team === NEUTRAL ? 0 : v;
       }
@@ -100,32 +157,56 @@ function elementBonus(
 }
 
 /** How much a target is worth hitting at all: empty vehicles and zero-firepower scouts (Recon drones) are low priority. */
-const worth = (b: Battle, t: Unit): number =>
-  t.kind === 'vehicle' ? (riders(b, t).length ? 1 : 0.15) : t.kind === 'minion' && firepower(b, t) === 0 ? 0.08 : 1;
+const worth = (b: Battle, obs: Unit, t: Unit): number =>
+  t.kind === 'vehicle'
+    ? (riders(b, t).length ? 1 : 0.15)
+    : t.kind === 'minion' && (t.name === 'Recon drone' || (knowsAll(obs, t) && firepower(b, obs, t) === 0))
+      ? 0.08
+      : 1;
 const emptyVehicle = (b: Battle, t?: Unit): boolean => t?.kind === 'vehicle' && !riders(b, t).length;
 
-/** How dangerous `t` is: a vehicle is as dangerous as whoever is riding in it. */
-const dangerOf = (b: Battle, t: Unit): number =>
-  t.kind === 'vehicle' ? Math.max(0, ...riders(b, t).map((r) => unitStats(r).maxRating)) : unitStats(t).maxRating;
+/** How dangerous `t` appears to `obs`: vehicles depend on known riders (or fallback tier if occupied & unanalyzed). */
+function dangerOf(b: Battle, obs: Unit, t: Unit): number {
+  if (t.kind !== 'vehicle') return visibleTier(t);
+  const rs = riders(b, t);
+  if (!rs.length) return 0;
+  return knowsAll(obs, t) || t.analyzed ? Math.max(0, ...rs.map((r) => visibleTier(r))) : Math.max(2, visibleTier(obs));
+}
 
 const isAttack = (a: ActionDef): boolean => a.kind === 'melee' || a.kind === 'ranged' || a.kind === 'aoe';
 const fodder = (t: Unit): boolean => t.kind === 'minion' || t.kind === 'turret';
 
-/** How hard `t` hits: the most damage any one of its attacks does. A vehicle hits as hard as whoever is in it. */
-function firepower(b: Battle, t: Unit): number {
-  if (t.kind === 'vehicle') return Math.max(0, ...riders(b, t).map((r) => firepower(b, r)));
+/** How hard `t` hits based only on powers legally known to `obs` (plus a tier-based estimate when unrevealed powers exist). */
+function firepower(b: Battle, obs: Unit, t: Unit): number {
+  if (t.kind === 'vehicle') {
+    const rs = riders(b, t);
+    if (!rs.length) return 0;
+    return knowsAll(obs, t) || t.analyzed
+      ? Math.max(0, ...rs.map((r) => firepower(b, obs, r)))
+      : S.damageFor(Math.max(2, visibleTier(obs))) * 0.8;
+  }
+  if (t.kind === 'turret') {
+    const r = visibleTier(t);
+    return r > 0 ? S.damageFor(r) * 0.8 : 0;
+  }
   let best = 0;
-  for (const a of actionsFor(b, t)) if (isAttack(a)) best = Math.max(best, S.damageFor(a.rating) * (a.mult ?? 1));
+  for (const a of knownAttacks(b, obs, t)) best = Math.max(best, S.damageFor(a.rating) * (a.mult ?? 1));
+  if (hasUnknownPowers(obs, t)) {
+    const tier = visibleTier(t);
+    if (tier > 0) best = Math.max(best, S.damageFor(tier) * 0.85);
+  }
   return best;
 }
 
 /**
- * How much harm `t` will go on doing until it's down: its own attacks, and its minions' and turrets', which go down
- * with it. Minions and turrets themselves count for less, since there are more where they came from.
+ * How much harm `t` will go on doing until it's down: its known/estimated attacks, plus any *visible* minions and
+ * turrets owned by it. Minions and turrets themselves count for less, since there are more where they came from.
  */
-function threatOf(b: Battle, t: Unit): number {
-  let sum = firepower(b, t);
-  for (const m of b.units) if (m.ownerId === t.id && !m.down) sum += firepower(b, m);
+function threatOf(b: Battle, obs: Unit, t: Unit): number {
+  let sum = firepower(b, obs, t);
+  for (const m of b.units) {
+    if (m.ownerId === t.id && !m.down && (isAlly(obs, m) || visibleTo(b, obs.team, m))) sum += firepower(b, obs, m);
+  }
   return fodder(t) ? sum * 0.6 : sum;
 }
 
@@ -134,8 +215,8 @@ function threatOf(b: Battle, t: Unit): number {
  * make anyone hit any softer, only putting them down does, so the hits that count are the ones that bring the
  * deadliest down soonest: damage is worth its share of the target's health times how much harm the target does.
  */
-function weigh(b: Battle, foes: Unit[]): Map<Unit, number> {
-  const threat = new Map(foes.map((t) => [t, threatOf(b, t)]));
+function weigh(b: Battle, obs: Unit, foes: Unit[]): Map<Unit, number> {
+  const threat = new Map(foes.map((t) => [t, threatOf(b, obs, t)]));
   const top = Math.max(0, ...threat.values());
   return new Map(foes.map((t) => [t, top > 0 ? 0.25 + (0.75 * threat.get(t)!) / top : 1]));
 }
@@ -199,7 +280,7 @@ function aoeCenters(
     out.push({ p: { x, y }, foe });
   };
   const targets = enemies.filter((c) => !emptyVehicle(b, c) && reach(a, c));
-  const friendlies = alive(b).filter((o) => o !== u && (isAlly(u, o) || (o.team === NEUTRAL && u.team === 0)));
+  const friendlies = alive(b).filter((o) => o !== u && (isAlly(u, o) || (o.team === NEUTRAL && u.team === 0 && visibleTo(b, u.team, o))));
   for (let i = 0; i < targets.length; i++) {
     const c = targets[i];
     add(c.x, c.y, c);
@@ -243,8 +324,8 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   if (u.acted) return null;
   const enemies = alive(b).filter((o) => goesAfter(b, u, o) && visibleTo(b, u.team, o));
   const allies = alive(b).filter((o) => isAlly(u, o));
-  const weights = weigh(b, enemies);
-  // Anyone else hit (a bystander, a teammate, someone out of sight) counts in full, less if they're fodder.
+  const weights = weigh(b, u, enemies);
+  // Anyone else hit (a bystander, a teammate) counts in full, less if they're fodder.
   const weight = (t: Unit) => weights.get(t) ?? (fodder(t) ? 0.6 : 1);
   const value = (t: Unit, exp: number) => hitValue(t, exp, weight(t));
   /** Attacks `o` could make this turn (if it has yet to act) or next. */
@@ -260,7 +341,26 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       if (linkedTo && !linkedToThinker(b, o, linkedTo)) continue;
       let best = 0;
       strikes(o, now, (a, move) => {
-        if (reachDist(o, t) - a.range <= move) best = Math.max(best, expectedDamage(b, o, t, a, !!linkedTo));
+        if (reachDist(o, t) - a.range <= move) best = Math.max(best, expectedDamage(b, o, t, a, !!linkedTo, u));
+      });
+      sum += best;
+    }
+    return sum;
+  };
+  /** What linked unacted allies could deal to an unknown target at `at` (for fog-legal Thinker blip analysis). */
+  const followUpPoint = (at: P, linkedTo: Unit): number => {
+    let sum = 0;
+    for (const o of allies) {
+      if (!linkedToThinker(b, o, linkedTo)) continue;
+      let best = 0;
+      strikes(o, true, (a, move) => {
+        const effRange = a.range + (a.kind === 'aoe' ? (a.radius ?? 0) : 0);
+        if (dist(o, at) - effRange <= move) {
+          const sa = unitStats(o);
+          const critMult = 1 + 0.75 * sa.crit;
+          const exaltMult = a.element === '天' ? 1 + 0.5 * (a.proc ?? 0) : 1;
+          best = Math.max(best, S.damageFor(a.rating) * (a.mult ?? 1) * critMult * exaltMult * (o.hidden ? 2 : 1));
+        }
       });
       sum += best;
     }
@@ -287,13 +387,13 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         for (const t of enemies) {
           if (reachDist(o, t) - (a.range + R) > move) continue;
           let sum = 0;
-          for (const e of enemies) if (reachDist(t, e) <= R) sum += value(e, expectedDamage(b, o, e, a, true)) * worth(b, e);
+          for (const e of enemies) if (reachDist(t, e) <= R) sum += value(e, expectedDamage(b, o, e, a, true, u)) * worth(b, u, e);
           best = Math.max(best, sum);
         }
         return;
       }
       for (const t of enemies) {
-        if (reachDist(o, t) - a.range <= move) best = Math.max(best, value(t, expectedDamage(b, o, t, a, true)));
+        if (reachDist(o, t) - a.range <= move) best = Math.max(best, value(t, expectedDamage(b, o, t, a, true, u)));
       }
     });
     return best;
@@ -326,7 +426,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
   /** Bonus for focusing a target that our squad can actually finish off this turn, and avoiding massive overkill when an ally can clean it up. */
   const focusBonus = (t: Unit, exp: number): number => {
     const hp = Math.max(1, hpOf(t));
-    const w = weight(t) * worth(b, t);
+    const w = weight(t) * worth(b, u, t);
     if (exp >= hp) {
       // Huge overkill when an unacted ally can already finish this target cleanly: let the lighter unit clean up.
       if (exp > hp * 2.2 && teamFollow(t) >= hp * 1.1) return -2.5 * w;
@@ -340,9 +440,9 @@ export function planFor(b: Battle, u: Unit): Plan | null {
 
   /** Score a single-target melee/ranged attack under `assumeSeen`. */
   const scoreSingle = (a: ActionDef, t: Unit, assumeSeen: boolean): { score: number; exp: number } => {
-    const exp = expectedDamage(b, u, t, a, assumeSeen);
+    const exp = expectedDamage(b, u, t, a, assumeSeen, u);
     const score =
-      value(t, exp) * worth(b, t) +
+      value(t, exp) * worth(b, u, t) +
       elementBonus(b, u, t, a, exp, weight(t), value, assumeSeen) +
       focusBonus(t, exp);
     return { score, exp };
@@ -374,8 +474,10 @@ export function planFor(b: Battle, u: Unit): Plan | null {
           let score = 0;
           for (const o of alive(b)) {
             if (o === u || reachDist(c, o) > R) continue;
-            const exp = expectedDamage(b, u, o, a);
-            const v = value(o, exp) * worth(b, o);
+            // Only score units legally known to exist (allies and visible non-allies).
+            if (!isAlly(u, o) && !visibleTo(b, u.team, o)) continue;
+            const exp = expectedDamage(b, u, o, a, false, u);
+            const v = value(o, exp) * worth(b, u, o);
             // Friendly fire is acceptable only when the payoff is much larger. Heroes count bystanders as their own;
             // villains don't care either way.
             const ours = isAlly(u, o) || (o.team === NEUTRAL && u.team === 0);
@@ -394,54 +496,74 @@ export function planFor(b: Battle, u: Unit): Plan | null {
         break;
       }
       case 'summon': {
-        // Combat minions are high-value force multipliers; non-attacking scouts (Recon drones) are only urgent when foes are unseen.
+        // Combat minions are high-value force multipliers; non-attacking scouts (Recon drones) are urgent when searching.
         const hasAttack = (a.power?.sub ?? []).some((s) => s.cls === 'Brute' || s.cls === 'Striker' || s.cls === 'Blaster' || s.cls === 'Shaker');
         if (hasAttack) {
           consider({ action: a, target: {}, score: 7.5 });
         } else {
-          const unseen = alive(b).some((o) => goesAfter(b, u, o) && !emptyVehicle(b, o) && !visibleTo(b, u.team, o));
-          consider({ action: a, target: {}, score: unseen ? 5.5 : 1.5 });
+          const hasVisibleFoe = enemies.some((e) => !emptyVehicle(b, e));
+          const hasUnseenContact = foesSensed(b, u).length > 0 || (u.team !== NEUTRAL && b.lastSeen[u.team].size > 0);
+          consider({ action: a, target: {}, score: !hasVisibleFoe || hasUnseenContact ? 5.5 : 1.5 });
         }
         break;
       }
       case 'turret': {
-        const foes = enemies.filter((e) => !emptyVehicle(b, e) && worth(b, e) > 0.2);
+        const foes = enemies.filter((e) => !emptyVehicle(b, e) && worth(b, u, e) > 0.2);
         const at = turretSpot(b, u, a, foes);
         if (at) {
           const tRange = S.blastRange(Math.max(1, a.rating - 1));
           const inRange = foes.some((e) => reachDist(at, e) <= tRange && lineOfFire(b.city, at, e, airborne(e)));
-          const close = foes.some((e) => reachDist(at, e) <= tRange + unitStats(e).move);
+          const close = foes.some((e) => reachDist(at, e) <= tRange + knownMoveOf(u, e));
           consider({ action: a, target: at, score: inRange ? 6.5 : close ? 4.5 : 1.8 });
         }
         break;
       }
       case 'analyze': {
-        // Anyone it pins down that its linked teammates can't already see is worth what their hits on them this turn are worth.
-        // Pure-recon scans with zero follow-up are capped below 1 so Thinkers advance before burning a turn scanning.
-        const pinned = (at: P): number => {
+        const sensedBlips = foesSensed(b, u);
+        const estHp = Math.max(1, S.hpFor(Math.max(2, visibleTier(u))));
+        // Fog-legal pinpointing: evaluate only visible 'heard' enemies and opaque Thinker blips (no peeking at unseen units).
+        const scoreBlip = (s: Blip): { follow: number; recon: number } => {
+          const at = middleOf(s);
+          const follow = followUpPoint(at, u);
+          if (follow > 0) {
+            const frac = Math.min(1, follow / estHp);
+            return { follow: (frac * 10 + (follow >= estHp ? 4 : 0)) * 0.7 + 0.5 * Math.min(3, s.people), recon: 0 };
+          }
+          return { follow: 0, recon: 0.15 * s.people };
+        };
+        const pinnedAt = (at: P): number => {
           let followSum = 0;
           let reconSum = 0;
-          for (const o of alive(b)) {
-            if (!goesAfter(b, u, o) || emptyVehicle(b, o) || awarenessOf(b, u, o) === 'seen' || dist(at, o) > pinpointRange(b, u, o)) continue;
+          for (const o of enemies) {
+            if (emptyVehicle(b, o) || awarenessOf(b, u, o) === 'seen' || dist(at, o) > pinpointRange(b, u, o)) continue;
             const follow = followUp(o, true, u);
             if (follow > 0) followSum += value(o, follow) + 0.5;
             else reconSum += 0.15;
           }
+          const basePin = S.signatureRange(Math.max(2, visibleTier(u)));
+          const pinR = Math.max(basePin, unitStats(u).vision * 0.15);
+          for (const s of sensedBlips) {
+            if (dist(at, middleOf(s)) > pinR + s.size * 0.5) continue;
+            const sb = scoreBlip(s);
+            followSum += sb.follow;
+            reconSum += sb.recon;
+          }
           return followSum + Math.min(0.75, reconSum);
         };
         for (const t of enemies) {
-          if (t.kind === 'vehicle' || worth(b, t) <= 0.2 || !reach(a, t)) continue;
-          // Worth what it adds to everyone else's hits on them while it lasts, and a little for what it tells us about capes.
+          if (t.kind === 'vehicle' || worth(b, u, t) <= 0.2 || !reach(a, t)) continue;
+          // Worth what it adds to everyone else's hits on them while it lasts, plus intel value on unanalyzed capes.
           const was = hasStatus(t, 'exposed')?.value ?? 0;
-          const infoBonus = t.analyzed || fodder(t) || t.kind === 'mook' ? 0 : 0.5;
-          const score = sharper(t, (1 + Math.max(was, analyzeBonus(a.rating))) / (1 + was)) + infoBonus + pinned(t);
+          const infoBonus = t.analyzed || fodder(t) || t.kind === 'mook' ? 0 : 0.85;
+          const score = sharper(t, (1 + Math.max(was, analyzeBonus(a.rating))) / (1 + was)) + infoBonus + pinnedAt(t);
           if (score > 0.2) consider({ action: a, target: { unit: t }, score });
         }
-        // Wherever a Thinker senses foes it can't see.
-        for (const s of foesSensed(b, u)) {
+        // Wherever a Thinker senses foes it can't see (opaque blips only).
+        for (const s of sensedBlips) {
           const at = middleOf(s);
           if (dist(u, at) - a.range > budget) continue;
-          const score = pinned(at);
+          const sb = scoreBlip(s);
+          const score = sb.follow + Math.min(0.75, sb.recon);
           if (score > 0.2) consider({ action: a, target: at, score });
         }
         break;
@@ -449,19 +571,29 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'suppress':
         for (const t of enemies) {
           if (!trumpAffected(t) || hasStatus(t, 'suppress') || !reach(a, t)) continue;
-          // It blunts their attacks (and their minions') on their next turn, and takes the toughness out of them for the others to hit.
-          const s: Status = { kind: 'suppress', turns: 2, value: suppressAmount(a.rating) };
-          const mins = b.units.filter((m) => m.ownerId === t.id && m.kind === 'minion' && !m.down && trumpAffected(m));
-          const before = threatOf(b, t);
-          for (const m of mins) m.statuses.push(s);
-          let after = 0;
+          // It blunts their attacks (and visible minions') on their next turn, and takes toughness out of known Brutes.
+          const amt = suppressAmount(a.rating);
+          const s: Status = { kind: 'suppress', turns: 2, value: amt };
+          const mins = b.units.filter((m) => m.ownerId === t.id && m.kind === 'minion' && !m.down && visibleTo(b, u.team, m) && trumpAffected(m));
+          let blunt: number;
           let hp = hpOf(t);
-          try {
-            [after, hp] = under(t, s, () => [threatOf(b, t), hpOf(t)]);
-          } finally {
-            for (const m of mins) m.statuses.pop();
+          if (knowsAll(u, t)) {
+            const before = threatOf(b, u, t);
+            for (const m of mins) m.statuses.push(s);
+            let after = 0;
+            try {
+              [after, hp] = under(t, s, () => [threatOf(b, u, t), hpOf(t)]);
+            } finally {
+              for (const m of mins) m.statuses.pop();
+            }
+            blunt = (1 - after / Math.max(1e-9, before)) * (hasStatus(t, 'stun') && !mins.length ? 0.35 : 1);
+          } else {
+            const r = Math.max(1, visibleTier(t));
+            blunt = (1 - S.damageFor(Math.max(1, r - amt)) / Math.max(1e-9, S.damageFor(r))) * (hasStatus(t, 'stun') && !mins.length ? 0.35 : 1);
+            // Only account for Brute HP reduction if Brute power is already known on `t`.
+            const knownBrute = knownClassRating(u, t, 'Brute');
+            if (knownBrute > 0) hp = t.health * S.hpFor(Math.max(2, knownBrute - amt));
           }
-          const blunt = (1 - after / Math.max(1e-9, before)) * (hasStatus(t, 'stun') && !mins.length ? 0.35 : 1);
           consider({ action: a, target: { unit: t }, score: 7 * weight(t) * blunt + sharper(t, 1, hp) });
         }
         break;
@@ -478,17 +610,31 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       case 'mimic':
         for (const t of enemies) {
           if (!trumpAffected(t) || !reach(a, t)) continue;
-          const src = mimicSource(t);
-          if (!src) continue;
-          // Don't waste a turn copying a power equal to or weaker than what we already mimic.
-          if (u.mimic && u.mimic.rating >= Math.min(src.rating, a.rating)) continue;
-          consider({ action: a, target: { unit: t }, score: 3 + Math.min(src.rating, a.rating) * 0.45 });
+          if (knowsAll(u, t)) {
+            const src = mimicSource(t);
+            if (!src) continue;
+            const r = Math.min(src.rating, a.rating);
+            if (u.mimic && u.mimic.rating >= r) continue;
+            consider({ action: a, target: { unit: t }, score: 3 + r * 0.45 });
+          } else {
+            // Fog-legal: prefer confirmed known non-Trump powers; otherwise estimate from visible threat tier.
+            const knownNonTrump = knownPowers(u, t).filter((p) => !p.mundane && !p.machine && p.cls !== 'Trump');
+            if (knownNonTrump.length) {
+              const bestR = Math.min(a.rating, Math.max(...knownNonTrump.map((p) => p.rating)));
+              if (u.mimic && u.mimic.rating >= bestR) continue;
+              consider({ action: a, target: { unit: t }, score: 3 + bestR * 0.45 });
+            } else if (hasUnknownPowers(u, t)) {
+              const estR = Math.min(a.rating, visibleTier(t));
+              if (estR < 1 || (u.mimic && u.mimic.rating >= estR)) continue;
+              consider({ action: a, target: { unit: t }, score: 2.5 + estR * 0.35 });
+            }
+          }
         }
         break;
       case 'vanish': {
-        // Don't waste an action hiding in glare or right under an enemy Thinker's pinpoint range.
+        // Don't waste an action hiding in glare or right under a *known* enemy Thinker's pinpoint range.
         // Keep vanish below a solid attack so Strangers don't throw away tempo vanishing every turn.
-        const pinpointed = enemies.some((e) => unitStats(e).best.Thinker > 0 && dist(u, e) <= pinpointRange(b, e, u));
+        const pinpointed = enemies.some((e) => knownClassRating(u, e, 'Thinker') > 0 && dist(u, e) <= pinpointRange(b, e, u));
         if (!inGlare(b, u.x, u.y) && !pinpointed) {
           consider({ action: a, target: {}, score: u.health < 0.5 ? 4.8 : 3.6 });
         }
@@ -606,20 +752,47 @@ function refineApproach(
   return at;
 }
 
-/** The squares where `u`'s side senses foes it can't see. */
+/** The opaque squares where `u`'s side senses people it can't see (never reads hidden `blip.ids`). */
 function foesSensed(b: Battle, u: Unit): Blip[] {
   if (u.team === NEUTRAL) return [];
-  return blips(b, u.team).filter((s) => s.ids.some((id) => {
-    const o = unitById(b, id);
-    return !!o && goesAfter(b, u, o) && !emptyVehicle(b, o);
-  }));
+  return blips(b, u.team).filter((s) => s.people > 0);
 }
 
 const middleOf = (s: Blip): P => ({ x: s.x + Math.floor(s.size / 2), y: s.y + Math.floor(s.size / 2) });
 
+/** Expanding fog-of-war patrol waypoints around `b.center` when no enemies are visible, blipped, or in `lastSeen`. */
+const SEARCH_RINGS = [120, 320, 750, 1_600, 3_200];
+const SEARCH_BEARINGS = 6;
+const searchStep = new WeakMap<Battle, [number, number]>();
+
+function searchWaypoint(b: Battle, u: Unit): P | null {
+  if (u.team === NEUTRAL) return null;
+  let steps = searchStep.get(b);
+  if (!steps) searchStep.set(b, (steps = [0, 0]));
+  const total = 1 + SEARCH_RINGS.length * SEARCH_BEARINGS;
+  const lim = S.REGION_HALF - 150;
+  const clampMap = (v: number) => Math.max(-lim, Math.min(lim, Math.round(v)));
+  const scale = Math.max(1, unitStats(u).vision / 600);
+  const pointFor = (idx: number): P => {
+    const k = idx % total;
+    if (k === 0) return { x: clampMap(b.center.x), y: clampMap(b.center.y) };
+    const ring = Math.floor((k - 1) / SEARCH_BEARINGS);
+    const bearing = (k - 1) % SEARCH_BEARINGS;
+    const ang = (2 * Math.PI * bearing) / SEARCH_BEARINGS + (u.team === 1 ? Math.PI : 0);
+    const r = SEARCH_RINGS[ring] * scale;
+    return { x: clampMap(b.center.x + Math.cos(ang) * r), y: clampMap(b.center.y + Math.sin(ang) * r) };
+  };
+  let wp = pointFor(steps[u.team]);
+  if (dist(u, wp) <= Math.max(25, Math.min(120, unitStats(u).vision * 0.15))) {
+    steps[u.team] = (steps[u.team] + 1) % total;
+    wp = pointFor(steps[u.team]);
+  }
+  return wp;
+}
+
 /**
  * Where the unit should head when it has nothing to do in range, whether an enemy is actually there, and whether
- * that's an aircraft up in the air, which can be shot over the rooftops.
+ * that's an aircraft up in the air, which can be shot over the rooftops. Strictly fog-of-war legal.
  */
 function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean; target?: Unit }) | null {
   const enemies = alive(b).filter((o) => goesAfter(b, u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
@@ -627,27 +800,29 @@ function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean;
     // At a turf war, once the heroes are close it's them the crews go for.
     const close = heroesClose(b, u) ? enemies.filter((o) => o.team !== u.team) : enemies;
     // Ignore zero-firepower scouts (Recon drones) when real foes are visible.
-    const real = close.filter((o) => worth(b, o) > 0.2);
+    const real = close.filter((o) => worth(b, u, o) > 0.2);
     const pool = real.length ? real : close;
-    const pull = (c: Unit) => (1 + dangerOf(b, c)) * (1.35 - 0.35 * c.health);
+    const pull = (c: Unit) => (1 + dangerOf(b, u, c)) * (1.35 - 0.35 * c.health);
     const t = pool.reduce((a, c) => (dist(u, c) / pull(c) < dist(u, a) / pull(a) ? c : a));
     return { x: t.x, y: t.y, visible: true, aloft: airborne(t), target: t };
   }
-  // Roughly where a Thinker senses them.
+  // Roughly where a Thinker senses people it can't see.
   const sensed = foesSensed(b, u).map(middleOf);
   if (sensed.length) return sensed.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Last known positions; once we're standing there and they're gone, forget them.
-  const memory = b.lastSeen[u.team as Team];
-  for (const [id, s] of memory) if (dist(u, s) <= 12) memory.delete(id);
-  const seen = [...memory.entries()].filter(([id]) => !emptyVehicle(b, unitById(b, id))).map(([, s]) => s);
-  if (seen.length) return seen.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
-  // Nobody in sight: head toward where the enemy came from.
-  const others = alive(b).filter((o) => goesAfter(b, u, o) && !emptyVehicle(b, o));
-  if (!others.length) return null;
-  return {
-    x: others.reduce((s, o) => s + o.x, 0) / others.length,
-    y: others.reduce((s, o) => s + o.y, 0) / others.length,
-  };
+  if (u.team !== NEUTRAL) {
+    const memory = b.lastSeen[u.team];
+    for (const [id, s] of memory) if (dist(u, s) <= 12) memory.delete(id);
+    const seen = [...memory.entries()]
+      .filter(([id]) => {
+        const o = unitById(b, id);
+        return !(o && visibleTo(b, u.team, o) && emptyVehicle(b, o));
+      })
+      .map(([, s]) => s);
+    if (seen.length) return seen.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
+  }
+  // Nobody in sight, sensed, or remembered: sweep from the battle center outward without peeking at unseen foes.
+  return searchWaypoint(b, u);
 }
 
 /**
@@ -746,9 +921,10 @@ interface Menace {
   hit: number;
 }
 
-/** Everyone in sight who could hurt `u` in their coming turn: not the stunned, nor anyone with other things on their mind. */
+/** Everyone in sight who could hurt `u` in their coming turn (using only intel legally known to `u`). */
 function menaces(b: Battle, u: Unit): Menace[] {
   const hp = Math.max(1, hpOf(u));
+  const ownDodge = Math.min(0.6, unitStats(u).dodge);
   const out: Menace[] = [];
   for (const e of alive(b)) {
     if (!goesAfter(b, e, u) || hasStatus(e, 'stun') || !visibleTo(b, u.team, e)) continue;
@@ -758,21 +934,56 @@ function menaces(b: Battle, u: Unit): Menace[] {
     let hasAoe = false;
     let aoeR = 0;
     let hit = 0;
-    // A vehicle strikes with whoever is riding in it, once they're out.
-    for (const r of e.kind === 'vehicle' ? riders(b, e) : [e]) {
-      for (const a of actionsFor(b, r)) {
-        if (!isAttack(a)) continue;
+    if (e.kind === 'vehicle') {
+      const rs = riders(b, e);
+      if (!rs.length) continue;
+      if (e.analyzed) {
+        for (const r of rs) {
+          for (const a of knownAttacks(b, u, r)) {
+            if (a.kind === 'aoe') {
+              hasAoe = true;
+              aoeR = Math.max(aoeR, a.radius ?? 1);
+            }
+            hit = Math.max(hit, expectedDamage(b, r, u, a, true, u) / hp);
+            const reach = a.range + (a.radius ?? 0);
+            if (reach > range) [range, ranged, sureHit] = [reach, a.kind === 'ranged', a.element === '天'];
+          }
+        }
+      } else {
+        const r = Math.max(2, visibleTier(u));
+        hit = (S.damageFor(r) * 0.8 * (1 - ownDodge)) / hp;
+        range = 1;
+      }
+    } else if (e.kind === 'turret') {
+      const r = visibleTier(e);
+      if (r > 0) {
+        range = S.blastRange(r);
+        ranged = true;
+        hit = (S.damageFor(r) * 0.8 * (1 - ownDodge)) / hp;
+      }
+    } else {
+      for (const a of knownAttacks(b, u, e)) {
         if (a.kind === 'aoe') {
           hasAoe = true;
           aoeR = Math.max(aoeR, a.radius ?? 1);
         }
         // Assume foes step out to get direct sight on their own turn instead of discounting by blind-fire miss.
-        hit = Math.max(hit, expectedDamage(b, r, u, a, true) / hp);
+        hit = Math.max(hit, expectedDamage(b, e, u, a, true, u) / hp);
         const reach = a.range + (a.radius ?? 0);
         if (reach > range) [range, ranged, sureHit] = [reach, a.kind === 'ranged', a.element === '天'];
       }
+      if (hasUnknownPowers(u, e)) {
+        const tier = visibleTier(e);
+        if (tier > 0) {
+          hit = Math.max(hit, (S.damageFor(tier) * 0.85 * (1 - ownDodge)) / hp);
+          range = Math.max(range, 1);
+        }
+      }
     }
-    if (hit > 0) out.push({ foe: e, move: unitStats(e).move * (hasStatus(e, 'mire') ? 0.25 : 1), range, ranged, sureHit, hasAoe, aoeR, hit });
+    if (hit > 0) {
+      const mv = (e.kind === 'vehicle' ? unitStats(e).move : knownMoveOf(u, e)) * (hasStatus(e, 'mire') ? 0.25 : 1);
+      out.push({ foe: e, move: mv, range, ranged, sureHit, hasAoe, aoeR, hit });
+    }
   }
   return out;
 }

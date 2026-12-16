@@ -96,11 +96,12 @@ describe('the AI', () => {
     const [v] = vehicles(b);
     const [spark] = riders(b, v);
     const goon = b.units.find((u) => u.team === 1)!;
-    // Park the empty jet right near the enemy while the hero is out of sight in the opposite direction.
+    // Park the empty jet right near the enemy while the hero was last seen out of sight in the opposite direction.
     spark.aboard = undefined;
     place(b, goon, v, 35, 0);
     place(b, spark, goon, 1_200, 0);
     updateSightings(b);
+    b.lastSeen[1].set(spark.id, { x: spark.x, y: spark.y, turn: b.turn });
     expect(visibleTo(b, 1, v)).toBe(true);
     expect(visibleTo(b, 1, spark)).toBe(false);
     endTurn(b);
@@ -112,13 +113,17 @@ describe('the AI', () => {
     expect(dist(goon, v)).toBeGreaterThan(beforeJet);
   });
 
-  it('values Heaven sure-hit against high-dodge Movers and Shock against unstunned threats', () => {
+  it('values Heaven sure-hit against known high-dodge Movers and Shock against unstunned threats', () => {
     const b = battle(
       [person('Versatile', [['Blaster', 4, '天'], ['Blaster', 4, '山']])],
       [person('Zip', [['Mover', 8, '風']])],
     );
     const [vers, zip] = b.units;
     place(b, zip, vers, 35, 0);
+    // Before analyzing Zip, Versatile respects fog of war and doesn't know Zip's hidden Mover dodge.
+    expect(planFor(b, vers)?.action?.element).toBe('山');
+    // Once analyzed (or Mover is known), Versatile switches to Heaven sure-hit.
+    zip.analyzed = true;
     expect(planFor(b, vers)?.action?.element).toBe('天');
 
     const b2 = battle(
@@ -286,5 +291,29 @@ describe('the AI', () => {
     const plan = planFor(b, seer);
     // Pure-recon Analyze must stay below 1.0 so tryAct advances first before scanning.
     if (plan?.action?.kind === 'analyze') expect(plan.score).toBeLessThan(1);
+  });
+
+  it('respects fog of war for hidden Thinker powers and unseen enemy positions', () => {
+    // 1. Stranger does not peek at an unanalyzed enemy's hidden Thinker rating when deciding whether to vanish.
+    const b = battle([person('Ghost', [['Stranger', 4, '地']])], [person('Watcher', [['Thinker', 6, '山']])]);
+    const [ghost, watcher] = b.units;
+    place(b, watcher, ghost, 40, 0);
+    updateSightings(b);
+    expect(planFor(b, ghost)?.action?.kind).toBe('vanish');
+    // Once Watcher is analyzed, Ghost knows Watcher can pinpoint it and skips wasting a turn vanishing.
+    watcher.analyzed = true;
+    expect(planFor(b, ghost)?.action?.kind).not.toBe('vanish');
+
+    // 2. Without visibility, blips, or lastSeen, a unit sweeps toward battle center instead of cheating toward unseen foes.
+    const b2 = battle([person('Scout', [['Striker', 3, '山']])], [person('Hidden', [['Brute', 3, '山']])]);
+    const [scout, hidden] = b2.units;
+    place(b2, scout, b2.center, -100, 0);
+    place(b2, hidden, b2.center, -1_500, 0); // far west of Scout, opposite direction from center!
+    b2.lastSeen[0].clear();
+    updateSightings(b2);
+    expect(visibleTo(b2, 0, hidden)).toBe(false);
+    const beforeCenter = dist(scout, b2.center);
+    runUnit(b2, scout);
+    expect(dist(scout, b2.center)).toBeLessThan(beforeCenter);
   });
 });

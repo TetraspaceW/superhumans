@@ -3,3 +3,4 @@ dist
 *.png
 .git-sha1
 .claude
+.env
