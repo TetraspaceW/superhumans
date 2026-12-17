@@ -141,6 +141,9 @@ const IN_THE_WAY: [string, number][] = [
   ['.modal', 0.05],
 ];
 
+/** A screen narrow enough for the phone layout in styles.css. */
+const phone = (): boolean => matchMedia('(max-width: 700px)').matches;
+
 /** What the tutorial dims when it won't let you click it. */
 const LOCKABLE = 'button, select, .srow, .pick, .news-row';
 /** What it stops when it's not on something you may click. */
@@ -168,6 +171,8 @@ class Coach {
   /** Called once a frame, at most, when anything on screen has changed. */
   private changed: () => void;
   private folded = false;
+  /** Folded by touching the map rather than by its button. */
+  private autoFolded = false;
   private last: Card | null = null;
   /** Which corner it's in: bottom-left, bottom-right, top-right, top-left. */
   private corner = 0;
@@ -189,9 +194,12 @@ class Coach {
     this.observer.observe(document.body, { childList: true, subtree: true });
     addEventListener('resize', this.watch);
     document.addEventListener('scroll', this.watch, true);
+    addEventListener('pointerdown', this.foldOnMap, true);
   }
 
   show(card: Card): void {
+    // A new step opens up again if a phone folded the last one away (see foldOnMap).
+    if (this.autoFolded && card.title !== this.last?.title) this.setFolded(false);
     this.last = card;
     // Everything the step asks for is done: it's time to move on, whether it's folded or not.
     const complete = !!card.checks?.length && card.checks.every(([, done]) => done);
@@ -267,12 +275,26 @@ class Coach {
   }
 
   private fold(): void {
-    this.folded = !this.folded;
-    this.el.classList.toggle('folded', this.folded);
+    this.setFolded(!this.folded);
     if (this.last) this.show(this.last);
   }
 
+  private setFolded(folded: boolean): void {
+    this.folded = folded;
+    this.autoFolded = false;
+    this.el.classList.toggle('folded', folded);
+  }
+
+  /** On a phone the open coach covers most of the map: touching the map folds it out of the way. */
+  private foldOnMap = (e: PointerEvent) => {
+    if (this.folded || this.el.hidden || !phone() || (e.target as Element).id !== 'map') return;
+    this.setFolded(true);
+    this.autoFolded = true;
+    if (this.last) this.show(this.last);
+  };
+
   destroy(): void {
+    removeEventListener('pointerdown', this.foldOnMap, true);
     this.observer.disconnect();
     removeEventListener('resize', this.watch);
     document.removeEventListener('scroll', this.watch, true);

@@ -11,7 +11,8 @@
 // squad with no Thinker sees into the bank's rooms one at a time: stepping in, and through a breach), camera (Region
 // from street level at HQ, and the camera getting back from a NaN, with and without a flight under way), turf (two
 // neighbouring gangs caught fighting a turf war, each crew's panel, played out on Auto).
-// URL=... points it at another dev server (e.g. one running from a worktree).
+// URL=... points it at another dev server (e.g. one running from a worktree). MOBILE=1 plays it on a phone-sized
+// touchscreen instead (412 × 730, as a phone browser leaves it), or MOBILE=340x600 on one that size.
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -20,11 +21,16 @@ const out = process.argv[3] ?? `/tmp/sh-shots/${scenario}`;
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function phone(size) {
+  const [width, height] = size.split('x').map(Number);
+  return height ? { width, height } : { width: 412, height: 730 };
+}
+
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
   headless: true,
-  args: ['--window-size=1600,900', '--no-first-run'],
-  defaultViewport: { width: 1600, height: 900 },
+  args: ['--window-size=1600,900', '--no-first-run', '--no-sandbox'],
+  defaultViewport: process.env.MOBILE ? { ...phone(process.env.MOBILE), isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : { width: 1600, height: 900 },
 });
 const page = await browser.newPage();
 page.on('console', (m) => {
@@ -1129,6 +1135,13 @@ if (scenario === 'tutorial') {
   await press('deploy', 5000);
   console.log(`--- battle\n${await coach()}`);
   await shot('battle-drive');
+  if (process.env.MOBILE) {
+    // On a phone, touching the map folds the coach out of the way, and the next step opens it again.
+    await page.touchscreen.tap(30, Math.round(page.viewport().height * 0.6));
+    await sleep(600);
+    console.log('coach after touching the map:', await page.evaluate(() => document.querySelector('.coach').classList.contains('folded') ? 'folded' : '!! still open'));
+    await shot('battle-coach-folded');
+  }
   await page.evaluate(() => (window.__sh.view.speed = 4));
   const idle = async () => {
     for (let i = 0; i < 400; i++) {
