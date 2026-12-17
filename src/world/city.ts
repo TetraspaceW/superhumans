@@ -6,14 +6,20 @@ import { hash2, makeRng, type Rng } from '../core/rng';
 import { fbm, fbmSlope, gridDist } from './noise';
 import {
   BEACH_MARGIN, BLOCK, District, FIELD, HEDGEROW, HIGHWAY_BRIDGE_MIN, RING_ROAD, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
-  Zone, arterialDistX, arterialDistY, bigPark, classifyZoneAndDistrict, curvedRoadMargin, elevation, elevationSlope,
-  fieldEdge, fieldInfo, isArterialEdgeX, isArterialEdgeY, majorRoadAt, riverSlope, riverValue,
+  Zone, arterialDistX, arterialDistY, bigPark, classifyZoneAndDistrict, elevation, elevationSlope,
+  fieldEdge, fieldInfo, isArterialEdgeX, isArterialEdgeY, riverSlope, riverValue,
 } from './geography';
+import {
+  HW_BARRIER, HW_LANES, HW_MEDIAN, HW_PAVED, Hw, ROADSIDE, SERVICE_GRASS, SERVICE_ROAD, curvedRoadMargin, highwayAt, hw,
+  hwPaved, majorRoadAt, motorwayCloverleaves, motorwayJunctions, nearSlipRoad, otherRoadAt,
+} from './highways';
 
 export {
   BEACH_MARGIN, BLOCK, District, FIELD, HEDGEROW, HIGHWAY_BRIDGE_MIN, RING_ROAD, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
   Zone, arterialDistX, arterialDistY, bigPark, curvedRoadMargin, elevation, elevationSlope, fieldEdge, fieldInfo,
-  isArterialEdgeX, isArterialEdgeY, majorRoadAt, riverSlope, riverValue,
+  isArterialEdgeX, isArterialEdgeY, majorRoadAt, otherRoadAt, riverSlope, riverValue,
+  HW_BARRIER, HW_LANES, HW_MEDIAN, HW_PAVED, Hw, ROADSIDE, SERVICE_GRASS, SERVICE_ROAD, hw, hwPaved, motorwayCloverleaves,
+  motorwayJunctions,
 };
 
 // ------------------------------------------------------------------ block caches
@@ -243,6 +249,11 @@ export interface BlockInfo {
   /** Parking bays inside paved blocks (world coords) for close-up markings. */
   parking: Rect[];
   yard?: YardLayout;
+  /**
+   * In a block a motorway or another curved road cuts across, the rectangle (world coords) it was laid out on, the
+   * largest clear of the road. The rest of the interior is planted or, in a paved block, a car park.
+   */
+  lay?: Rect;
 }
 
 export const CORE_IN = 9;
@@ -333,7 +344,12 @@ export function isPaved(x: number, y: number, seed: number): boolean {
   const bx = Math.floor(px / BLOCK);
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
-  if (majorRoadAt(px, py, zone, 1, seed) !== Road.None) return true;
+  const clear = blockNoCurvedRoad(bx, by, seed);
+  if (!clear) {
+    const part = corridorAt(px, py, seed);
+    if (part !== Hw.None) return hwPaved(part);
+  }
+  if (otherRoadAt(px, py, zone, 1, seed, clear) !== Road.None) return true;
   const info = blockInfo(bx, by, seed);
   if (info.style === 'rural') return false;
   if (info.style === 'ruralFarm') return inRects(info.paved, px, py);
@@ -341,6 +357,7 @@ export function isPaved(x: number, y: number, seed: number): boolean {
   const lx = px - bx * BLOCK;
   const ly = py - by * BLOCK;
   if (lx < info.inX0 || lx >= info.inX1 || ly < info.inY0 || ly >= info.inY1) return true;
+  if (info.lay && PLANTED.has(info.style) && rectGap(info.lay, px, py) > 0) return inRects(info.paved, px, py);
   if (info.style === 'hq' || info.style === 'paved' || info.style === 'plaza' || info.style === 'suburbRetail') {
     return !inRects(info.green, px, py);
   }
@@ -360,7 +377,12 @@ export function onStreet(x: number, y: number, seed: number): boolean {
   const bx = Math.floor(px / BLOCK);
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
-  if (majorRoadAt(px, py, zone, 1, seed) !== Road.None) return true;
+  const clear = blockNoCurvedRoad(bx, by, seed);
+  if (!clear) {
+    const part = corridorAt(px, py, seed);
+    if (part !== Hw.None) return hwPaved(part) && part !== Hw.Foot;
+  }
+  if (otherRoadAt(px, py, zone, 1, seed, clear) !== Road.None) return true;
   if (zone === Zone.Rural || parkBlock(bx, by, zone, seed)) return false;
   const edge = zone === Zone.Core ? CORE_IN : SUBURB_IN;
   const lx = px - bx * BLOCK;
@@ -370,23 +392,96 @@ export function onStreet(x: number, y: number, seed: number): boolean {
 
 // ------------------------------------------------------------------ site validation
 
-/** Check that a building footprint is clear of curved highways/radials/rings, sea, beach, and rivers. */
+/**
+ * Is rect `[x0,x1)×[y0,y1)` at least `pad` metres clear of every curved road, and outside every motorway
+ * corridor's fence? Curved roads and corridors are tens of metres wide, so its edges and middle are enough to look at.
+ */
+function rectClearOfCurved(r: Rect, zone: Zone, seed: number, pad: number): boolean {
+  const stepX = Math.max(1, Math.min(8, Math.floor((r.x1 - r.x0) / 2)));
+  const stepY = Math.max(1, Math.min(8, Math.floor((r.y1 - r.y0) / 2)));
+  for (let x = r.x0; x <= r.x1; x += stepX) {
+    if (curvedRoadMargin(x, r.y0, zone, seed) < pad || curvedRoadMargin(x, r.y1, zone, seed) < pad) return false;
+  }
+  if (curvedRoadMargin(r.x1, r.y0, zone, seed) < pad || curvedRoadMargin(r.x1, r.y1, zone, seed) < pad) return false;
+  for (let y = r.y0 + stepY; y < r.y1; y += stepY) {
+    if (curvedRoadMargin(r.x0, y, zone, seed) < pad || curvedRoadMargin(r.x1, y, zone, seed) < pad) return false;
+  }
+  return curvedRoadMargin((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, zone, seed) >= pad;
+}
+
+/** Spacing (metres) of the lattice `clearRect` looks for clear land on. */
+const LAY_STEP = 4;
+/** Neither side of the rectangle a cut block is laid out on is ever shorter than this; with less, it isn't built on. */
+const LAY_MIN = 24;
+
+/**
+ * The largest rectangle of block interior `[ix0,ix1)×[iy0,iy1)` (world coords, whole metres) at least `pad` metres
+ * clear of every curved road and motorway, the service roads alongside included. Null if all of it is clear; an
+ * empty rectangle if no part at least `LAY_MIN` each way is.
+ */
+function clearRect(ix0: number, iy0: number, ix1: number, iy1: number, zone: Zone, seed: number, pad: number): Rect | null {
+  const m = (x: number, y: number) => curvedRoadMargin(x, y, zone, seed);
+  // The margin changes no faster than distance does, so samples LAY_STEP apart along the edges are enough to show
+  // the road misses the block, and the corners of a lattice cell to show it misses the cell.
+  let clear = true;
+  for (let x = ix0; x <= ix1 && clear; x += LAY_STEP) clear = m(x, iy0) >= pad + LAY_STEP / 2 && m(x, iy1) >= pad + LAY_STEP / 2;
+  for (let y = iy0; y <= iy1 && clear; y += LAY_STEP) clear = m(ix0, y) >= pad + LAY_STEP / 2 && m(ix1, y) >= pad + LAY_STEP / 2;
+  if (clear && m(ix1, iy1) >= pad + LAY_STEP / 2) return null;
+
+  const nx = Math.ceil((ix1 - ix0) / LAY_STEP);
+  const ny = Math.ceil((iy1 - iy0) / LAY_STEP);
+  const xs = Array.from({ length: nx + 1 }, (_, i) => Math.min(ix1, ix0 + i * LAY_STEP));
+  const ys = Array.from({ length: ny + 1 }, (_, j) => Math.min(iy1, iy0 + j * LAY_STEP));
+  const need = pad + LAY_STEP * Math.SQRT1_2;
+  const ok: boolean[] = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) ok.push(m(xs[i], ys[j]) >= need);
+  // blocked[j][i]: lattice cells in row j to the left of column i that the road reaches.
+  const blocked: number[][] = [];
+  for (let j = 0; j < ny; j++) {
+    const row = [0];
+    for (let i = 0; i < nx; i++) {
+      const c = ok[j * (nx + 1) + i] && ok[j * (nx + 1) + i + 1] && ok[(j + 1) * (nx + 1) + i] && ok[(j + 1) * (nx + 1) + i + 1];
+      row.push(row[i] + (c ? 0 : 1));
+    }
+    blocked.push(row);
+  }
+  let best: Rect = { x0: ix0, y0: iy0, x1: ix0, y1: iy0 };
+  let bestArea = 0;
+  for (let c0 = 0; c0 < nx; c0++) {
+    for (let c1 = c0 + 1; c1 <= nx; c1++) {
+      const w = xs[c1] - xs[c0];
+      if (w < LAY_MIN) continue;
+      let r0 = 0;
+      for (let j = 0; j <= ny; j++) {
+        if (j < ny && blocked[j][c1] === blocked[j][c0]) continue;
+        const h = ys[j] - ys[r0];
+        if (h >= LAY_MIN && w * h > bestArea) {
+          bestArea = w * h;
+          best = { x0: xs[c0], y0: ys[r0], x1: xs[c1], y1: ys[j] };
+        }
+        r0 = j + 1;
+      }
+    }
+  }
+  if (!bestArea) return best;
+  // Then out to the road, a metre at a time, wherever a side stopped short of the interior's edge.
+  const edgeClear = (x0: number, y0: number, x1: number, y1: number): boolean => {
+    const n = Math.max(1, Math.ceil(Math.max(x1 - x0, y1 - y0) / 2));
+    for (let k = 0; k <= n; k++) if (m(x0 + ((x1 - x0) * k) / n, y0 + ((y1 - y0) * k) / n) < pad + 1) return false;
+    return true;
+  };
+  for (let k = 0; k < LAY_STEP - 1 && best.y0 > iy0 && edgeClear(best.x0, best.y0 - 1, best.x1, best.y0 - 1); k++) best.y0--;
+  for (let k = 0; k < LAY_STEP - 1 && best.y1 < iy1 && edgeClear(best.x0, best.y1 + 1, best.x1, best.y1 + 1); k++) best.y1++;
+  for (let k = 0; k < LAY_STEP - 1 && best.x0 > ix0 && edgeClear(best.x0 - 1, best.y0, best.x0 - 1, best.y1); k++) best.x0--;
+  for (let k = 0; k < LAY_STEP - 1 && best.x1 < ix1 && edgeClear(best.x1 + 1, best.y0, best.x1 + 1, best.y1); k++) best.x1++;
+  return best;
+}
+
+/** Check that a building footprint is clear of curved roads and motorway corridors, sea, beach, and rivers. */
 function clearOfRoadsAndWater(
   b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean, clearCurved: boolean,
 ): boolean {
-  if (!clearCurved) {
-    const pad = 4;
-    const stepX = Math.max(1, Math.min(8, Math.floor((b.x1 - b.x0) / 2)));
-    const stepY = Math.max(1, Math.min(8, Math.floor((b.y1 - b.y0) / 2)));
-    for (let x = b.x0; x <= b.x1; x += stepX) {
-      if (curvedRoadMargin(x, b.y0, zone, seed) < pad || curvedRoadMargin(x, b.y1, zone, seed) < pad) return false;
-    }
-    if (curvedRoadMargin(b.x1, b.y0, zone, seed) < pad || curvedRoadMargin(b.x1, b.y1, zone, seed) < pad) return false;
-    for (let y = b.y0 + stepY; y < b.y1; y += stepY) {
-      if (curvedRoadMargin(b.x0, y, zone, seed) < pad || curvedRoadMargin(b.x1, y, zone, seed) < pad) return false;
-    }
-    if (curvedRoadMargin((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, zone, seed) < pad) return false;
-  }
+  if (!clearCurved && !rectClearOfCurved(b, zone, seed, 4)) return false;
   return (drySea && dryRiver) || siteIsDry(b, zone, seed, drySea, dryRiver);
 }
 
@@ -562,7 +657,50 @@ function splitParcels(
 
 // ------------------------------------------------------------------ block generators
 
+/** Block styles whose `paved` rects are paths, driveways, lanes and yards across grass. */
+const GRASSY: ReadonlySet<BlockStyle> = new Set<BlockStyle>(['ruralFarm', 'pocketPark', 'suburbPark', 'estate', 'suburbClose']);
+
 function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
+  const info = layoutBlock(bx, by, seed);
+  // A cut block where nothing fitted after all is planted or, if paved, a car park.
+  if (info.lay && !info.buildings.length && info.style !== 'suburbPark') {
+    const ox = bx * BLOCK;
+    const oy = by * BLOCK;
+    info.paved = [];
+    info.green = [];
+    info.parking = [];
+    info.yard = undefined;
+    info.lay = undefined;
+    if (info.zone === Zone.Core || info.style === 'paved' || info.style === 'suburbRetail') {
+      info.style = 'paved';
+      info.parking.push({ x0: ox + info.inX0, y0: oy + info.inY0, x1: ox + info.inX1, y1: oy + info.inY1 });
+    } else {
+      info.style = 'suburbPark';
+    }
+  }
+  // In a paved block a road cuts across, the strips left either side of where it's laid out are car parks.
+  const lay = info.lay;
+  if (lay && (info.style === 'paved' || info.style === 'suburbRetail')) {
+    const ox = bx * BLOCK;
+    const oy = by * BLOCK;
+    const [x0, y0, x1, y1] = [ox + info.inX0, oy + info.inY0, ox + info.inX1, oy + info.inY1];
+    for (const r of [
+      { x0, y0, x1, y1: lay.y0 - 2 },
+      { x0, y0: lay.y1 + 2, x1, y1 },
+      { x0, y0: lay.y0, x1: lay.x0 - 2, y1: lay.y1 },
+      { x0: lay.x1 + 2, y0: lay.y0, x1, y1: lay.y1 },
+    ]) {
+      if (r.x1 - r.x0 >= 8 && r.y1 - r.y0 >= 8) info.parking.push(r);
+    }
+  }
+  // Paths, driveways, lanes and farmyards stop short of curved roads and motorway fences rather than running under them.
+  if (info.paved.length && GRASSY.has(info.style) && !blockNoCurvedRoad(bx, by, seed)) {
+    info.paved = info.paved.filter((r) => rectClearOfCurved(r, info.zone, seed, 0.5));
+  }
+  return info;
+}
+
+function layoutBlock(bx: number, by: number, seed: number): BlockInfo {
   const zone = blockZone(bx, by, seed);
   const district = blockDistrict(bx, by, seed);
   const ox = bx * BLOCK;
@@ -570,10 +708,11 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
   const baseIn = zone === Zone.Core ? CORE_IN : SUBURB_IN;
   // Road-aware buildable inset: if a block edge borders a local High Street arterial, inset cleanly past its sidewalk.
   const artIn = 15;
-  const inX0 = zone !== Zone.Rural && isArterialEdgeX(bx, seed) ? artIn : baseIn;
-  const inX1 = BLOCK - (zone !== Zone.Rural && isArterialEdgeX(bx + 1, seed) ? artIn : baseIn);
-  const inY0 = zone !== Zone.Rural && isArterialEdgeY(by, seed) ? artIn : baseIn;
-  const inY1 = BLOCK - (zone !== Zone.Rural && isArterialEdgeY(by + 1, seed) ? artIn : baseIn);
+  // `let`: a block a curved road cuts across is laid out on the part of it left clear (`info.lay`).
+  let inX0 = zone !== Zone.Rural && isArterialEdgeX(bx, seed) ? artIn : baseIn;
+  let inX1 = BLOCK - (zone !== Zone.Rural && isArterialEdgeX(bx + 1, seed) ? artIn : baseIn);
+  let inY0 = zone !== Zone.Rural && isArterialEdgeY(by, seed) ? artIn : baseIn;
+  let inY1 = BLOCK - (zone !== Zone.Rural && isArterialEdgeY(by + 1, seed) ? artIn : baseIn);
 
   const info: BlockInfo = {
     bx, by, zone, district,
@@ -644,10 +783,10 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
   const clearCurved = curvedRoadMargin(cx, cy, zone, seed) > 85;
 
   const rng = makeRng(Math.floor(hash2(bx, by, seed + 19) * 4_294_967_296));
-  const ix0 = ox + inX0;
-  const iy0 = oy + inY0;
-  const ix1 = ox + inX1;
-  const iy1 = oy + inY1;
+  let ix0 = ox + inX0;
+  let iy0 = oy + inY0;
+  let ix1 = ox + inX1;
+  let iy1 = oy + inY1;
   let seq = 0;
 
   const tryAdd = (b: Building | null): boolean => {
@@ -666,7 +805,8 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
   if (zone === Zone.Rural) {
     if (forestAt(cx, cy, seed)) return info;
     // Check if near a rural radial trunk road (hamlet / roadside farmstead) or sparse interior farmstead.
-    const rd = curvedRoadMargin(cx, cy, zone, seed);
+    // Hamlets and farms gather along the A-roads, not the motorways (which have no way on or off but at junctions).
+    const rd = curvedRoadMargin(cx, cy, zone, seed, false);
     const nearRoad = rd < 95 && rd > -5;
     const hr = hash2(bx, by, seed + 61);
     const isHamlet = nearRoad && hr < 0.08;
@@ -739,13 +879,70 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
     return info;
   }
 
+  // ---------------- BLOCKS A MOTORWAY OR ANOTHER CURVED ROAD CUTS ACROSS ----------------
+  // Laid out afresh on the largest rectangle the road leaves clear, so the lots and yards face it (and the service
+  // road alongside a motorway) instead of running under it; the land left over is planted, or a car park.
+  let cutN = 0;
+  let cutE = 0;
+  let cutS = 0;
+  let cutW = 0;
+  if (!clearCurved) {
+    const lay = clearRect(ix0, iy0, ix1, iy1, zone, seed, 1);
+    if (lay && lay.x1 <= lay.x0) {
+      // Too little left to build on: a planted embankment or, in the core, a car park.
+      if (zone === Zone.Core) info.parking.push({ x0: ix0, y0: iy0, x1: ix1, y1: iy1 });
+      else info.style = 'suburbPark';
+      return info;
+    }
+    if (lay) {
+      info.lay = lay;
+      cutN = lay.y0 - iy0;
+      cutE = ix1 - lay.x1;
+      cutS = iy1 - lay.y1;
+      cutW = lay.x0 - ix0;
+      ix0 = lay.x0;
+      iy0 = lay.y0;
+      ix1 = lay.x1;
+      iy1 = lay.y1;
+      inX0 = ix0 - ox;
+      inY0 = iy0 - oy;
+      inX1 = ix1 - ox;
+      inY1 = iy1 - oy;
+    }
+  }
+  const cut = info.lay !== undefined;
+  /** In a cut block, whether its north and south sides face the road, rather than its east and west. */
+  const cutHoriz = cutN + cutS >= cutE + cutW;
+  /** Where the paths across a park or an estate's lawns run: across the middle of the land it's laid out on. */
+  const midX = cut ? Math.floor((ix0 + ix1) / 2) - 1 : ox + 49;
+  const midY = cut ? Math.floor((iy0 + iy1) / 2) - 1 : oy + 49;
+
+  // Out-of-town shopping by the slip roads: a big shed with its car park on the side toward the road.
+  if (cut && zone === Zone.Suburb && district !== District.Terrace && ix1 - ix0 >= 36 && iy1 - iy0 >= 36 &&
+    hash2(bx, by, seed + 71) < 0.6 && nearSlipRoad(cx, cy, seed, 420)) {
+    info.style = 'paved';
+    const side = cutHoriz ? (cutN >= cutS ? 0 : 2) : (cutW >= cutE ? 3 : 1);
+    const span = side === 0 || side === 2 ? iy1 - iy0 : ix1 - ix0;
+    const apron = Math.max(14, Math.min(28, Math.round(span * 0.42)));
+    const r = { x0: ix0 + 3, y0: iy0 + 3, x1: ix1 - 3, y1: iy1 - 3 };
+    const park = { x0: ix0 + 2, y0: iy0 + 2, x1: ix1 - 2, y1: iy1 - 2 };
+    if (side === 0) { r.y0 = iy0 + apron; park.y1 = r.y0 - 3; }
+    else if (side === 2) { r.y1 = iy1 - apron; park.y0 = r.y1 + 3; }
+    else if (side === 3) { r.x0 = ix0 + apron; park.x1 = r.x0 - 3; }
+    else { r.x1 = ix1 - apron; park.x0 = r.x1 + 3; }
+    const kind: BuildingKind = rng.chance(0.65) ? 'retail' : 'warehouse';
+    tryAdd(createBuilding(`${bx},${by},rp${seq++}`, r.x0, r.y0, r.x1, r.y1, rng.int(8, 12), kind, rng.int(0, 990), [side, (side + 2) & 3], kind === 'warehouse' ? (r.x1 - r.x0 >= r.y1 - r.y0 ? 'x' : 'y') : undefined));
+    info.parking.push(park);
+    return info;
+  }
+
   // ---------------- SUBURB PARK / COMMON ----------------
   const onArt = isArterialEdgeX(bx, seed) || isArterialEdgeX(bx + 1, seed) || isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed);
   if (zone === Zone.Suburb && district !== District.Terrace && hb < 0.055) {
     info.style = 'suburbPark';
     info.paved.push(
-      { x0: ix0, y0: oy + 49, x1: ix1, y1: oy + 51 },
-      { x0: ox + 49, y0: iy0, x1: ox + 51, y1: iy1 },
+      { x0: ix0, y0: midY, x1: ix1, y1: midY + 2 },
+      { x0: midX, y0: iy0, x1: midX + 2, y1: iy1 },
     );
     return info;
   }
@@ -1056,8 +1253,8 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
       const horiz = rng.chance(0.5);
       const count = rng.int(2, 3);
       info.paved.push(
-        { x0: ix0, y0: oy + 49, x1: ix1, y1: oy + 51 },
-        { x0: ox + 49, y0: iy0, x1: ox + 51, y1: iy1 },
+        { x0: ix0, y0: midY, x1: ix1, y1: midY + 2 },
+        { x0: midX, y0: iy0, x1: midX + 2, y1: iy1 },
       );
       if (horiz) {
         const span = iy1 - iy0 - 6;
@@ -1090,7 +1287,7 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
     // Iconic continuous terraced streets with lush green back-garden strips!
     info.style = 'terrace';
     // Neighbourhood-coherent street orientation (groups of 2×2 blocks align along real running avenues).
-    const horiz = hash2(Math.floor(bx / 2), Math.floor(by / 2), seed + 67) < 0.5;
+    const horiz = cut ? cutHoriz : hash2(Math.floor(bx / 2), Math.floor(by / 2), seed + 67) < 0.5;
     const frontPad = 3;
     const depth = rng.int(11, 14);
     if (horiz) {
@@ -1142,7 +1339,7 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
   if (district === District.InnerSuburb && hb > 0.88 && !onArt) {
     // Low-rise suburban mansion flats / garden apartments.
     info.style = 'estate';
-    info.paved.push({ x0: ix0, y0: oy + 49, x1: ix1, y1: oy + 51 });
+    info.paved.push({ x0: ix0, y0: midY, x1: ix1, y1: midY + 2 });
     const count = 2;
     const step = Math.floor((iy1 - iy0 - 8) / count);
     for (let k = 0; k < count; k++) {
@@ -1156,7 +1353,7 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
   }
 
   // Suburban Cul-de-Sac / Residential Close (~8% of non-arterial suburb blocks).
-  if (!onArt && hb > 0.8 && hb <= 0.88) {
+  if (!onArt && hb > 0.8 && hb <= 0.88 && clearCurved) {
     info.style = 'suburbClose';
     const horiz = rng.chance(0.5);
     if (horiz) {
@@ -1211,20 +1408,41 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
 
   // ---------------- STANDARD & SEMI-DETACHED SUBURBAN RESIDENTIAL BLOCK ----------------
   info.style = 'suburbRes';
+  /**
+   * Where a driveway across [a, b) leaving the land the block is laid out on at `from` (heading `dir`, along y if
+   * `alongY`) meets the road: the service road or curved road that cut the block, or failing that the street at the
+   * interior's edge, `limit`.
+   */
+  const driveTo = (alongY: boolean, a: number, b: number, from: number, dir: number, limit: number): number => {
+    let t = from;
+    while (dir < 0 ? t > limit : t < limit) {
+      const ma = alongY ? curvedRoadMargin(a, t, zone, seed) : curvedRoadMargin(t, a, zone, seed);
+      const mb = alongY ? curvedRoadMargin(b, t, zone, seed) : curvedRoadMargin(t, b, zone, seed);
+      const far = ma > mb ? ma : mb;
+      if (far <= 0) break;
+      t += dir * Math.max(1, Math.floor(far * 0.8));
+    }
+    return dir < 0 ? Math.max(t, limit) : Math.min(t, limit);
+  };
   // Neighbourhood-coherent street frontage orientation (2×2 block patches).
-  const horiz = hash2(Math.floor(bx / 2), Math.floor(by / 2), seed + 69) < 0.5;
+  const horiz = cut ? cutHoriz : hash2(Math.floor(bx / 2), Math.floor(by / 2), seed + 69) < 0.5;
   const semiDetached = district === District.InnerSuburb ? rng.chance(0.55) : rng.chance(0.32);
 
+  // A cut block too shallow for two rows of lots back to back has one, facing the road that cut it, and as many lots
+  // as fit along it.
+  const cutLots = (span: number) => Math.max(1, Math.min(5, Math.round(span / (semiDetached ? 19 : 23))));
   if (horiz) {
     const span = inX1 - inX0;
-    const mid = Math.floor((inY0 + inY1) / 2);
+    const only = cut && inY1 - inY0 < 52 ? (cutN >= cutS ? 0 : 1) : -1;
+    const mid = only === 0 ? inY1 - 1 : only === 1 ? inY0 : Math.floor((inY0 + inY1) / 2);
     // Pairs of semi-detached homes (4 homes per side = 8 per block!) or 3–5 detached homes per side.
-    const cols = semiDetached ? (span >= 78 ? 4 : 2) : district === District.InnerSuburb ? (span >= 82 ? 5 : 4) : (span >= 80 ? (rng.chance(0.65) ? 4 : 3) : 3);
+    const cols = cut ? cutLots(span) : semiDetached ? (span >= 78 ? 4 : 2) : district === District.InnerSuburb ? (span >= 82 ? 5 : 4) : (span >= 80 ? (rng.chance(0.65) ? 4 : 3) : 3);
     const lotW = Math.floor(span / cols);
     const splits: number[] = [];
     for (let i = 1; i < cols; i++) splits.push(inX0 + i * lotW);
 
     for (let row = 0; row < 2; row++) {
+      if (only >= 0 && row !== only) continue;
       for (let i = 0; i < cols; i++) {
         const lx0 = ox + inX0 + i * lotW;
         const lx1 = i === cols - 1 ? ox + inX1 : lx0 + lotW;
@@ -1252,13 +1470,26 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
           rng.int(5, 7), 'house', rng.int(0, 990), sides, ridge,
         );
         if (tryAdd(b)) {
+          // A house a curved road or motorway would cut off from its street isn't built.
+          const front = row === 0
+            ? { x0: hx0 - 1, y0: oy + inY0, x1: hx0 + hw + 1, y1: hy0 }
+            : { x0: hx0 - 1, y0: hy0 + hh, x1: hx0 + hw + 1, y1: oy + inY1 };
+          if (!clearCurved && !rectClearOfCurved(front, zone, seed, 0.5)) {
+            info.buildings.pop();
+            continue;
+          }
           // Paved driveway alongside the house connecting to the street sidewalk!
           const driveLeft = leftOfPair ? true : rightOfPair ? false : rng.chance(0.5);
           const dx0 = driveLeft ? Math.max(lx0 + 1, hx0 - 3) : Math.min(lx1 - 4, hx0 + hw);
           const dx1 = dx0 + 3;
           if (dx0 >= lx0 + 1 && dx1 <= lx1 - 1 && (driveLeft ? dx1 <= hx0 : dx0 >= hx0 + hw)) {
-            if (row === 0) info.paved.push({ x0: dx0, y0: oy + inY0, x1: dx1, y1: hy0 + hh - 1 });
-            else info.paved.push({ x0: dx0, y0: hy0 + 1, x1: dx1, y1: oy + inY1 });
+            if (row === 0) {
+              const end = cutN > 0 ? driveTo(true, dx0, dx1, oy + inY0, -1, oy + info.inY0) : oy + inY0;
+              info.paved.push({ x0: dx0, y0: end, x1: dx1, y1: hy0 + hh - 1 });
+            } else {
+              const end = cutS > 0 ? driveTo(true, dx0, dx1, oy + inY1, 1, oy + info.inY1) : oy + inY1;
+              info.paved.push({ x0: dx0, y0: hy0 + 1, x1: dx1, y1: end });
+            }
           }
         }
       }
@@ -1274,13 +1505,15 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
     };
   } else {
     const span = inY1 - inY0;
-    const mid = Math.floor((inX0 + inX1) / 2);
-    const rows = semiDetached ? (span >= 78 ? 4 : 2) : district === District.InnerSuburb ? (span >= 82 ? 5 : 4) : (span >= 80 ? (rng.chance(0.65) ? 4 : 3) : 3);
+    const only = cut && inX1 - inX0 < 52 ? (cutW >= cutE ? 0 : 1) : -1;
+    const mid = only === 0 ? inX1 - 1 : only === 1 ? inX0 : Math.floor((inX0 + inX1) / 2);
+    const rows = cut ? cutLots(span) : semiDetached ? (span >= 78 ? 4 : 2) : district === District.InnerSuburb ? (span >= 82 ? 5 : 4) : (span >= 80 ? (rng.chance(0.65) ? 4 : 3) : 3);
     const lotH = Math.floor(span / rows);
     const splits: number[] = [];
     for (let i = 1; i < rows; i++) splits.push(inY0 + i * lotH);
 
     for (let col = 0; col < 2; col++) {
+      if (only >= 0 && col !== only) continue;
       for (let i = 0; i < rows; i++) {
         const ly0 = oy + inY0 + i * lotH;
         const ly1 = i === rows - 1 ? oy + inY1 : ly0 + lotH;
@@ -1307,12 +1540,24 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
           rng.int(5, 7), 'house', rng.int(0, 990), sides, ridge,
         );
         if (tryAdd(b)) {
+          const front = col === 0
+            ? { x0: ox + inX0, y0: hy0 - 1, x1: hx0, y1: hy0 + hh + 1 }
+            : { x0: hx0 + hw, y0: hy0 - 1, x1: ox + inX1, y1: hy0 + hh + 1 };
+          if (!clearCurved && !rectClearOfCurved(front, zone, seed, 0.5)) {
+            info.buildings.pop();
+            continue;
+          }
           const driveTop = topOfPair ? true : botOfPair ? false : rng.chance(0.5);
           const dy0 = driveTop ? Math.max(ly0 + 1, hy0 - 3) : Math.min(ly1 - 4, hy0 + hh);
           const dy1 = dy0 + 3;
           if (dy0 >= ly0 + 1 && dy1 <= ly1 - 1 && (driveTop ? dy1 <= hy0 : dy0 >= hy0 + hh)) {
-            if (col === 0) info.paved.push({ x0: ox + inX0, y0: dy0, x1: hx0 + hw - 1, y1: dy1 });
-            else info.paved.push({ x0: hx0 + 1, y0: dy0, x1: ox + inX1, y1: dy1 });
+            if (col === 0) {
+              const end = cutW > 0 ? driveTo(false, dy0, dy1, ox + inX0, -1, ox + info.inX0) : ox + inX0;
+              info.paved.push({ x0: end, y0: dy0, x1: hx0 + hw - 1, y1: dy1 });
+            } else {
+              const end = cutE > 0 ? driveTo(false, dy0, dy1, ox + inX1, 1, ox + info.inX1) : ox + inX1;
+              info.paved.push({ x0: hx0 + 1, y0: dy0, x1: end, y1: dy1 });
+            }
           }
         }
       }
@@ -1627,8 +1872,13 @@ export const COVER_SOAK: readonly number[] = [0, 0.1, 0.15, 0.2];
 /** Extra movement cost per metre to push through a hedge or climb over a fence (cleared cover costs nothing extra). */
 export const COVER_SLOW: readonly number[] = [0, 0, 1.25, 1.75];
 
-/** Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares with one? */
-export function treeAt(x: number, y: number, seed: number, cell: number, density: number): boolean {
+/**
+ * Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares
+ * with one? Given the world seed as `clip`, only trees whose whole canopy is clear of the curved roads
+ * and motorway corridors stand: a road never cuts a tree in half. Leaving `clip` out is only for when (x, y) is in a
+ * block well clear of them, where it makes no difference.
+ */
+export function treeAt(x: number, y: number, seed: number, cell: number, density: number, clip = NaN): boolean {
   const cx = Math.floor(x / cell);
   const cy = Math.floor(y / cell);
   for (let dx = -1; dx <= 1; dx++) {
@@ -1638,7 +1888,123 @@ export function treeAt(x: number, y: number, seed: number, cell: number, density
       const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 32)) * cell;
       const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 33)) * cell;
       const tr = cell * (0.35 + (0.25 * h) / density);
-      if ((x - tx) ** 2 + (y - ty) ** 2 < tr * tr) return true;
+      if ((x - tx) ** 2 + (y - ty) ** 2 >= tr * tr) continue;
+      if (clip === clip && curvedRoadMargin(tx, ty, blockZone(Math.floor(tx / BLOCK), Math.floor(ty / BLOCK), clip), clip) < tr) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Distance from (x, y) to rect `r`, 0 inside it. */
+function rectGap(r: Rect, x: number, y: number): number {
+  const dx = Math.max(r.x0 - x, 0, x - r.x1);
+  const dy = Math.max(r.y0 - y, 0, y - r.y1);
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** Block styles whose interior outside `lay` is planted with trees, rather than paved. */
+export const PLANTED: ReadonlySet<BlockStyle> = new Set<BlockStyle>(['suburbRes', 'suburbClose', 'estate', 'terrace']);
+/** The scattered trees (cell, density for `treeAt`) a planted style has all over, which carry on outside `lay`. */
+export const SCATTERED_TREES: Partial<Record<BlockStyle, readonly [number, number]>> = {
+  suburbRes: [8, 0.22],
+  suburbClose: [8, 0.22],
+  estate: [9, 0.26],
+};
+
+/**
+ * Is (x, y) under one of the trees planted on the land a motorway or curved road leaves over in block `info`, outside
+ * the rectangle it's laid out on? Each stands wholly on that land: clear of the rectangle, the pavements round the
+ * block, its driveways and paths and (given `clip`, as for `treeAt`) the roads.
+ */
+export function plantingTreeAt(x: number, y: number, seed: number, info: BlockInfo, clip: number): boolean {
+  const lay = info.lay;
+  if (!lay) return false;
+  const cell = 7;
+  const density = 0.5;
+  const ox = info.bx * BLOCK;
+  const oy = info.by * BLOCK;
+  const cx = Math.floor(x / cell);
+  const cy = Math.floor(y / cell);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const h = hash2(cx + dx, cy + dy, seed + 34);
+      if (h > density) continue;
+      const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 35)) * cell;
+      const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 36)) * cell;
+      const tr = cell * (0.3 + (0.2 * h) / density);
+      if ((x - tx) ** 2 + (y - ty) ** 2 >= tr * tr) continue;
+      if (tx - tr < ox + info.inX0 || tx + tr > ox + info.inX1 || ty - tr < oy + info.inY0 || ty + tr > oy + info.inY1) continue;
+      if (rectGap(lay, tx, ty) < tr) continue;
+      let onPath = false;
+      for (let i = 0; i < info.paved.length && !onPath; i++) onPath = rectGap(info.paved[i], tx, ty) < tr;
+      if (onPath) continue;
+      if (clip === clip && curvedRoadMargin(tx, ty, info.zone, clip) < tr) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The world seed to clip trees in block (bx, by) against curved roads with (see `treeAt`), or NaN if it's clear of them. */
+export const treeClip = (bx: number, by: number, seed: number): number => (blockNoCurvedRoad(bx, by, seed) ? NaN : seed);
+
+const wetAt = (x: number, y: number, seed: number): boolean =>
+  elevation(x, y, seed) < SEA_LEVEL || riverValue(x, y, seed, 1) < RIVER_HALF_WIDTH;
+
+/**
+ * What part of a motorway corridor (px, py) is on, sampled `s` metres at a time, as the city has it: the verge and
+ * fence only on dry land, a footbridge wherever a park path crosses, and in town a service road outside the fence,
+ * which the side streets run into and the roads crossing the motorway cross on the level. The details are in `hw`,
+ * until the next call.
+ */
+export function corridorAt(px: number, py: number, seed: number, s = 1): Hw {
+  const bx = Math.floor(px / BLOCK);
+  const by = Math.floor(py / BLOCK);
+  if (s <= 6 && blockNoCurvedRoad(bx, by, seed)) return (hw.part = Hw.None);
+  const part = highwayAt(px, py, seed, s);
+  if (s > 6) return part;
+  if (part === Hw.None) {
+    const f = hw.fence;
+    if (f <= -ROADSIDE || f > 0 || hw.bandNear > 0) return part;
+    const zone = blockZone(bx, by, seed);
+    if (zone === Zone.Rural || parkBlock(bx, by, zone, seed)) return part;
+    if (!blockAllDry(bx, by, seed) && wetAt(px, py, seed)) return part;
+    // `otherRoadAt` doesn't look at the motorways, so `hw` still holds what's needed.
+    if (otherRoadAt(px, py, zone, s, seed) !== Road.None) return part;
+    return (hw.part = f > -SERVICE_GRASS ? Hw.Verge : Hw.Service);
+  }
+  if (part !== Hw.Deck && parkBlock(bx, by, blockZone(bx, by, seed), seed) && bigParkPath(px, py, seed)) return (hw.part = Hw.Foot);
+  if (part >= Hw.Verge && !blockAllDry(bx, by, seed) && wetAt(px, py, seed)) return (hw.part = Hw.None);
+  return part;
+}
+
+/**
+ * Is (px, py) under one of the trees planted on a motorway verge? Each stands wholly on the verge: clear of the
+ * carriageway, slip roads, bridges, footbridges, the fence and the water.
+ */
+export function vergeTreeAt(px: number, py: number, seed: number): boolean {
+  const cell = 7;
+  const density = 0.42;
+  const cx = Math.floor(px / cell);
+  const cy = Math.floor(py / cell);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const h = hash2(cx + dx, cy + dy, seed + 37);
+      if (h > density) continue;
+      const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 38)) * cell;
+      const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 39)) * cell;
+      const tr = cell * (0.3 + (0.2 * h) / density);
+      if ((px - tx) ** 2 + (py - ty) ** 2 >= tr * tr) continue;
+      if (highwayAt(tx, ty, seed) !== Hw.Verge || hw.pave < tr + 1 || hw.fence < tr + 2 || hw.bandNear > -tr - 1) continue;
+      const bx = Math.floor(tx / BLOCK);
+      const by = Math.floor(ty / BLOCK);
+      if (parkBlock(bx, by, blockZone(bx, by, seed), seed) && bigParkPathGap(tx, ty, seed) < tr + 1) continue;
+      if (!blockAllDry(bx, by, seed)) {
+        if (elevation(tx, ty, seed) < SEA_LEVEL + BEACH_MARGIN + ELEV_SLOPE_1 * (tr + 2)) continue;
+        if (riverValue(tx, ty, seed, 1) < RIVER_HALF_WIDTH + RIVER_SLOPE_1 * (tr + 2)) continue;
+      }
+      return true;
     }
   }
   return false;
@@ -1728,6 +2094,14 @@ export function inBuildingOrShadow(list: readonly Building[], px: number, py: nu
   return false;
 }
 
+/** Roughly how far (px, py) is from the edge of the nearest big-park footpath (negative on one). */
+export function bigParkPathGap(px: number, py: number, seed: number): number {
+  const phase = (seed & 1023) * 0.017;
+  const dx = gridDist(px + 28 * Math.sin(py / 135 + phase), 230);
+  const dy = gridDist(py + 28 * Math.cos(px / 145 - phase), 230);
+  return (dx < dy ? dx : dy) - 1.6;
+}
+
 /** Continuous gently winding footpaths across big parks & commons (no seams between park blocks). */
 export function bigParkPath(px: number, py: number, seed: number): boolean {
   const phase = (seed & 1023) * 0.017;
@@ -1737,11 +2111,11 @@ export function bigParkPath(px: number, py: number, seed: number): boolean {
   return dy < 1.6;
 }
 
-/** Tree density in a big park: organic glades and lush wooded groves rather than uniform dots. */
-export function bigParkTree(px: number, py: number, seed: number): boolean {
+/** Tree density in a big park: organic glades and lush wooded groves rather than uniform dots. `clip` as for `treeAt`. */
+export function bigParkTree(px: number, py: number, seed: number, clip = NaN): boolean {
   const grove = fbm(px, py, seed + 47, 360, 60, 3);
   if (grove < 0.34) return false;
-  return treeAt(px, py, seed, 9, grove > 0.5 ? 0.65 : 0.4);
+  return treeAt(px, py, seed, 9, grove > 0.5 ? 0.65 : 0.4, clip);
 }
 
 /**
@@ -1754,44 +2128,59 @@ export function coverAt(x: number, y: number, seed: number): Cover {
   const bx = Math.floor(px / BLOCK);
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
-  if (majorRoadAt(px, py, zone, 1, seed, blockNoCurvedRoad(bx, by, seed)) !== Road.None) return Cover.None;
+  const clear = blockNoCurvedRoad(bx, by, seed);
+  if (!clear) {
+    const part = corridorAt(px, py, seed);
+    if (part === Hw.Fence) return Cover.Fence;
+    if (part === Hw.Verge) return vergeTreeAt(px, py, seed) ? Cover.Tree : Cover.None;
+    if (part !== Hw.None) return Cover.None;
+  }
+  if (otherRoadAt(px, py, zone, 1, seed, clear) !== Road.None) return Cover.None;
   const info = blockInfo(bx, by, seed);
+  const clip = clear ? NaN : seed;
   let c: Cover = Cover.None;
 
   if (info.style === 'rural' || info.style === 'ruralFarm') {
     if (info.buildings.length && (inBuildingOrShadow(info.buildings, px, py) || inRects(info.paved, px, py))) {
       return Cover.None;
     }
-    if (forestAt(px, py, seed)) c = treeAt(px, py, seed + 7, 6, 0.85) ? Cover.Tree : Cover.None;
+    if (forestAt(px, py, seed)) c = treeAt(px, py, seed + 7, 6, 0.85, clip) ? Cover.Tree : Cover.None;
     else if (fieldEdge(px, py, seed) < HEDGEROW) c = Cover.Hedge;
   } else if (info.style === 'bigPark') {
-    if (!bigParkPath(px, py, seed) && bigParkTree(px, py, seed)) c = Cover.Tree;
+    if (!bigParkPath(px, py, seed) && bigParkTree(px, py, seed, clip)) c = Cover.Tree;
   } else {
     const lx = x - bx * BLOCK;
     const ly = y - by * BLOCK;
     if (lx < info.inX0 || lx >= info.inX1 || ly < info.inY0 || ly >= info.inY1) return Cover.None;
     if (info.buildings.length && inBuildingOrShadow(info.buildings, px, py)) return Cover.None;
 
-    if (info.style === 'hq') {
-      if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.38)) c = Cover.Tree;
+    const lay = info.lay;
+    if (lay && PLANTED.has(info.style) && rectGap(lay, px, py) > 0) {
+      // The land left over where a road cut the block: planted.
+      const t = SCATTERED_TREES[info.style];
+      if (!inRects(info.paved, px, py) && ((t && treeAt(px, py, seed, t[0], t[1], clip)) || plantingTreeAt(px, py, seed, info, clip))) {
+        c = Cover.Tree;
+      }
+    } else if (info.style === 'hq') {
+      if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.38, clip)) c = Cover.Tree;
     } else if (info.style === 'pocketPark') {
-      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.5)) c = Cover.Tree;
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.5, clip)) c = Cover.Tree;
     } else if (info.style === 'gardenSquare') {
-      if (inRects(info.green, px, py) && treeAt(px, py, seed, 9, 0.42)) c = Cover.Tree;
+      if (inRects(info.green, px, py) && treeAt(px, py, seed, 9, 0.42, clip)) c = Cover.Tree;
     } else if (info.style === 'terrace') {
-      if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.25)) c = Cover.Tree;
+      if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.25, clip)) c = Cover.Tree;
     } else if (info.style === 'estate') {
-      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.26)) c = Cover.Tree;
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.26, clip)) c = Cover.Tree;
     } else if (info.style === 'suburbPark') {
-      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.36)) c = Cover.Tree;
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.36, clip)) c = Cover.Tree;
     } else if (info.style === 'suburbRetail') {
-      if (info.green.length && inRects(info.green, px, py) && treeAt(px, py, seed, 9, 0.3)) c = Cover.Tree;
+      if (info.green.length && inRects(info.green, px, py) && treeAt(px, py, seed, 9, 0.3, clip)) c = Cover.Tree;
     } else if (info.style === 'suburbRes') {
       if (!inRects(info.paved, px, py)) {
-        c = yardEdge(bx, by, lx, ly, seed) || (treeAt(px, py, seed, 8, 0.22) ? Cover.Tree : Cover.None);
+        c = yardEdge(bx, by, lx, ly, seed) || (treeAt(px, py, seed, 8, 0.22, clip) ? Cover.Tree : Cover.None);
       }
     } else if (info.style === 'suburbClose') {
-      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 8, 0.22)) c = Cover.Tree;
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 8, 0.22, clip)) c = Cover.Tree;
     }
   }
 

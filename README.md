@@ -90,6 +90,14 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   a heavy one loses a little and blows a hole through, opening the sight line along it.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
   so the same city stays consistent from region view down to lane markings.
+- **Motorways** (`src/world/highways.ts`): the orbital and the radial motorways each run in a corridor of their own: a
+  three-lane dual carriageway with a central reservation, hard shoulders and crash barriers, a planted verge out to a
+  boundary fence and, in town, a service road outside the fence. Local streets either bridge the motorway or run into
+  the service road at a T-junction; high streets and A-roads cross at junctions with slip roads, and where a radial
+  meets the orbital there is a cloverleaf. A block the motorway (or another curved road) cuts across is laid out
+  afresh on the largest rectangle left clear of it, so houses face the service road with driveways out to it; the
+  land left over is planted, a car park, or near a junction a retail park. The junctions are found once per seed by
+  walking each motorway.
 - **Underworld & Caseboard** (`src/campaign/underworld.ts`, `src/campaign/arcs.ts`, `src/ui/caseboard.ts`): villains are a persistent cast. Each has a record that outlives any
   fight: wounds, notoriety, which powers you've seen them use, time in custody. Alongside genuine independent gangs and
   rogues, hidden overarching organisations rolled from composable traits (Arms Patron, Cutouts, Prison Pipeline,
