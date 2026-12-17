@@ -72,7 +72,7 @@ interface Tributary {
   yBias: number;
 }
 
-interface RingDef {
+export interface RingDef {
   cx: number;
   cy: number;
   r0: number;
@@ -373,7 +373,7 @@ export function riverSlope(s: number): number {
 // ------------------------------------------------------------------ roads
 
 /** Signed radial offset `r - ringTarget(angle)` (negative inside the ring, positive outside). */
-function ringSigned(x: number, y: number, ring: RingDef): number {
+export function ringSigned(x: number, y: number, ring: RingDef): number {
   const dx = x - ring.cx;
   const dy = y - ring.cy;
   const r = Math.hypot(dx, dy);
@@ -388,7 +388,7 @@ function ringSigned(x: number, y: number, ring: RingDef): number {
   return r - target;
 }
 
-function ringDistance(x: number, y: number, ring: RingDef): number {
+export function ringDistance(x: number, y: number, ring: RingDef): number {
   const dx = x - ring.cx;
   const dy = y - ring.cy;
   const r2 = dx * dx + dy * dy;
@@ -398,7 +398,7 @@ function ringDistance(x: number, y: number, ring: RingDef): number {
   return Math.abs(ringSigned(x, y, ring));
 }
 
-function radialDistance(x: number, y: number, rad: RadialRoad, innerRing: RingDef): number {
+export function radialDistance(x: number, y: number, rad: RadialRoad, innerRing: RingDef): number {
   const along = x * rad.c + y * rad.s;
   if (along < rad.startAlong) return Infinity;
   const across = -x * rad.s + y * rad.c;
@@ -415,7 +415,7 @@ function radialDistance(x: number, y: number, rad: RadialRoad, innerRing: RingDe
   return Math.abs(across - curve) / Math.sqrt(1 + slope * slope);
 }
 
-function crossDistance(x: number, y: number, cr: CrossRoad, innerRing: RingDef): number {
+export function crossDistance(x: number, y: number, cr: CrossRoad, innerRing: RingDef): number {
   const along = x * cr.c + y * cr.s;
   if (Math.abs(along) > cr.maxAlong) return Infinity;
   const across = -x * cr.s + y * cr.c;
@@ -460,72 +460,6 @@ export function arterialDistY(y: number, seed: number): number {
   if (i >= 0 && i < ART_LEN) return Math.abs(y - p.artNearY[i] * BLOCK);
   const m = ((y % 1_100) + 1_100) % 1_100;
   return m < 1_100 - m ? m : 1_100 - m;
-}
-
-/** Shortest clearance margin (metres) from `(x, y)` to any curved highway/ring/radial road edge. Negative if on road. */
-export function curvedRoadMargin(x: number, y: number, zone: Zone, seed: number): number {
-  const p = getSeedParams(seed);
-  let best = ringDistance(x, y, p.outerRing) - 22;
-  const ir = ringDistance(x, y, p.innerRing) - 13;
-  if (ir < best) best = ir;
-  for (let i = 0; i < p.radials.length; i++) {
-    const rad = p.radials[i];
-    const hw = rad.highway ? 20 : zone === Zone.Rural ? 6.5 : 13;
-    const d = radialDistance(x, y, rad, p.innerRing) - hw;
-    if (d < best) best = d;
-  }
-  if (zone !== Zone.Rural) {
-    for (let i = 0; i < p.crosses.length; i++) {
-      const d = crossDistance(x, y, p.crosses[i], p.innerRing) - 12;
-      if (d < best) best = d;
-    }
-  }
-  return best;
-}
-
-let lastMajorSeed = 1234;
-
-/**
- * Major roads only: organic orbital rings, radial trunk roads, and local high streets.
- * Callers that already proved a block is far from curved roads or cached `bigPark` can pass
- * `skipCurved` / `inBigPark` to avoid redundant checks per sample.
- */
-export function majorRoadAt(
-  x: number, y: number, zone: Zone, s: number, seed = lastMajorSeed, skipCurved = false,
-): Road {
-  lastMajorSeed = seed;
-  const p = getSeedParams(seed);
-  const pad = s * 0.55;
-  if (!skipCurved) {
-    // Outer orbital motorway (M25 style).
-    if (ringDistance(x, y, p.outerRing) < 22 + pad * 1.15) return Road.Highway;
-    // Radial trunk roads (motorways & major A-roads).
-    let arterial = false;
-    for (let i = 0; i < p.radials.length; i++) {
-      const rad = p.radials[i];
-      if (rad.highway) {
-        if (radialDistance(x, y, rad, p.innerRing) < 20 + pad * 1.1) return Road.Highway;
-      } else if (s <= 170) {
-        const hw = zone === Zone.Rural ? 6.5 : 13;
-        if (radialDistance(x, y, rad, p.innerRing) < hw + pad) arterial = true;
-      }
-    }
-    if (arterial) return Road.Arterial;
-    // Inner ring road & cross-centre avenues.
-    if (s <= 140) {
-      if (ringDistance(x, y, p.innerRing) < 13 + pad) return Road.Arterial;
-      if (zone !== Zone.Rural) {
-        for (let i = 0; i < p.crosses.length; i++) {
-          if (crossDistance(x, y, p.crosses[i], p.innerRing) < 12 + pad) return Road.Arterial;
-        }
-      }
-    }
-  }
-  // Irregular local High Streets (aligned to block edges, bridging rivers & traversing parks cleanly).
-  if (zone !== Zone.Rural && s <= 90 && (arterialDistX(x, seed) < 11 + pad || arterialDistY(y, seed) < 11 + pad)) {
-    return Road.Arterial;
-  }
-  return Road.None;
 }
 
 // ------------------------------------------------------------------ parks, zones & districts
