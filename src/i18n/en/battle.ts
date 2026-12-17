@@ -8,7 +8,7 @@ const s = (n: number) => (n === 1 ? '' : 's');
 /** Where nobody can stand, and what gets in the way of a shot. */
 export const terrain = {
   /** By Cover code: trees, hedges and fences hide whoever is behind them. */
-  covers: ['', 'tree', 'hedge', 'fence'],
+  covers: ['', 'tree', 'hedge', 'fence', 'aircraft'],
   door: 'door',
   partition: 'partition',
   wall: 'wall',

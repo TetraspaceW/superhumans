@@ -7,8 +7,9 @@ import { fbm, fbmSlope, gridDist } from './noise';
 import {
   BEACH_MARGIN, BLOCK, District, FIELD, HEDGEROW, HIGHWAY_BRIDGE_MIN, RING_ROAD, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
   Zone, arterialDistX, arterialDistY, bigPark, classifyZoneAndDistrict, curvedRoadMargin, elevation, elevationSlope,
-  fieldEdge, fieldInfo, isArterialEdgeX, isArterialEdgeY, majorRoadAt, riverSlope, riverValue,
+  fieldEdge, fieldInfo, getSeedParams, isArterialEdgeX, isArterialEdgeY, majorRoadAt, riverSlope, riverValue,
 } from './geography';
+import { Ground, airportBuildings, airportGround, airportSite, pavedGround, planeCover } from './airport';
 
 export {
   BEACH_MARGIN, BLOCK, District, FIELD, HEDGEROW, HIGHWAY_BRIDGE_MIN, RING_ROAD, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
@@ -36,6 +37,7 @@ let lastZoneSlot = 0;
 let lastBlockK = NaN;
 let lastBlock: BlockInfo | null = null;
 let cachedHqBlock: { bx: number; by: number } | null = null;
+let cachedHospitals: Hospital[] | null = null;
 
 function checkSeed(seed: number): void {
   if (seed === cacheSeed) return;
@@ -51,6 +53,7 @@ function checkSeed(seed: number): void {
   lastPlanned = null;
   lastPlan = null;
   cachedHqBlock = null;
+  cachedHospitals = null;
 }
 
 function zoneSlot(bx: number, by: number, seed: number): number {
@@ -164,7 +167,9 @@ export function isWater(x: number, y: number, seed: number): boolean {
 
 // ------------------------------------------------------------------ buildings & block layout
 
-export type BuildingKind = 'hq' | 'tower' | 'office' | 'apartment' | 'rowhouse' | 'warehouse' | 'retail' | 'house' | 'barn';
+export type BuildingKind =
+  | 'hq' | 'tower' | 'office' | 'apartment' | 'rowhouse' | 'warehouse' | 'retail' | 'house' | 'barn'
+  | 'hospital' | 'terminal' | 'hangar' | 'control';
 
 export interface Building {
   id: string;
@@ -185,10 +190,14 @@ export interface Building {
   /** Outside wall cells that are doors: passable, but closed to sight (see `planOf` for the ones inside). */
   doors: { x: number; y: number }[];
   roof: number;
+  /** The side (0=N, 1=E, 2=S, 3=W) it faces, for buildings whose floor plan has a front: the street, or the apron. */
+  front?: number;
 }
 
 export type BlockStyle =
   | 'hq'
+  | 'hospital'
+  | 'airport'
   | 'rural'
   | 'ruralFarm'
   | 'bigPark'
@@ -242,6 +251,8 @@ export interface BlockInfo {
   green: Rect[];
   /** Parking bays inside paved blocks (world coords) for close-up markings. */
   parking: Rect[];
+  /** Ambulance bays outside a hospital's emergency department (world coords), hatched close up. */
+  bays?: Rect[];
   yard?: YardLayout;
 }
 
@@ -327,6 +338,117 @@ export function hqSpot(seed: number): { x: number; y: number } {
   return { x: bx * BLOCK + 50, y: by * BLOCK + 50 };
 }
 
+export interface Hospital {
+  bx: number;
+  by: number;
+  /** Which of the hospital names in the string catalogue it goes by. */
+  name: number;
+}
+
+/** How close two hospitals (or a hospital and the HQ) can be. */
+const HOSPITAL_GAP = 2_500;
+/** How many blocks out from where a hospital is wanted to look for a block to put it on. */
+const HOSPITAL_REACH = 12;
+/** How many hospital names there are to go round. */
+export const HOSPITAL_NAMES = 12;
+
+/** The blocks on the square ring `r` blocks out from (bx, by). */
+function ringBlocks(bx: number, by: number, r: number): [number, number][] {
+  if (r === 0) return [[bx, by]];
+  const out: [number, number][] = [];
+  for (let i = -r; i <= r; i++) {
+    out.push([bx + i, by - r], [bx + i, by + r]);
+    if (Math.abs(i) < r) out.push([bx - r, by + i], [bx + r, by + i]);
+  }
+  return out;
+}
+
+/** A city with fewer hospitals than this where they're wanted gets more wherever else it's built up on dry land. */
+const HOSPITALS_MIN = 6;
+
+/**
+ * The city's hospitals: a big teaching hospital in the inner city a few kilometres from the centre, and a district
+ * general in each suburban town centre, each on a dry block of its own clear of the trunk roads, fronting a high
+ * street where there's one to hand. None closer than `HOSPITAL_GAP` to another or to the HQ. Where the sea has
+ * the centre or the town centres, the rest go on whatever of the city is dry land, nearest the HQ first.
+ */
+export function hospitals(seed: number): Hospital[] {
+  checkSeed(seed);
+  if (cachedHospitals) return cachedHospitals;
+  const p = getSeedParams(seed);
+  const hq = hqBlock(seed);
+  const rng = makeRng((seed ^ 0x6f5a1c3d) >>> 0);
+  const ang = rng.next() * Math.PI * 2;
+  const dist = 2_600 + rng.next() * 1_600;
+  const wanted = [{ x: Math.cos(ang) * dist, y: Math.sin(ang) * dist }, ...p.nodes.map((n) => ({ x: n.x, y: n.y }))];
+  const names = rng.shuffle(Array.from({ length: HOSPITAL_NAMES }, (_, i) => i));
+  const onHighStreet = (bx: number, by: number): boolean =>
+    isArterialEdgeX(bx, seed) || isArterialEdgeX(bx + 1, seed) || isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed);
+  const dry = (bx: number, by: number): boolean => !isWater(bx * BLOCK + 50, by * BLOCK + 50, seed);
+  const out: Hospital[] = [];
+  const spaced = (bx: number, by: number): boolean =>
+    Math.hypot(bx - hq.bx, by - hq.by) * BLOCK >= HOSPITAL_GAP &&
+    out.every((o) => Math.hypot(bx - o.bx, by - o.by) * BLOCK >= HOSPITAL_GAP);
+  const fits = (bx: number, by: number, pass: number): boolean =>
+    blockZone(bx, by, seed) !== Zone.Rural &&
+    !blockBigPark(bx, by, seed) &&
+    blockAllDry(bx, by, seed) &&
+    blockNoCurvedRoad(bx, by, seed) &&
+    (pass > 0 || onHighStreet(bx, by)) &&
+    dry(bx - 1, by) && dry(bx + 1, by) && dry(bx, by - 1) && dry(bx, by + 1) &&
+    spaced(bx, by);
+  for (const w of wanted) {
+    const cbx = Math.floor(w.x / BLOCK);
+    const cby = Math.floor(w.y / BLOCK);
+    let found: [number, number] | null = null;
+    for (let pass = 0; pass < 2 && !found; pass++) {
+      for (let r = 0; r <= HOSPITAL_REACH && !found; r++) {
+        for (const [bx, by] of ringBlocks(cbx, cby, r)) {
+          if (fits(bx, by, pass)) {
+            found = [bx, by];
+            break;
+          }
+        }
+      }
+    }
+    if (found) out.push({ bx: found[0], by: found[1], name: names[out.length % names.length] });
+  }
+  if (out.length < HOSPITALS_MIN) {
+    const step = 2_000;
+    const spots: [number, number][] = [];
+    for (let x = -26_000; x <= 26_000; x += step) {
+      for (let y = -26_000; y <= 26_000; y += step) if (Math.hypot(x, y) <= 26_000) spots.push([x, y]);
+    }
+    const hx = hq.bx * BLOCK;
+    const hy = hq.by * BLOCK;
+    spots.sort((p, q) => Math.hypot(p[0] - hx, p[1] - hy) - Math.hypot(q[0] - hx, q[1] - hy));
+    for (const [x, y] of spots) {
+      if (out.length >= HOSPITALS_MIN) break;
+      const cbx = Math.floor(x / BLOCK);
+      const cby = Math.floor(y / BLOCK);
+      search: for (let r = 0; r <= 3; r++) {
+        for (const [bx, by] of ringBlocks(cbx, cby, r)) {
+          if (fits(bx, by, 1)) {
+            out.push({ bx, by, name: names[out.length % names.length] });
+            break search;
+          }
+        }
+      }
+    }
+  }
+  cachedHospitals = out;
+  return out;
+}
+
+/** The hospital on block (bx, by), if there is one. */
+export function hospitalAt(bx: number, by: number, seed: number): Hospital | null {
+  for (const h of hospitals(seed)) if (h.bx === bx && h.by === by) return h;
+  return null;
+}
+
+/** World coordinates of the middle of a hospital's block. */
+export const hospitalSpot = (h: Hospital): { x: number; y: number } => ({ x: h.bx * BLOCK + 50, y: h.by * BLOCK + 50 });
+
 export function isPaved(x: number, y: number, seed: number): boolean {
   const px = x + 0.5;
   const py = y + 0.5;
@@ -334,14 +456,17 @@ export function isPaved(x: number, y: number, seed: number): boolean {
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
   if (majorRoadAt(px, py, zone, 1, seed) !== Road.None) return true;
+  const ground = airportGround(px, py, seed);
+  if (ground !== Ground.None) return pavedGround(ground);
   const info = blockInfo(bx, by, seed);
-  if (info.style === 'rural') return false;
+  // Outside the airport's rounded fence corners, its blocks are open country.
+  if (info.style === 'rural' || info.style === 'airport') return false;
   if (info.style === 'ruralFarm') return inRects(info.paved, px, py);
   if (info.style === 'bigPark') return bigParkPath(px, py, seed);
   const lx = px - bx * BLOCK;
   const ly = py - by * BLOCK;
   if (lx < info.inX0 || lx >= info.inX1 || ly < info.inY0 || ly >= info.inY1) return true;
-  if (info.style === 'hq' || info.style === 'paved' || info.style === 'plaza' || info.style === 'suburbRetail') {
+  if (info.style === 'hq' || info.style === 'hospital' || info.style === 'paved' || info.style === 'plaza' || info.style === 'suburbRetail') {
     return !inRects(info.green, px, py);
   }
   if (info.style === 'gardenSquare' || info.style === 'terrace') {
@@ -361,6 +486,10 @@ export function onStreet(x: number, y: number, seed: number): boolean {
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
   if (majorRoadAt(px, py, zone, 1, seed) !== Road.None) return true;
+  const ground = airportGround(px, py, seed);
+  if (ground !== Ground.None) {
+    return ground === Ground.Road || ground === Ground.Runway || ground === Ground.Taxiway || ground === Ground.Apron || ground === Ground.CarPark;
+  }
   if (zone === Zone.Rural || parkBlock(bx, by, zone, seed)) return false;
   const edge = zone === Zone.Core ? CORE_IN : SUBURB_IN;
   const lx = px - bx * BLOCK;
@@ -562,6 +691,66 @@ function splitParcels(
 
 // ------------------------------------------------------------------ block generators
 
+/**
+ * A hospital's block: the main ward block along the street it fronts, with a forecourt for drop-offs; behind it the
+ * emergency department, with its ambulance bay on the back street, a car park, and a garden.
+ */
+function layoutHospital(info: BlockInfo, seed: number): void {
+  const { bx, by } = info;
+  info.style = 'hospital';
+  info.bays = [];
+  const ox = bx * BLOCK;
+  const oy = by * BLOCK;
+  const ix0 = ox + info.inX0;
+  const iy0 = oy + info.inY0;
+  const ix1 = ox + info.inX1;
+  const iy1 = oy + info.inY1;
+  const rng = makeRng(Math.floor(hash2(bx, by, seed + 71) * 4_294_967_296));
+  // Front onto the high street if there is one.
+  const fronts: number[] = [];
+  if (isArterialEdgeY(by, seed)) fronts.push(0);
+  if (isArterialEdgeX(bx + 1, seed)) fronts.push(1);
+  if (isArterialEdgeY(by + 1, seed)) fronts.push(2);
+  if (isArterialEdgeX(bx, seed)) fronts.push(3);
+  const f = fronts.length ? rng.pick(fronts) : rng.int(0, 3);
+  const alongX = f === 0 || f === 2;
+  // Local frame: u along the front, v in from it. `flip` puts the emergency department at the other end.
+  const LU = alongX ? ix1 - ix0 : iy1 - iy0;
+  const LV = alongX ? iy1 - iy0 : ix1 - ix0;
+  const flip = rng.chance(0.5);
+  const rect = (u0: number, v0: number, u1: number, v1: number): Rect => {
+    if (flip) [u0, u1] = [LU - u1, LU - u0];
+    if (f === 0) return { x0: ix0 + u0, y0: iy0 + v0, x1: ix0 + u1, y1: iy0 + v1 };
+    if (f === 2) return { x0: ix0 + u0, y0: iy1 - v1, x1: ix0 + u1, y1: iy1 - v0 };
+    if (f === 3) return { x0: ix0 + v0, y0: iy0 + u0, x1: ix0 + v1, y1: iy0 + u1 };
+    return { x0: ix1 - v1, y0: iy0 + u0, x1: ix1 - v0, y1: iy0 + u1 };
+  };
+  const back = f ^ 2;
+  // The ends of the frame: towards low u and high u, as they land in the world.
+  const uLo = alongX ? (flip ? 1 : 3) : flip ? 2 : 0;
+  const uHi = uLo ^ 2;
+  const build = (key: string, r: Rect, height: number, front: number, sides: number[]): void => {
+    const b = createBuilding(`${bx},${by},${key}`, r.x0, r.y0, r.x1, r.y1, height, 'hospital', rng.int(0, 990), sides);
+    if (!b) return;
+    b.front = front;
+    info.buildings.push(b);
+  };
+
+  const depth = Math.min(rng.int(28, 32), LV - 39);
+  build('hosp', rect(2, 6, LU - 2, 6 + depth), rng.int(26, 42), f, [f, back, uLo, uHi]);
+  const v0 = 6 + depth + 5;
+  const v1 = LV - 2;
+  const ew = rng.int(26, 30);
+  build('ae', rect(2, v0, 2 + ew, v1 - 13), rng.int(7, 9), back, [back, f, uHi]);
+  info.bays.push(rect(2, v1 - 11, 2 + ew, v1));
+  const gw = Math.min(22, LU - ew - 41);
+  const parkHi = gw >= 12 ? LU - 2 - gw - 4 : LU - 2;
+  info.parking.push(rect(ew + 7, v0, parkHi, v1));
+  if (gw >= 12) info.green.push(rect(LU - 2 - gw, v0, LU - 2, v1));
+  // A strip of lawn either side of the forecourt.
+  info.green.push(rect(2, 0, 14, 4), rect(LU - 14, 0, LU - 2, 4));
+}
+
 function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
   const zone = blockZone(bx, by, seed);
   const district = blockDistrict(bx, by, seed);
@@ -605,6 +794,32 @@ function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
     // Vehicle staging apron tucked cleanly beside the garage annex (clear of the east walkway).
     info.parking.push({ x0: ox + 73, y0: oy + 55, x1: ox + 88, y1: oy + 72 });
     return info;
+  }
+
+  if (zone !== Zone.Rural && hospitalAt(bx, by, seed)) {
+    layoutHospital(info, seed);
+    return info;
+  }
+
+  // The airport: its terminal, hangars and control tower, each in a block of its own. No farmstead goes on the road in.
+  const ap = airportSite(seed);
+  if (ap) {
+    if (ox < ap.x1 && ox + BLOCK > ap.x0 && oy < ap.y1 && oy + BLOCK > ap.y0) {
+      info.style = 'airport';
+      for (const ab of airportBuildings(ap)) {
+        if (ab.x0 < ox || ab.x1 > ox + BLOCK || ab.y0 < oy || ab.y1 > oy + BLOCK) continue;
+        const b = createBuilding(`${bx},${by},${ab.key}`, ab.x0, ab.y0, ab.x1, ab.y1, ab.height, ab.kind, Math.floor(hash2(bx, by, seed + 73) * 990), ab.sides);
+        if (!b) continue;
+        b.front = ab.front;
+        for (const [x, y, dx, dy, n] of ab.extra) {
+          for (let i = 0; i < n; i++) if (!isDoor(b, x + dx * i, y + dy * i)) b.doors.push({ x: x + dx * i, y: y + dy * i });
+        }
+        info.buildings.push(b);
+      }
+      return info;
+    }
+    const r = ap.road;
+    if (zone === Zone.Rural && r && ox < r.x1 && ox + BLOCK > r.x0 && oy < r.y1 && oy + BLOCK > r.y0) return info;
   }
 
   // Organic multi-block parks & commons (core or suburb).
@@ -1405,10 +1620,16 @@ export interface Room {
   y1: number;
 }
 
+/** What a room of a bespoke floor plan is for, so the map can furnish it. */
+export const RoomUse = { Room: 0, Corridor: 1, Lobby: 2, Ward: 3, Shop: 4, Hall: 5, Bay: 6, Office: 7 } as const;
+export type RoomUse = (typeof RoomUse)[keyof typeof RoomUse];
+
 export interface Plan {
   parts: Uint8Array;
   rooms: Room[];
   room?: Int16Array;
+  /** What each room is for, where the plan says (bespoke plans only). */
+  use?: RoomUse[];
 }
 
 const plans = new Map<Building, Plan>();
@@ -1547,6 +1768,11 @@ function makePlan(b: Building): Plan {
     return { parts, rooms };
   }
 
+  if (b.front !== undefined && (b.kind === 'hospital' || b.kind === 'terminal' || b.kind === 'hangar')) {
+    const plan = frontPlan(b, parts, b.front);
+    if (plan) return plan;
+  }
+
   if (b.house) {
     // Houses always have 2 or 3 cosy rooms, whatever their footprint.
     const first = trySplitRoom(inner, 2, 0, 0.45);
@@ -1618,14 +1844,161 @@ function makePlan(b: Building): Plan {
   return { parts, rooms };
 }
 
+/**
+ * The building as seen looking in from its `front` side: `u` along the front wall, `v` in from it, with the building
+ * `U` cells along the front and `V` deep. Converts both ways, and frame rectangles to rooms.
+ */
+function frontFrame(b: Building, front: number) {
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  const alongX = front === 0 || front === 2;
+  const U = alongX ? w : h;
+  const V = alongX ? h : w;
+  const xy = (u: number, v: number): [number, number] =>
+    front === 0 ? [b.x0 + u, b.y0 + v] : front === 2 ? [b.x0 + u, b.y1 - 1 - v] : front === 3 ? [b.x0 + v, b.y0 + u] : [b.x1 - 1 - v, b.y0 + u];
+  const uv = (x: number, y: number): [number, number] =>
+    front === 0 ? [x - b.x0, y - b.y0] : front === 2 ? [x - b.x0, b.y1 - 1 - y] : front === 3 ? [y - b.y0, x - b.x0] : [y - b.y0, b.x1 - 1 - x];
+  const room = (u0: number, v0: number, u1: number, v1: number): Room => {
+    const [ax, ay] = xy(u0, v0);
+    const [cx, cy] = xy(u1 - 1, v1 - 1);
+    return { x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx) + 1, y1: Math.max(ay, cy) + 1 };
+  };
+  return { U, V, xy, uv, room };
+}
+
+/** `n` rooms of about equal width splitting the run [lo, hi), with a one-cell wall between each: their [start, end). */
+function bays(lo: number, hi: number, n: number): [number, number][] {
+  const out: [number, number][] = [];
+  const len = hi - lo - (n - 1);
+  let at = lo;
+  for (let k = 0; k < n; k++) {
+    const end = k === n - 1 ? hi : lo + Math.round(((k + 1) * len) / n) + k;
+    out.push([at, end]);
+    at = end + 1;
+  }
+  return out;
+}
+
+/**
+ * Floor plans laid out from the building's front:
+ * - hospital: a lobby through the middle from the front door to the back, a corridor along the length of the building
+ *   from the end doors to the lobby, and wards either side of it
+ * - terminal: the airside gate lounge, a row of shops and security gates, and the landside hall
+ * - hangar: one great bay behind the doors, and offices along the back
+ * Null if the building is too small for its plan.
+ */
+function frontPlan(b: Building, parts: Uint8Array, front: number): Plan | null {
+  const { U, V, xy, uv, room } = frontFrame(b, front);
+  const w = b.x1 - b.x0;
+  const set = (u: number, v: number, part: Part) => {
+    const [x, y] = xy(u, v);
+    parts[(y - b.y0) * w + x - b.x0] = part;
+  };
+  const rooms: Room[] = [];
+  const use: RoomUse[] = [];
+  const add = (u0: number, v0: number, u1: number, v1: number, k: RoomUse) => {
+    rooms.push(room(u0, v0, u1, v1));
+    use.push(k);
+  };
+
+  if (b.kind === 'hospital') {
+    // Centre the lobby on the front and back doors, and the corridor on the doors at the ends.
+    const across: number[] = [];
+    const along: number[] = [];
+    for (const d of b.doors) {
+      const [u, v] = uv(d.x, d.y);
+      if (v === 0 || v === V - 1) across.push(u);
+      else along.push(v);
+    }
+    const mid = (xs: number[], dflt: number) => (xs.length ? xs.reduce((a, c) => a + c, 0) / xs.length : dflt);
+    const L0 = Math.floor(mid(across, (U - 1) / 2) - 3.5);
+    const L1 = L0 + 8;
+    const C0 = Math.floor(mid(along, (V - 1) / 2) - 1);
+    const C1 = C0 + 3;
+    if (C0 < 5 || C1 > V - 5 || L0 < 5 || L1 > U - 5) return null;
+    add(L0, 1, L1, V - 1, RoomUse.Lobby);
+    for (let v = 1; v < V - 1; v++) {
+      const p = v >= C0 && v < C1 ? Part.Door : Part.Partition;
+      set(L0 - 1, v, p);
+      set(L1, v, p);
+    }
+    for (const [s0, s1] of [[1, L0 - 1], [L1 + 1, U - 1]]) {
+      add(s0, C0, s1, C1, RoomUse.Corridor);
+      // The corridor's walls hold the building up.
+      for (let u = s0; u < s1; u++) {
+        set(u, C0 - 1, Part.Wall);
+        set(u, C1, Part.Wall);
+      }
+      const n = Math.max(1, Math.round((s1 - s0 + 1) / 8));
+      const wards = bays(s0, s1, n);
+      for (let k = 0; k < wards.length; k++) {
+        const [r0, r1] = wards[k];
+        if (k > 0) {
+          for (let v = 1; v < C0 - 1; v++) set(r0 - 1, v, Part.Partition);
+          for (let v = C1 + 1; v < V - 1; v++) set(r0 - 1, v, Part.Partition);
+        }
+        add(r0, 1, r1, C0 - 1, RoomUse.Ward);
+        add(r0, C1 + 1, r1, V - 1, RoomUse.Ward);
+        const m = Math.floor((r0 + r1) / 2);
+        for (const u of r1 - r0 >= 6 ? [m - 1, m] : [m]) {
+          set(u, C0 - 1, Part.Door);
+          set(u, C1, Part.Door);
+        }
+      }
+    }
+    return { parts, rooms, use };
+  }
+
+  if (b.kind === 'terminal') {
+    if (V < 30 || U < 24) return null;
+    const wA = Math.round(V * 0.37);
+    const wB = wA + 12;
+    add(1, 1, U - 1, wA, RoomUse.Hall);
+    add(1, wB + 1, U - 1, V - 1, RoomUse.Hall);
+    for (let u = 1; u < U - 1; u++) {
+      set(u, wA, Part.Wall);
+      set(u, wB, Part.Wall);
+    }
+    const shops = bays(1, U - 1, Math.max(2, Math.round((U - 2) / 10)));
+    for (let k = 0; k < shops.length; k++) {
+      const [r0, r1] = shops[k];
+      if (k > 0) for (let v = wA + 1; v < wB; v++) set(r0 - 1, v, Part.Partition);
+      add(r0, wA + 1, r1, wB, RoomUse.Shop);
+      const m = Math.floor((r0 + r1) / 2);
+      for (const u of [m - 1, m]) {
+        set(u, wA, Part.Door);
+        set(u, wB, Part.Door);
+      }
+    }
+    return { parts, rooms, use };
+  }
+
+  // Hangar.
+  if (V < 24 || U < 20) return null;
+  const back = V - 11;
+  add(1, 1, U - 1, back, RoomUse.Bay);
+  for (let u = 1; u < U - 1; u++) set(u, back, Part.Partition);
+  const offices = bays(1, U - 1, Math.max(2, Math.round((U - 2) / 12)));
+  for (let k = 0; k < offices.length; k++) {
+    const [r0, r1] = offices[k];
+    if (k > 0) for (let v = back + 1; v < V - 1; v++) set(r0 - 1, v, Part.Partition);
+    add(r0, back + 1, r1, V - 1, RoomUse.Office);
+    set(Math.floor((r0 + r1) / 2), back, Part.Door);
+  }
+  return { parts, rooms, use };
+}
+
 // ------------------------------------------------------------------ cover
 
-export const Cover = { None: 0, Tree: 1, Hedge: 2, Fence: 3 } as const;
+export const Cover = { None: 0, Tree: 1, Hedge: 2, Fence: 3, Aircraft: 4 } as const;
 export type Cover = (typeof Cover)[keyof typeof Cover];
-export const COVER_HP: readonly number[] = [0, 80, 40, 20];
-export const COVER_SOAK: readonly number[] = [0, 0.1, 0.15, 0.2];
-/** Extra movement cost per metre to push through a hedge or climb over a fence (cleared cover costs nothing extra). */
-export const COVER_SLOW: readonly number[] = [0, 0, 1.25, 1.75];
+export const COVER_HP: readonly number[] = [0, 80, 40, 20, 100];
+export const COVER_SOAK: readonly number[] = [0, 0.1, 0.15, 0.2, 0.25];
+/**
+ * Extra movement cost per metre to push through a hedge, climb over a fence or clamber over a parked aircraft's
+ * fuselage (cleared cover costs nothing extra).
+ */
+export const COVER_SLOW: readonly number[] = [0, 0, 1.25, 1.75, 3];
 
 /** Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares with one? */
 export function treeAt(x: number, y: number, seed: number, cell: number, density: number): boolean {
@@ -1755,10 +2128,17 @@ export function coverAt(x: number, y: number, seed: number): Cover {
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
   if (majorRoadAt(px, py, zone, 1, seed, blockNoCurvedRoad(bx, by, seed)) !== Road.None) return Cover.None;
+  // The airfield is mown grass and tarmac inside a perimeter fence, with trees planted between the car park's rows and
+  // aircraft parked on the apron: their fuselages and engines are cover, though anyone can walk under the wings.
+  const ground = airportGround(px, py, seed);
+  if (ground !== Ground.None) {
+    if (ground === Ground.Apron) return planeCover(px, py, seed) ? Cover.Aircraft : Cover.None;
+    return ground === Ground.Fence ? Cover.Fence : ground === Ground.Tree ? Cover.Tree : Cover.None;
+  }
   const info = blockInfo(bx, by, seed);
   let c: Cover = Cover.None;
 
-  if (info.style === 'rural' || info.style === 'ruralFarm') {
+  if (info.style === 'rural' || info.style === 'ruralFarm' || info.style === 'airport') {
     if (info.buildings.length && (inBuildingOrShadow(info.buildings, px, py) || inRects(info.paved, px, py))) {
       return Cover.None;
     }
@@ -1772,7 +2152,7 @@ export function coverAt(x: number, y: number, seed: number): Cover {
     if (lx < info.inX0 || lx >= info.inX1 || ly < info.inY0 || ly >= info.inY1) return Cover.None;
     if (info.buildings.length && inBuildingOrShadow(info.buildings, px, py)) return Cover.None;
 
-    if (info.style === 'hq') {
+    if (info.style === 'hq' || info.style === 'hospital') {
       if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.38)) c = Cover.Tree;
     } else if (info.style === 'pocketPark') {
       if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.5)) c = Cover.Tree;

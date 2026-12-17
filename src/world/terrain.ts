@@ -8,10 +8,16 @@ import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, Cover, District, HEDGEROW, HIGHWAY_BRIDGE_MIN, PLAN_S, Part, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
   Zone, arterialDistX, arterialDistY, bigParkPath, bigParkTree, blockBigPark, blockDistrict, blockInfo,
-  blockNoCurvedRoad, blockZone, elevation, elevationSlope, fieldInfo, forestAt, hqBlock, inBuildingOrShadow, isDoor,
-  majorRoadAt, onRing, partAt, riverSlope, riverValue, roomAt, streetHalfWidth, treeAt, yardEdge, type BlockInfo,
-  type Building, type Rect,
+  blockNoCurvedRoad, blockZone, elevation, elevationSlope, fieldInfo, forestAt, hqBlock, inBuildingOrShadow,
+  isDoor, majorRoadAt, onRing, partAt, planOf, riverSlope, riverValue, roomAt, RoomUse, streetHalfWidth, treeAt,
+  yardEdge, type BlockInfo, type Building, type Rect,
 } from './city';
+import {
+  CAR_AISLE, CAR_BAYS, CAR_C0, CAR_CROSS, CAR_CROSS_W, CAR_ROW, Ground, HANGAR_A0, HANGAR_A1, HANGAR_C0, LOOP, ROAD_A, ROAD_HALF, ROUNDABOUT, RWY_A0, RWY_A1, RWY_C, RWY_HALF,
+  STAND_R, STAND_STEP, STAND_STOP, TAXILANES, TAXILANE_C, TAXIWAYS, TERM_A0, TERM_A1, TERM_C0, TERM_C1, TWY_C, TWY_HALF,
+  STANDS, STAND_A0, PlanePart, airfield, airportBuildings, airportSite, groundLocal, inSite, loopDist, pieceDist, planeAt, planeHit,
+  toLocal, type AirportSite, type Piece, type Plane,
+} from './airport';
 import { gridDist } from './noise';
 
 // ---------------------------------------------------------------- colours
@@ -85,6 +91,31 @@ const C = {
   carpet: rgb(112, 120, 128),
   concrete: rgb(142, 140, 136),
   outside: rgb(24, 26, 30),
+  // Hospitals
+  hospRoof: rgb(150, 152, 148),
+  hospFloor: rgb(196, 204, 198),
+  hospCorridor: rgb(160, 186, 182),
+  bed: rgb(236, 236, 230),
+  blanket: rgb(146, 178, 204),
+  // The airport
+  termRoof: rgb(180, 186, 194),
+  termGlass: rgb(132, 166, 192),
+  termFloor: rgb(204, 200, 190),
+  shopFloor: rgb(176, 154, 122),
+  hangarRoof: rgb(116, 128, 142),
+  ctlRoof: rgb(58, 64, 72),
+  ctlGlass: rgb(96, 156, 176),
+  airGrass: rgb(92, 124, 64),
+  runway: rgb(52, 52, 56),
+  taxiway: rgb(62, 62, 66),
+  apron: rgb(152, 150, 144),
+  red: rgb(186, 52, 44),
+  // Parked aircraft
+  planeWhite: rgb(236, 238, 240),
+  planeWing: rgb(204, 208, 212),
+  planeEngine: rgb(148, 152, 158),
+  planeGlass: rgb(38, 50, 64),
+  prop: rgb(56, 56, 60),
 };
 
 const FIELDS: RGB[] = [
@@ -203,6 +234,10 @@ function planColor(b: Building, x: number, y: number, s: number): RGB {
     }
     return s <= 0.25 && ((cx + cy) & 1) ? shade(c, 0.95) : c;
   }
+  if (b.kind === 'hospital' || b.kind === 'terminal' || b.kind === 'hangar') {
+    const c = furnished(b, x, y, cx, cy, s);
+    if (c !== null) return c;
+  }
   const baseFloor =
     b.house || b.kind === 'rowhouse'
       ? C.boards
@@ -217,6 +252,50 @@ function planColor(b: Building, x: number, y: number, s: number): RGB {
     if (b.kind === 'office' || b.kind === 'tower') return ((cx + cy) & 1) ? shade(c, 0.95) : c;
   }
   return c;
+}
+
+/**
+ * Floors of the bespoke plans, by what each room is for: hospital wards with beds along the outside wall, pale
+ * corridors and lobby, the terminal's tiled halls and shops, a hangar bay's painted safety line, offices in carpet.
+ * Null where the plan doesn't say.
+ */
+function furnished(b: Building, x: number, y: number, cx: number, cy: number, s: number): RGB | null {
+  const plan = planOf(b);
+  const rm = roomAt(b, cx, cy);
+  const use = rm >= 0 ? plan.use?.[rm] : undefined;
+  if (use === undefined) return null;
+  const r = plan.rooms[rm];
+  const tint = 0.95 + 0.07 * hash2(rm, b.roof, 23);
+  switch (use) {
+    case RoomUse.Ward: {
+      if (s <= 0.5) {
+        // Beds head-on to whichever side of the ward is the outside wall, one every 2.6 m.
+        const ns = r.y0 === b.y0 + 1 || r.y1 === b.y1 - 1;
+        const fromWall = ns ? (r.y0 === b.y0 + 1 ? y - r.y0 : r.y1 - y) : r.x0 === b.x0 + 1 ? x - r.x0 : r.x1 - x;
+        const along = ns ? x - r.x0 : y - r.y0;
+        const len = ns ? r.x1 - r.x0 : r.y1 - r.y0;
+        if (fromWall >= 0.2 && fromWall < 2.2 && along >= 0.7 && along < len - 0.7 && (along - 0.7) % 2.6 < 1.1) {
+          return fromWall < 0.7 ? C.bed : C.blanket;
+        }
+      }
+      return shade(C.hospFloor, tint);
+    }
+    case RoomUse.Corridor:
+      return C.hospCorridor;
+    case RoomUse.Lobby:
+      return s <= 0.25 && ((cx + cy) & 1) ? shade(C.hospCorridor, 1.04) : shade(C.hospCorridor, 1.1);
+    case RoomUse.Hall:
+      return s <= 0.35 && ((Math.floor(x / 2) + Math.floor(y / 2)) & 1) ? shade(C.termFloor, 0.95) : C.termFloor;
+    case RoomUse.Shop:
+      return shade(C.shopFloor, tint);
+    case RoomUse.Bay: {
+      const e = Math.min(x - r.x0, r.x1 - x, y - r.y0, r.y1 - y);
+      if (s <= 0.5 && e > 1.6 && e < 1.95) return C.yellow;
+      return C.concrete;
+    }
+    default:
+      return shade(C.carpet, tint);
+  }
 }
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
@@ -245,6 +324,10 @@ function cachedTreeAt(x: number, y: number, seed: number, cell: number, density:
 function paletteFor(b: Building): RGB {
   switch (b.kind) {
     case 'hq': return C.hqRoof;
+    case 'hospital': return C.hospRoof;
+    case 'terminal': return C.termRoof;
+    case 'hangar': return C.hangarRoof;
+    case 'control': return C.ctlRoof;
     case 'tower': return TOWER_ROOFS[b.roof % TOWER_ROOFS.length];
     case 'office': return OFFICE_ROOFS[b.roof % OFFICE_ROOFS.length];
     case 'apartment': return APARTMENT_ROOFS[b.roof % APARTMENT_ROOFS.length];
@@ -304,6 +387,9 @@ function buildingColor(list: readonly Building[], x: number, y: number, seed: nu
     return C.hqRoof;
   }
 
+  if (b.kind === 'hospital') return hospitalRoof(b, roof, x, y, seed, s);
+  if (b.kind === 'terminal' || b.kind === 'hangar' || b.kind === 'control') return airportRoof(b, roof, x, y, s);
+
   if (b.kind === 'warehouse') {
     if (s <= 1) {
       // Skylight strips + corrugated metal ribs.
@@ -352,6 +438,63 @@ function buildingColor(list: readonly Building[], x: number, y: number, seed: nu
     const ay = Math.floor(y / 4);
     if (hash2(ax, ay, seed + 15) < 0.08 && x - ax * 4 < 1.6 && y - ay * 4 < 1.6) return C.ac;
   }
+  return roof;
+}
+
+/**
+ * A hospital's roof: plain grey, like an office's, with plant on it. The main ward block has a helipad at one end: a
+ * darker pad, ringed and lettered like the ones on the tallest towers.
+ */
+function hospitalRoof(b: Building, roof: RGB, x: number, y: number, seed: number, s: number): RGB {
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  const long = Math.max(w, h);
+  const short = Math.min(w, h);
+  if (long >= 50 && short >= 24) {
+    const alongX = w >= h;
+    const off = long / 2 - short / 2 - 1;
+    const dx = x - ((b.x0 + b.x1) / 2 + (alongX ? off : 0));
+    const dy = y - ((b.y0 + b.y1) / 2 + (alongX ? 0 : off));
+    const d = Math.hypot(dx, dy);
+    if (d < 7.5) {
+      if (d > 6.4) return C.helipad;
+      // The H stands across the building, so it reads from along it: p across the letter, q up it.
+      const p = Math.abs(alongX ? dx : dy);
+      const q = Math.abs(alongX ? dy : dx);
+      if (s <= 1 && ((Math.abs(p - 2) < 0.55 && q < 3.2) || (p < 2.6 && q < 0.55))) return C.helipad;
+      return shade(roof, 0.82);
+    }
+  }
+  if (s <= 1) {
+    const ax = Math.floor(x / 4);
+    const ay = Math.floor(y / 4);
+    if (hash2(ax, ay, seed + 15) < 0.08 && x - ax * 4 < 1.6 && y - ay * 4 < 1.6) return C.ac;
+  }
+  return roof;
+}
+
+/** The terminal's roof with a glazed spine along it, a hangar's barrel vault, and the control tower's glass cab. */
+function airportRoof(b: Building, roof: RGB, x: number, y: number, s: number): RGB {
+  const alongX = b.front === 0 || b.front === 2;
+  // u along the front, v in from it, both from the building's corner.
+  const u = alongX ? x - b.x0 : y - b.y0;
+  const v = alongX ? y - b.y0 : x - b.x0;
+  const U = alongX ? b.x1 - b.x0 : b.y1 - b.y0;
+  const V = alongX ? b.y1 - b.y0 : b.x1 - b.x0;
+  if (b.kind === 'terminal') {
+    if (Math.abs(v - V / 2) < V * 0.09) return (u % 8) < 0.6 && s <= 1 ? shade(C.termGlass, 0.8) : C.termGlass;
+    if (s <= 2 && (u % 12) < 0.8) return shade(roof, 0.9);
+    return roof;
+  }
+  if (b.kind === 'hangar') {
+    const f = 0.8 + 0.28 * Math.sin((Math.PI * u) / U);
+    if (s <= 1 && (v % 6) < 0.5) return shade(roof, f * 0.9);
+    return shade(roof, f);
+  }
+  // The control tower: a ring of glass round the cab, an antenna mast in the middle.
+  const e = Math.min(u, U - u, v, V - v);
+  if (e < 3.2) return C.ctlGlass;
+  if (Math.hypot(u - U / 2, v - V / 2) < 1.2) return C.ac;
   return roof;
 }
 
@@ -482,6 +625,23 @@ function urbanBlock(info: BlockInfo, x: number, y: number, seed: number, s: numb
     return base;
   }
 
+  if (info.style === 'hospital') {
+    const inGreen = inRects(info.green, cx, cy);
+    const onBay = !inGreen && !!info.bays && inRects(info.bays, x, y);
+    const onPark = !inGreen && !onBay && inRects(info.parking, x, y);
+    const base = inGreen ? C.courtyard : onPark ? shade(C.paved, 0.88) : onBay ? C.paved : C.plaza;
+    if (shadowed) return shade(base, 0.65);
+    if (inGreen) return cachedTreeAt(cx, cy, seed, 8, 0.38, s) ? C.canopy : C.courtyard;
+    if (onPark) return parkingColor(base, x, y, s);
+    if (onBay) {
+      // Thin yellow hatching keeps the ambulance bay clear.
+      if (s > 0.5) return C.paved;
+      return ((x + y) % 3 + 3) % 3 < 0.3 ? mix(C.paved, C.yellow, 0.55) : C.paved;
+    }
+    if (s <= 0.5 && (((Math.floor(x / 3) + Math.floor(y / 3)) & 1) === 0)) return shade(C.plaza, 0.95);
+    return base;
+  }
+
   if (info.style === 'paved' || info.style === 'suburbRetail') {
     const inGreen = info.green.length > 0 && inRects(info.green, cx, cy);
     const base = inGreen ? C.park : C.paved;
@@ -548,6 +708,328 @@ function rural(info: BlockInfo | null, x: number, y: number, seed: number, s: nu
   return field;
 }
 
+// ---------------------------------------------------------------- the airport
+
+/** Is |v| within a painted line `half` metres either side of 0, drawn a little over a sample wide so no sample misses it? */
+const line = (v: number, half: number, s: number): boolean => Math.abs(v) < Math.max(half, s * 0.55);
+
+/** Seven-segment digits for the runway's designators: bits a b c d e f g = 1 2 4 8 16 32 64. */
+const SEGMENTS = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];
+
+/** Is (gx, gy) on digit `n`, drawn 9 m wide and 18 m tall from its top-left corner with 1.8 m strokes? */
+function onDigit(n: number, gx: number, gy: number): boolean {
+  if (gx < 0 || gx >= 9 || gy < 0 || gy >= 18) return false;
+  const m = SEGMENTS[n];
+  const t = 1.8;
+  const top = gy < 9;
+  return (
+    (m & 1 && gy < t) ||
+    (m & 8 && gy >= 18 - t) ||
+    (m & 64 && Math.abs(gy - 9) < t / 2) ||
+    (m & (top ? 32 : 16) && gx < t) ||
+    (m & (top ? 2 : 4) && gx >= 9 - t)
+  ) as boolean;
+}
+
+/**
+ * The runway: asphalt with its piano-key thresholds, designators (09/27 or 18/36, by which way it runs), touchdown
+ * zone and aiming point bars, edge lines and a dashed centreline. `wo` is the offset across it in world terms.
+ */
+function runwayColor(ap: AirportSite, a: number, c: number, s: number): RGB {
+  if (s > 2) return C.runway;
+  const rc = c - RWY_C;
+  const arc = Math.abs(rc);
+  const lowEnd = a - RWY_A0 < RWY_A1 - a;
+  const d = lowEnd ? a - RWY_A0 : RWY_A1 - a;
+  if (line(arc - (RWY_HALF - 1.5), 0.5, s)) return C.marking;
+  if (d >= 6 && d < 36 && arc >= 3 && arc < 24.6 && (arc - 3) % 3.6 < 1.8) return C.marking;
+  if (d >= 48 && d < 66) {
+    // Facing the way a plane lands from this end: its right is +y going east, −y going west, −x going south, +x north.
+    const wo = ap.flip ? -rc : rc;
+    const right = ap.horiz ? (lowEnd ? wo : -wo) : lowEnd ? -wo : wo;
+    const num = ap.horiz ? (lowEnd ? [0, 9] : [2, 7]) : lowEnd ? [1, 8] : [3, 6];
+    const gy = 66 - d;
+    if (onDigit(num[0], right + 10.5, gy) || onDigit(num[1], right - 1.5, gy)) return C.marking;
+  }
+  if (d >= 400 && d < 445 && arc >= 8 && arc < 17) return C.marking;
+  for (const [at, n] of TDZ) {
+    if (d >= at && d < at + 22.5) {
+      for (let k = 0; k < n; k++) if (arc >= 5 + 3.6 * k && arc < 6.8 + 3.6 * k) return C.marking;
+    }
+  }
+  if (d >= 80 && line(rc, 0.45, s) && (a - RWY_A0) % 50 < 30) return C.marking;
+  if (onLeadLine(a, c, s)) return C.yellow;
+  // Rubber laid down where the wheels touch.
+  if (d >= 150 && d < 900 && arc > 2 && arc < 11 && hash2(Math.floor(a / 3), Math.floor(c), 81) < 0.45) return shade(C.runway, 0.8);
+  return C.runway;
+}
+
+/** Touchdown zone markings: how far in from the threshold, and how many bars each side. */
+const TDZ: readonly [number, number][] = [[150, 3], [300, 2], [600, 2], [750, 1], [900, 1]];
+
+/** Blast pads: a darker asphalt with yellow chevrons pointing back to the runway, not to be landed on. */
+function blastPadColor(out: number, rc: number, s: number): RGB {
+  const pad = shade(C.runway, 0.9);
+  if (s > 2) return pad;
+  const v = out - Math.abs(rc) * 0.8;
+  if (Math.abs(rc) < RWY_HALF - 2 && (((v % 15) + 15) % 15) < Math.max(2.5, s)) return C.yellow;
+  return pad;
+}
+
+/** The taxiway centrelines that begin on the runway's centreline: the links at its ends and the high-speed exits. */
+const LEADS = TAXIWAYS.filter((p) => !p.arc && p.c0 === RWY_C);
+/** The holding points on them are this far out across from the runway's centreline. */
+const HOLD_C = RWY_C + RWY_HALF + 60;
+
+/** How far along straight centreline `p` (a, c) is from its start, and how far to one side of it. */
+function alongAcross(p: Piece, a: number, c: number): [number, number] {
+  const va = p.a1 - p.a0;
+  const vc = p.c1 - p.c0;
+  const len = Math.hypot(va, vc);
+  const da = a - p.a0;
+  const dc = c - p.c0;
+  return [(da * va + dc * vc) / len, (dc * va - da * vc) / len];
+}
+
+/** The lead-in lines to the hangars curve off the parallel taxiway this tightly. */
+const HANGAR_LEAD_R = 30;
+
+/**
+ * Is (a, c) on a lead-in line at `ak`: straight from `base + r` to `stop`, then branching both ways in quarter circles
+ * of radius `r` to run into the line at `base`?
+ */
+function onLeadIn(a: number, c: number, ak: number, base: number, stop: number, r: number, w: number): boolean {
+  const top = base + r;
+  if (c >= top) return c < stop && Math.abs(a - ak) < w;
+  if (c < base - w || Math.abs(a - ak) > r + w) return false;
+  const side = a < ak ? -1 : 1;
+  return Math.abs(Math.hypot(a - (ak + side * r), c - top) - r) < w;
+}
+
+/**
+ * Is (a, c) on one of the yellow lines aircraft steer by: the taxiways' centrelines, curving with them; the apron's
+ * taxilane and its S-bends; the lead-in lines curving into each stand and up to each hangar? `airfield` must hold the
+ * point already.
+ */
+function onGuideLine(a: number, c: number, s: number): boolean {
+  const w = Math.max(0.15, s * 0.55);
+  if (airfield.line < w) return true;
+  for (const p of TAXILANES) {
+    if (a < p.lo - w || a > p.hi + w || c < p.clo - w || c > p.chi + w) continue;
+    if (pieceDist(p, a, c) < w) return true;
+  }
+  if (a >= TERM_A0 && a < TERM_A1 && c >= TAXILANE_C - w && c < STAND_STOP) {
+    const k = Math.max(0, Math.min(STANDS - 1, Math.round((a - STAND_A0) / STAND_STEP)));
+    if (onLeadIn(a, c, STAND_A0 + k * STAND_STEP, TAXILANE_C, STAND_STOP, STAND_R, w)) return true;
+  }
+  if (a >= HANGAR_A0 - HANGAR_LEAD_R && a < HANGAR_A1 + HANGAR_LEAD_R && c >= TWY_C - w && c < HANGAR_C0 - 6) {
+    const k = Math.max(0, Math.min((HANGAR_A1 - HANGAR_A0) / BLOCK - 1, Math.floor((a - HANGAR_A0) / BLOCK)));
+    if (onLeadIn(a, c, HANGAR_A0 + k * BLOCK + BLOCK / 2, TWY_C, HANGAR_C0 - 6, HANGAR_LEAD_R, w)) return true;
+  }
+  return false;
+}
+
+/**
+ * The yellow lead-off lines on the runway, from its centreline out along each exit, and onto it at its ends: drawn
+ * under the white markings, as they're painted.
+ */
+function onLeadLine(a: number, c: number, s: number): boolean {
+  const w = Math.max(0.15, s * 0.55);
+  for (const p of LEADS) {
+    if (a < p.lo - w || a > p.hi + w || c < p.clo - w || c > p.chi + w) continue;
+    if (pieceDist(p, a, c) < w) return true;
+  }
+  return false;
+}
+
+/**
+ * Taxiways: a yellow centreline curving with them, double yellow edges round their fillets, and holding points across
+ * them where they lead onto the runway, the dashed lines on the runway's side.
+ */
+function taxiwayColor(a: number, c: number, s: number): RGB {
+  if (s > 2) return C.taxiway;
+  if (c >= HOLD_C - 1 && c < HOLD_C + 12) {
+    for (const p of LEADS) {
+      const [t, u] = alongAcross(p, a, c);
+      const th = ((HOLD_C - RWY_C) * Math.hypot(p.a1 - p.a0, p.c1 - p.c0)) / (p.c1 - p.c0);
+      const h = t - th;
+      if (h < 0 || h >= 3.15 || Math.abs(u) > TWY_HALF + 4) continue;
+      if (s > 0.6) return C.yellow;
+      const k = Math.floor(h / 0.45);
+      if (k % 2 === 0 && (k >= 4 || (((u % 2) + 2) % 2) < 1)) return C.yellow;
+    }
+  }
+  if (onGuideLine(a, c, s)) return C.yellow;
+  const e = -airfield.paved;
+  if (s <= 0.5 && ((e > 0.5 && e < 0.8) || (e > 1 && e < 1.3))) return C.yellow;
+  return C.taxiway;
+}
+
+/**
+ * The apron: concrete slabs, the taxilane and the lead-in lines curving into each stand, a stop bar where each
+ * aircraft's nose wheel stops, and the service road along the front of the terminal.
+ */
+function apronColor(a: number, c: number, s: number): RGB {
+  if (s <= 2) {
+    if (onGuideLine(a, c, s)) return C.yellow;
+    if (a >= TERM_A0 && a < TERM_A1) {
+      const k = Math.max(0, Math.min(STANDS - 1, Math.round((a - STAND_A0) / STAND_STEP)));
+      if (Math.abs(a - (STAND_A0 + k * STAND_STEP)) < 3 && c >= STAND_STOP && c < STAND_STOP + Math.max(0.6, s)) return C.yellow;
+      // The service road along the front of the terminal, red line on the apron side.
+      if (line(c - (TERM_C0 - 13), 0.2, s)) return C.red;
+      if (s <= 0.5 && Math.abs(c - (TERM_C0 - 6.5)) < 0.15 && a % 6 < 3) return C.marking;
+    }
+  }
+  if (s <= 0.35 && (a % 5 < 0.08 || c % 5 < 0.08)) return shade(C.apron, 0.92);
+  return C.apron;
+}
+
+/** The car park: rows of bays along the loop either side of each aisle, the bays marked out in white. */
+function carParkColor(a: number, c: number, s: number): RGB {
+  const base = shade(C.paved, 0.92);
+  if (s > 0.85) return base;
+  const row = c - CAR_C0 - Math.floor((c - CAR_C0) / CAR_ROW) * CAR_ROW;
+  // Bays either side of the aisle: their ends against it, and the lines between them.
+  const bay = row < CAR_BAYS ? CAR_BAYS - row : row >= CAR_BAYS + CAR_AISLE && row < 2 * CAR_BAYS + CAR_AISLE ? row - CAR_BAYS - CAR_AISLE : -1;
+  if (bay < 0 || a < LOOP.a0 || a >= LOOP.a1 || (a - LOOP.a0) % CAR_CROSS < CAR_CROSS_W) return base;
+  if (bay < 0.15 || ((a % 2.5) + 2.5) % 2.5 < 0.15) return C.parkLine;
+  return base;
+}
+
+/** How far round the loop road (a, c) is, for dashing its centreline. */
+function loopAlong(a: number, c: number): number {
+  if (a >= LOOP.a0 && a < LOOP.a1) return c < LOOP.c ? a : 2 * LOOP.a1 - a;
+  const end = a < LOOP.a0 ? LOOP.a0 : LOOP.a1;
+  return end + Math.atan2(c - LOOP.c, a - end) * LOOP.r;
+}
+
+/**
+ * Landside roads: the pavement and drop-off lane along the front of the terminal, the loop road round the car park
+ * with a dashed centreline, the roundabout, and the road in from the gate.
+ */
+function landsideRoad(a: number, c: number, s: number): RGB {
+  const kerb = a >= LOOP.a0 && a < LOOP.a1 && c < LOOP.c - LOOP.r - ROAD_HALF;
+  if (kerb && c < TERM_C1 + 3) return C.sidewalk;
+  const ring = Math.hypot(a - ROUNDABOUT.a, c - ROUNDABOUT.c);
+  if (ring < ROUNDABOUT.r) {
+    // A white kerb round the island.
+    return s <= 0.5 && ring < ROUNDABOUT.island + 0.4 ? C.marking : C.arterial;
+  }
+  if (s <= 0.28 && !kerb) {
+    const gate = c >= ROUNDABOUT.c && Math.abs(a - ROAD_A) < ROAD_HALF;
+    const off = gate ? a - ROAD_A : loopDist(a, c);
+    const along = gate ? c : loopAlong(a, c);
+    if (line(off, 0.12, s) && (((along % 9) + 9) % 9) < 3) return C.marking;
+  }
+  return C.arterial;
+}
+
+/** Each airline's colours, on its aircraft's tail fins and engines. */
+const LIVERY: readonly RGB[] = [
+  rgb(196, 40, 48), rgb(28, 58, 136), rgb(0, 122, 112), rgb(232, 160, 28), rgb(98, 44, 128), rgb(24, 112, 200), rgb(58, 58, 64),
+];
+
+/** The colour of part `part` of parked aircraft `p`. */
+function planeColor(part: PlanePart, p: Plane): RGB {
+  switch (part) {
+    case PlanePart.Fin: return LIVERY[p.livery % LIVERY.length];
+    case PlanePart.Glass: return C.planeGlass;
+    case PlanePart.Engine: return p.livery & 1 ? LIVERY[p.livery % LIVERY.length] : C.planeEngine;
+    case PlanePart.Prop: return C.prop;
+    case PlanePart.Wing:
+    case PlanePart.Tail: return C.planeWing;
+    default: return C.planeWhite;
+  }
+}
+
+/** Roof colour, zoomed out past the block layouts, if (x, y) is on one of the airport's buildings. */
+function airportRoofFar(ap: AirportSite, x: number, y: number): RGB | null {
+  for (const b of airportBuildings(ap)) {
+    if (x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) {
+      return b.kind === 'terminal' ? C.termRoof : b.kind === 'hangar' ? C.hangarRoof : C.ctlRoof;
+    }
+  }
+  return null;
+}
+
+/** How far the aircraft parked on the apron throw their shadows, towards +x and +y like the buildings'. */
+const PLANE_SHADOW = 2.5;
+
+/**
+ * Colour of the airport at (x, y), or null if it isn't there. Buildings are drawn already when s <= 6, and `info` is
+ * the block's layout then, for their shadows.
+ */
+function airportColor(ap: AirportSite, x: number, y: number, s: number, info: BlockInfo | null): RGB | null {
+  if (!inSite(ap, x, y)) {
+    const r = ap.road;
+    if (!r) return null;
+    // Zoomed out, the road in is drawn as wide as the trunk roads are.
+    const p = s > 2 && s <= 170 ? Math.max(0, s * 0.55 - 6) : 0;
+    if (x < r.x0 - p || x >= r.x1 + p || y < r.y0 - p || y >= r.y1 + p) return null;
+    if (s <= 0.28) {
+      const across = r.x1 - r.x0 < r.y1 - r.y0 ? x - (r.x0 + r.x1) / 2 : y - (r.y0 + r.y1) / 2;
+      const along = r.x1 - r.x0 < r.y1 - r.y0 ? y : x;
+      if (line(across, 0.12, s) && (along % 9 + 9) % 9 < 3) return C.marking;
+    }
+    return C.arterial;
+  }
+  if (s > 6) {
+    const roof = airportRoofFar(ap, x, y);
+    if (roof !== null) return roof;
+  }
+  const [a, c] = toLocal(ap, x, y);
+  const g = groundLocal(a, c, s > 2 ? Math.max(0, s * 0.5 - RWY_HALF) : 0, s > 2 && s <= 60 ? Math.max(0, s * 0.5 - TWY_HALF) : 0);
+  const planes = g === Ground.Apron && s <= 12;
+  if (planes) {
+    const part = planeAt(a, c, ap.seed);
+    if (part && planeHit.plane) return planeColor(part, planeHit.plane);
+  }
+  const col = airportGroundColor(ap, g, a, c, s);
+  if (col === null) return null;
+  // Shadows of the buildings, and of the aircraft parked on the apron.
+  if (s <= 6 && info !== null && info.buildings.length > 0 && inBuildingOrShadow(info.buildings, x, y)) return shade(col, 0.68);
+  if (planes) {
+    const [sa, sc] = toLocal(ap, x - PLANE_SHADOW, y - PLANE_SHADOW);
+    if (planeAt(sa, sc, ap.seed)) return shade(col, 0.68);
+  }
+  return col;
+}
+
+/** Colour of airport ground `g` at local point (a, c). */
+function airportGroundColor(ap: AirportSite, g: Ground, a: number, c: number, s: number): RGB | null {
+  switch (g) {
+    case Ground.None:
+      return null;
+    case Ground.Runway:
+      if (a < RWY_A0) return blastPadColor(RWY_A0 - a, c - RWY_C, s);
+      if (a >= RWY_A1) return blastPadColor(a - RWY_A1, c - RWY_C, s);
+      return runwayColor(ap, a, c, s);
+    case Ground.Taxiway:
+      return taxiwayColor(a, c, s);
+    case Ground.Apron:
+      return apronColor(a, c, s);
+    case Ground.CarPark:
+      return carParkColor(a, c, s);
+    case Ground.Tree:
+      return s <= 4 ? C.canopy : mix(C.canopy, shade(C.airGrass, 1.05), 0.5);
+    case Ground.Road:
+      return landsideRoad(a, c, s);
+    case Ground.Fence:
+      return s <= 1 ? C.fence : mix(C.airGrass, C.fence, Math.min(1, 1 / s));
+    default: {
+      // Approach lights run out from the ends of the blast pads across the grass.
+      if (s <= 2) {
+        const out = a < RWY_A0 ? RWY_A0 - a : a >= RWY_A1 ? a - RWY_A1 : -1;
+        const rc = Math.abs(c - RWY_C);
+        if (out > 0 && ((out % 30 < 1 && rc < 1) || (out >= 150 && out < 151 && rc < 15))) return C.marking;
+      }
+      // Landside lawns; airside, the grass between the pavements, mown in stripes along the runway.
+      if (c >= TERM_C1) return shade(C.airGrass, 1.05);
+      return s <= 4 && Math.floor(a / 12) & 1 ? shade(C.airGrass, 0.94) : C.airGrass;
+    }
+  }
+}
+
 const DRY = 1;
 const NO_RIVER = 2;
 const DEEP = 4;
@@ -565,7 +1047,7 @@ export function sampleColor(x: number, y: number, seed: number, s: number, facts
 export const PART_COLOR: readonly RGB[] = [-1, -1, C.wall, C.door, C.plaster];
 
 /** What each kind of cover looks like close up, where the map draws it a cell at a time. */
-export const COVER_COLOR: readonly RGB[] = [-1, C.canopy, C.hedge, C.fence];
+export const COVER_COLOR: readonly RGB[] = [-1, C.canopy, C.hedge, C.fence, C.planeWhite];
 
 /** Colour of the world at (x, y) before the grain, with `facts` already known to hold there. */
 export function baseColor(x: number, y: number, seed: number, s: number, facts = 0, plans = true): RGB {
@@ -584,6 +1066,12 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
       const bc = buildingColor(info.buildings, x, y, seed, s, plans);
       if (bc !== null) return bc;
     }
+  }
+
+  const ap = airportSite(seed);
+  if (ap) {
+    const ac = airportColor(ap, x, y, s, info);
+    if (ac !== null) return ac;
   }
 
   const e = facts & DRY ? Infinity : facts & DEEP ? -Infinity : elevation(x, y, seed, s);
