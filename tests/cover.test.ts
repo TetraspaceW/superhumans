@@ -4,11 +4,11 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { hash2 } from '../src/core/rng';
 import {
-  BLOCK, COVER_HP, COVER_SOAK, Cover, FIELD, Zone, bigPark, blockZone, buildingsInBlock, coverAt, forestAt, yardEdge,
+  BLOCK, COVER_HP, COVER_SLOW, COVER_SOAK, Cover, FIELD, Zone, bigPark, blockZone, buildingsInBlock, coverAt, forestAt, yardEdge,
 } from '../src/world/city';
 import { COVER_COLOR, baseColor } from '../src/world/terrain';
-import { concealing, lineOfFire, lineOfSight } from '../src/battle/nav';
-import { actionsFor, canSee, createBattle, doAction, targetError } from '../src/battle/rules';
+import { GRASS_COST, concealing, findPath, flood, lineOfFire, lineOfSight, stepCost, walkPath } from '../src/battle/nav';
+import { actionsFor, canSee, createBattle, doAction, moveProfile, targetError } from '../src/battle/rules';
 import type { CityState } from '../src/battle/structures';
 import type { Battle, BattleEvent, Unit } from '../src/battle/types';
 
@@ -258,5 +258,48 @@ describe('cover in battle', () => {
     const sky = { x: tree!.x + 40, y: tree!.y + 30 };
     expect(concealing(b.city, tree!, sky, true)).toEqual([tree]);
     expect(concealing(b.city, { x: tree!.x - 40, y: tree!.y }, sky, true)).toEqual([]);
+  });
+
+  it('hedges and fences slow walkers down until cleared, while trees and flyers are unaffected', () => {
+    const { b, units: [u], x, y } = setup(H('Runner', P('Striker', 2)), H('Lurker', P('Striker', 2)));
+    const walker = moveProfile(u);
+    const flyer = moveProfile({ ...u, powers: [P('Mover', 3)] });
+
+    // Pushing through the 4-cell hedgerow (x - 2..x + 1) costs GRASS_COST + COVER_SLOW[Hedge] per cell.
+    expect(stepCost(b.city, walker, x - 3, y)).toBe(GRASS_COST);
+    expect(stepCost(b.city, walker, x, y)).toBe(GRASS_COST + COVER_SLOW[Cover.Hedge]);
+    const across = findPath(b.city, walker, { x: x - 6, y }, { x: x + 6, y }, 200)!;
+    expect(across.cost).toBeCloseTo(12 * GRASS_COST + 4 * COVER_SLOW[Cover.Hedge], 9);
+    const walked = walkPath(b.city, walker, across, Infinity);
+    expect(walked.result.cost).toBeCloseTo(across.cost, 9);
+    const f = flood(b.city, walker, { x: x - 6, y }, 30);
+    expect(f.cost[(y - f.y0) * f.size + (x + 6 - f.x0)]).toBeCloseTo(across.cost, 9);
+
+    // Flyers glide right over the hedge with no extra slowdown.
+    expect(findPath(b.city, flyer, { x: x - 6, y }, { x: x + 6, y }, 200)!.cost).toBe(12);
+
+    // Clearing the hedge removes the movement penalty and walkers speed right through the gap.
+    b.city.addHit({ x: x + 0.5, y: y + 0.5, r: 3, square: true, dmg: COVER_HP[Cover.Hedge] });
+    expect(stepCost(b.city, walker, x, y)).toBe(GRASS_COST);
+    const cleared = findPath(b.city, walker, { x: x - 6, y }, { x: x + 6, y }, 200)!;
+    expect(cleared.cost).toBeCloseTo(12 * GRASS_COST, 9);
+
+    // A standing suburban fence also slows walkers down, while a tree canopy does not.
+    const [sbx, sby] = findBlock((bx, by) => blockZone(bx, by, SEED) === Zone.Suburb && buildingsInBlock(bx, by, SEED).length === 8);
+    let fence: { x: number; y: number } | null = null;
+    let tree: { x: number; y: number } | null = null;
+    for (let cy = sby * BLOCK; cy < (sby + 1) * BLOCK; cy++) {
+      for (let cx = sbx * BLOCK; cx < (sbx + 1) * BLOCK; cx++) {
+        const c = b.city.coverStanding(cx, cy);
+        if (c === Cover.Fence && !fence) fence = { x: cx, y: cy };
+        if (c === Cover.Tree && !tree) tree = { x: cx, y: cy };
+      }
+    }
+    expect(fence).not.toBeNull();
+    expect(tree).not.toBeNull();
+    expect(stepCost(b.city, walker, fence!.x, fence!.y)).toBe(GRASS_COST + COVER_SLOW[Cover.Fence]);
+    expect(stepCost(b.city, walker, tree!.x, tree!.y)).toBe(GRASS_COST);
+    b.city.addHit({ x: fence!.x + 0.5, y: fence!.y + 0.5, r: 0.5, square: true, dmg: COVER_HP[Cover.Fence] });
+    expect(stepCost(b.city, walker, fence!.x, fence!.y)).toBe(GRASS_COST);
   });
 });

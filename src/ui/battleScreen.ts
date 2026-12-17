@@ -15,7 +15,7 @@ import { fieldTip, fieldsMove } from '../render/fields';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { TEAM_COLORS, hpColor } from '../render/tokens';
 import { strings } from '../i18n';
-import { COVER_HP, DOOR_HP, PARTITION_HP, onRing } from '../world/city';
+import { COVER_HP, COVER_SLOW, DOOR_HP, PARTITION_HP, onRing } from '../world/city';
 import { Board, center, sideColor, unitColor, type Selection } from './battleBoard';
 import { Playback } from './battlePlayback';
 import { Previews, sheltering } from './battlePreviews';
@@ -818,7 +818,7 @@ export class BattleScreen implements Scene {
           clear(tip).append(
             ...[
               h('div', { class: 'tip-name' }, standing ? capital(name) : hud.cleared(capital(name))),
-              h('div', { class: 'small' }, standing ? hud.coverHp(formatNum(left), formatNum(COVER_HP[cover])) : hud.hidesNobody),
+              h('div', { class: 'small' }, standing ? hud.coverHp(formatNum(left), formatNum(COVER_HP[cover]), COVER_SLOW[cover] > 0) : hud.hidesNobody),
               standing ? h('div', { class: 'muted small' }, hud.shotsThrough) : null,
               standing && a && (a.kind === 'melee' || a.kind === 'ranged') ? h('div', { class: 'hint' }, hud.hitThis(name, a.label)) : null,
             ].filter((e): e is HTMLDivElement => e !== null),

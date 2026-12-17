@@ -15,7 +15,7 @@
 //    at half speed off the road.
 
 import { cheb, euclid, octile } from '../core/scale';
-import { BLOCK, Cover, PARTITION_HP, Part, buildingsInBlock, isPaved, planOf } from '../world/city';
+import { BLOCK, COVER_SLOW, Cover, PARTITION_HP, Part, buildingsInBlock, isPaved, planOf } from '../world/city';
 import { blockedAt, groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
 import { KIND, PARTITION, Surface, WALL, type CityState } from './structures';
 import type { P } from './types';
@@ -79,6 +79,8 @@ export function stepCost(city: CityState, prof: MoveProfile, x: number, y: numbe
       if (!prof.aquatic) return 0;
     } else if (s === Surface.Grass) {
       cost = prof.wheels ? OFFROAD_COST : GRASS_COST;
+      const slow = COVER_SLOW[city.coverStanding(x, y)];
+      if (slow) cost += slow;
     }
   } else if ((code & KIND) === WALL || (code & KIND) === PARTITION) {
     // Floors and doorways stay passable whatever happens to the building.
@@ -117,6 +119,8 @@ function stepCostAt(city: CityState, prof: MoveProfile, x: number, y: number): n
       if (!prof.aquatic) return 0;
     } else if (!isPaved(Math.floor(x), Math.floor(y), city.seed)) {
       cost = prof.wheels ? OFFROAD_COST : GRASS_COST;
+      const slow = COVER_SLOW[city.coverStanding(Math.floor(x), Math.floor(y))];
+      if (slow) cost += slow;
     }
   }
   if (!city.ground.length) return cost;

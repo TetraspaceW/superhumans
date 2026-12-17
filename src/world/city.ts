@@ -1624,6 +1624,8 @@ export const Cover = { None: 0, Tree: 1, Hedge: 2, Fence: 3 } as const;
 export type Cover = (typeof Cover)[keyof typeof Cover];
 export const COVER_HP: readonly number[] = [0, 80, 40, 20];
 export const COVER_SOAK: readonly number[] = [0, 0.1, 0.15, 0.2];
+/** Extra movement cost per metre to push through a hedge or climb over a fence (cleared cover costs nothing extra). */
+export const COVER_SLOW: readonly number[] = [0, 0, 1.25, 1.75];
 
 /** Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares with one? */
 export function treeAt(x: number, y: number, seed: number, cell: number, density: number): boolean {

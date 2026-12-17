@@ -148,7 +148,8 @@ export const hud = {
   notSeenInside: 'Not seen inside: go in, stand in a doorway, look through a breach, or have a Thinker map it.',
   hitThis: (what: string, attack: string) => `Click to hit this ${what} with ${attack}`,
   cleared: (cover: string) => `${cover} (cleared)`,
-  coverHp: (left: string, max: string) => `${left} / ${max} HP · blocks line of sight`,
+  coverHp: (left: string, max: string, slows = false) =>
+    `${left} / ${max} HP · blocks line of sight${slows ? ' · slows movement' : ''}`,
   hidesNobody: 'Hides nobody now',
   shotsThrough: 'Shots go straight through, at anyone your side can see',
   hpAnd: (hp: string, max: string, what: string) => `${hp} / ${max} HP · ${what}`,
