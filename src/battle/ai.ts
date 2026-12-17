@@ -710,7 +710,8 @@ function refineApproach(
   const prof = moveProfile(u);
   if (a.range <= 1 && tgt.kind !== 'vehicle') {
     const ms = getMs();
-    const cellRisk = (p: P) => (hazardAt(b, p.x, p.y) ? 2 : 0) + riskAt(b, ms, p, true) + 0.02 * dist(u, p);
+    const moveMin = prof.fly ? S.euclid : S.octile;
+    const cellRisk = (p: P) => (hazardAt(b, p.x, p.y) ? 2 : 0) + riskAt(b, ms, p, true) + 0.02 * moveMin(u.x, u.y, p.x, p.y);
     const baseRisk = cellRisk(at);
     if (baseRisk < WARY + 0.05 && !hazardAt(b, at.x, at.y)) return at;
     const alts: { p: P; s: number }[] = [];
@@ -719,7 +720,7 @@ function refineApproach(
         if (!dx && !dy) continue;
         const p = { x: tgt.x + dx, y: tgt.y + dy };
         if (p.x === at.x && p.y === at.y) continue;
-        if (S.cheb(u.x, u.y, p.x, p.y) > budget) continue;
+        if (moveMin(u.x, u.y, p.x, p.y) > budget + 1e-9) continue;
         if ((p.x !== u.x || p.y !== u.y) && standError(b, u, p.x, p.y)) continue;
         const s = cellRisk(p);
         if (s < baseRisk - 0.15) alts.push({ p, s });
@@ -737,7 +738,7 @@ function refineApproach(
   if (a.kind === 'ranged' && a.element !== '天' && awarenessAt(b, u, at, tgt) !== 'seen') {
     const rem = budget - (at.path?.cost ?? 0);
     const origin: P = at.path && rem >= 2 ? at : u;
-    const R = Math.min(at.path && rem >= 2 ? 8 : 10, Math.floor(origin === u ? budget : rem));
+    const R = Math.min(at.path && rem >= 2 ? 8 : 10, origin === u ? budget : rem);
     if (R < 1) return at;
     const up = airborne(tgt);
     for (const c of reachable(b.city, prof, origin, R)) {
@@ -852,7 +853,7 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   const goal = goalFor(b, u);
   if (!goal) return [];
   const g = { x: Math.round(goal.x), y: Math.round(goal.y) };
-  const d = dist(u, g);
+  const d = S.euclid(u.x, u.y, g.x, g.y);
   const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   // Non-attacking scouts (e.g. Recon drones) stop as soon as they establish visual sight instead of flying into melee.
@@ -897,7 +898,12 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
   }
   if (!stop) return [];
   const c = cells[stop];
-  const r = stop === cells.length - 1 ? walked.result : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
+  const r =
+    stop === cells.length - 1
+      ? walked.result
+      : prof.fly
+        ? { path: [{ x: u.x, y: u.y }, c], cost: S.euclid(u.x, u.y, c.x, c.y), breaks: [] }
+        : walkPath(b.city, prof, walked.result, Infinity, (p) => p.x === c.x && p.y === c.y).result;
   return moveUnit(b, u, c, r);
 }
 
@@ -1066,7 +1072,7 @@ function fallBack(b: Battle, u: Unit): BattleEvent[] {
   const stay = score(u, 0);
   if (!inHazard && stay < WARY) return [];
   const prof = moveProfile(u);
-  const R = Math.floor(u.moveLeft);
+  const R = u.moveLeft;
   const f = prof.fly || R > FALLBACK_FLOOD ? null : flood(b.city, prof, u, R);
   const options: { p: P; s: number }[] = [];
   // Include a close ring (~6 m) so fast units don't miss a nearby doorway or building corner.
@@ -1075,12 +1081,20 @@ function fallBack(b: Battle, u: Unit): BattleEvent[] {
     const baseR = radii[k];
     const frac = baseR / R;
     for (let i = 0; i < BEARINGS; i++) {
-      // Round a square, since a step along the diagonal costs no more.
+      // Sample around the Euclidean circle (shrunk slightly to the octile boundary for walkers).
       const ang = (2 * Math.PI * i) / BEARINGS;
-      const r = baseR / Math.max(Math.abs(Math.cos(ang)), Math.abs(Math.sin(ang)));
-      const p = { x: u.x + Math.round(Math.cos(ang) * r), y: u.y + Math.round(Math.sin(ang) * r) };
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const ac = Math.abs(ca);
+      const as = Math.abs(sa);
+      const r = prof.fly ? baseR : baseR / (Math.max(ac, as) + (Math.SQRT2 - 1) * Math.min(ac, as));
+      const p = { x: u.x + Math.trunc(ca * r), y: u.y + Math.trunc(sa * r) };
       if ((p.x === u.x && p.y === u.y) || standError(b, u, p.x, p.y)) continue;
-      if (f && f.cost[(p.y - f.y0) * f.size + p.x - f.x0] < 0) continue;
+      if (f) {
+        const fx = p.x - f.x0;
+        const fy = p.y - f.y0;
+        if (fx < 0 || fy < 0 || fx >= f.size || fy >= f.size || f.cost[fy * f.size + fx] < 0) continue;
+      }
       options.push({ p, s: score(p, frac) });
     }
   }
@@ -1100,7 +1114,7 @@ function fallBack(b: Battle, u: Unit): BattleEvent[] {
  */
 function sidestepToSee(b: Battle, u: Unit, a: ActionDef, tgt: Unit): BattleEvent[] {
   if (u.aboard || u.moveLeft < 1 || a.kind !== 'ranged' || a.element === '天' || awarenessOf(b, u, tgt) === 'seen') return [];
-  const R = Math.min(8, Math.floor(u.moveLeft));
+  const R = Math.min(8, u.moveLeft);
   const prof = moveProfile(u);
   const up = airborne(tgt);
   for (const c of reachable(b.city, prof, u, R)) {

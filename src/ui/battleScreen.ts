@@ -244,8 +244,8 @@ export class BattleScreen implements Scene {
         return;
       }
       // Clicked a wall, water or an occupied cell: try the nearest spot we can actually reach.
-      const R = Math.floor(moveBudget(this.b, u));
-      const spot = m.err === hud.noRoute || m.err === hud.noRouteWalls ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.abs(x - u.x) <= R && Math.abs(y - u.y) <= R);
+      const budget = moveBudget(this.b, u);
+      const spot = m.err === hud.noRoute || m.err === hud.noRouteWalls ? null : findStandable(this.b, u, m.dest.x, m.dest.y, 6, (x, y) => Math.hypot(x - u.x, y - u.y) <= budget);
       const route = spot && routeTo(this.b, u, spot);
       if (!spot || !route) {
         toast(m.err ?? hud.nowhereToStand, 'warn');
@@ -798,7 +798,7 @@ export class BattleScreen implements Scene {
           const scene = this.b.scene?.building === bd ? capital(this.b.scene.label) : null;
           clear(tip).append(
             ...[
-              h('div', { class: 'tip-name' }, hud.building(scene, bd.house, bd.height)),
+              h('div', { class: 'tip-name' }, hud.building(scene, bd.house, bd.height, bd.kind)),
               h('div', { class: 'small' }, hud.buildingStats(state, formatNum(bd.wallHp), PARTITION_HP, DOOR_HP, formatNum(bd.structHp), dmg ? Math.min(100, Math.round((100 * dmg) / bd.structHp)) : null)),
               note ? h('div', { class: 'muted small' }, note) : null,
               !known && cell.kind !== 'rubble' && plans ? h('div', { class: 'muted small' }, hud.notSeenInside) : null,

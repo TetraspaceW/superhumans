@@ -332,10 +332,15 @@ describe('actions', () => {
       player: [{ hero: H('Smith', P('Tinker', 6, '火')) }, { hero: H('Tide', P('Tinker', 6, '水')) }], enemy: [{ hero: H('Target', P('Blaster', 3)) }],
     });
     const [dry, wet] = b.units;
-    const water = { x: -2_800, y: 3_850 };
-    expect(b.city.cell(water.x, water.y).kind === 'open' && b.city.isWater(water.x, water.y)).toBe(true);
-    expect(turretSpotError(b, dry, act(b, dry, 'turret').power!, water.x, water.y)).toBe('Water');
-    expect(turretSpotError(b, wet, act(b, wet, 'turret').power!, water.x, water.y)).toBeNull();
+    let water: { x: number; y: number } | null = null;
+    for (let x = -5_000; x <= 5_000 && !water; x += 40) {
+      for (let y = -5_000; y <= 5_000 && !water; y += 40) {
+        if (b.city.cell(x, y).kind === 'open' && b.city.isWater(x, y)) water = { x, y };
+      }
+    }
+    expect(water).not.toBeNull();
+    expect(turretSpotError(b, dry, act(b, dry, 'turret').power!, water!.x, water!.y)).toBe('Water');
+    expect(turretSpotError(b, wet, act(b, wet, 'turret').power!, water!.x, water!.y)).toBeNull();
   });
 
   it('the AI sets its turret down beside it, toward the enemy', () => {

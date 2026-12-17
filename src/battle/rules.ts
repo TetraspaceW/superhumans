@@ -458,7 +458,7 @@ export function driveOptions(b: Battle, v: Unit): DriveOptions {
     if (!fits(x, y, h, speed)) continue;
     const slack = slackAt(speed);
     ends.push({ i, x, y, h, v: speed, slack });
-    radius = Math.max(radius, S.cheb(x, y, v.x, v.y) + Math.ceil(slack));
+    radius = Math.max(radius, Math.ceil(S.euclid(reach.xs[i], reach.ys[i], v.x + 0.5, v.y + 0.5) + slack));
   }
   const opts = { reach, ends, radius };
   driveCache.set(v, { key, opts });
@@ -1519,6 +1519,7 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
   const d = body ? reachDist(u, body) : dist(u, tp);
   if (d - a.range > budget) return null;
   const prof = moveProfile(u);
+  const moveMin = prof.fly ? S.euclid : S.octile;
   const walk: PathOpts = orders ? { ...ORDERS, budget: { nodes: ORDERS_APPROACH } } : AI_APPROACH;
   let tries = 0;
   // Walkers can't always get as far as the crow flies; once a grid spot is worth reaching, flood the whole move
@@ -1527,7 +1528,9 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
   const reaches = (c: P): boolean => {
     if (prof.fly || budget > APPROACH_FLOOD) return true;
     far ??= flood(b.city, prof, u, budget);
-    return far.cost[(c.y - far.y0) * far.size + c.x - far.x0] >= 0;
+    const fx = c.x - far.x0;
+    const fy = c.y - far.y0;
+    return fx >= 0 && fy >= 0 && fx < far.size && fy < far.size && far.cost[fy * far.size + fx] >= 0;
   };
   const route = (c: P, known: boolean): Approach | null => {
     if (standError(b, u, c.x, c.y) || !fits(c.x, c.y) || (!known && !reaches(c))) return null;
@@ -1558,16 +1561,17 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (dx || dy) candidates.push({ x: tp.x + dx, y: tp.y + dy });
   } else {
     // Every spot a short move reaches, cheapest first, so a step round a corner for a clear shot isn't missed.
-    searched = Math.min(Math.floor(budget), budget > 2 * APPROACH_SEARCH ? APPROACH_NEAR : APPROACH_SEARCH);
+    const searchedBudget = budget > 2 * APPROACH_SEARCH ? APPROACH_NEAR : Math.min(budget, APPROACH_SEARCH);
+    searched = Math.floor(searchedBudget);
     tried = new Uint8Array((2 * searched + 1) ** 2);
-    for (const c of reachable(b.city, prof, u, searched)) {
+    for (const c of reachable(b.city, prof, u, searchedBudget)) {
       tried[(c.y - u.y + searched) * (2 * searched + 1) + c.x - u.x + searched] = 1;
       if (!near(c.x, c.y)) continue;
       const at = route(c, true);
       if (at) return at;
       if (tries >= 6) return null;
     }
-    if (budget < searched + 1) return null;
+    if (searchedBudget >= budget - 1e-9) return null;
     // Further than that, try a grid over the ground that's both within reach and within range.
     const m = Math.floor(budget);
     const r = Math.floor(a.range) + (body ? bodyReach(body) : 0);
@@ -1579,8 +1583,8 @@ export function approachFor(b: Battle, u: Unit, a: ActionDef, tp: P, orders = fa
     for (let x = x0; x <= x1; x += step) for (let y = y0; y <= y1; y += step) candidates.push({ x, y });
   }
   const options = candidates
-    .filter((c) => S.cheb(c.x, c.y, u.x, u.y) <= budget && fresh(c))
-    .sort((p, q) => S.cheb(p.x, p.y, u.x, u.y) - S.cheb(q.x, q.y, u.x, u.y));
+    .filter((c) => moveMin(c.x, c.y, u.x, u.y) <= budget + 1e-9 && fresh(c))
+    .sort((p, q) => moveMin(p.x, p.y, u.x, u.y) - moveMin(q.x, q.y, u.x, u.y));
   for (const c of options) {
     const at = route(c, searched < 0);
     if (at) return at;
@@ -1628,7 +1632,10 @@ export function moveUnit(b: Battle, u: Unit, to: P, route?: PathResult | null): 
   const err = standError(b, u, to.x, to.y);
   if (err) throw new Error(err);
   const r = route ?? routeTo(b, u, to);
-  if (!r) throw new Error(dist(u, to) > moveBudget(b, u) ? strings.battle.tooFar : strings.battle.noWay);
+  if (!r) {
+    const minCost = moveProfile(u).fly ? S.euclid(u.x, u.y, to.x, to.y) : S.octile(u.x, u.y, to.x, to.y);
+    throw new Error(minCost > moveBudget(b, u) + 1e-9 ? strings.battle.tooFar : strings.battle.noWay);
+  }
   const from = { x: u.x, y: u.y };
   const path = r.path.length > 2 ? r.path.map((p) => ({ x: p.x, y: p.y })) : undefined;
   const v = vehicleOf(b, u);

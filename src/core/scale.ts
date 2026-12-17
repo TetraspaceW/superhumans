@@ -47,6 +47,17 @@ export const GRID_LEVELS: GridLevel[] = [
 ];
 
 
-/** Chebyshev distance: the grid metric (diagonal steps cost the same as straight). */
+/** Chebyshev distance: L∞ grid metric (used for attack/sight ranges and square zones). */
 export const cheb = (ax: number, ay: number, bx: number, by: number): number =>
   Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+
+/** Euclidean distance between two points. */
+export const euclid = (ax: number, ay: number, bx: number, by: number): number =>
+  Math.hypot(ax - bx, ay - by);
+
+/** Octile distance: shortest 8-connected path length on a 1 m grid (cardinal = 1, diagonal = √2). */
+export const octile = (ax: number, ay: number, bx: number, by: number): number => {
+  const dx = Math.abs(ax - bx);
+  const dy = Math.abs(ay - by);
+  return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+};

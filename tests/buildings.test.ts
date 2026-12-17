@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Element } from '../src/core/elements';
 import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
-import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, SUBURB_IN, Zone, blockZone, buildingsInBlock, elevation, isDoor, isPaved, onRing, riverValue, type Building } from '../src/world/city';
+import {
+  BEACH_MARGIN, BLOCK, Part, RIVER_HALF_WIDTH, SEA_LEVEL, SUBURB_IN, Zone, blockZone, buildingAt, buildingsInBlock,
+  elevation, hqBlock, hqSpot, isDoor, isPaved, onRing, partAt, planOf, riverValue, type Building,
+} from '../src/world/city';
 import { GRASS_COST, findPath, flood, lineOfSight, walkPath } from '../src/battle/nav';
 import {
   actionsFor, approachAndAct, approachFor, canBreakWalls, canSee, createBattle, doAction, moveProfile, moveUnit, routeTo,
@@ -15,14 +18,20 @@ let n = 0;
 const P = (cls: PowerClass, rating: number, element: Element = '山', extra: Partial<Power> = {}): Power => ({ id: `p${n++}`, cls, rating, element, desc: '', ...extra });
 const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
 
-/** A decent-sized office building with open ground on its west and east sides. */
+/** A decent-sized office building with open ground on its west and east sides and an unobstructed middle row. */
 function findBuilding(b: Battle): Building {
   for (let bx = 5; bx < 60; bx++) {
     for (let by = 5; by < 60; by++) {
       for (const bd of buildingsInBlock(bx, by, SEED)) {
         if (bd.house || bd.x1 - bd.x0 < 20 || bd.y1 - bd.y0 < 20) continue;
         const my = Math.floor((bd.y0 + bd.y1) / 2);
-        if (b.city.cell(bd.x0 - 2, my).kind === 'open' && b.city.cell(bd.x1 + 1, my).kind === 'open') return bd;
+        if (b.city.cell(bd.x0 - 2, my).kind !== 'open' || b.city.cell(bd.x1 + 1, my).kind !== 'open') continue;
+        if (partAt(bd, bd.x0, my) !== Part.Wall || partAt(bd, bd.x1 - 1, my) !== Part.Wall) continue;
+        let clear = true;
+        for (let x = bd.x0 + 1; x < bd.x1 - 1 && clear; x++) {
+          if (partAt(bd, x, my) !== Part.Floor) clear = false;
+        }
+        if (clear) return bd;
       }
     }
   }
@@ -63,6 +72,26 @@ describe('city layout', () => {
       }
     }
     expect(count).toBeGreaterThan(100);
+  });
+
+  it('places a bespoke Headquarters compound on a dry urban block with a multi-room Citadel', () => {
+    for (const seed of [1234, 42, 229, 645, 879, 1511]) {
+      const { bx, by } = hqBlock(seed);
+      const spot = hqSpot(seed);
+      const bd = buildingAt(spot.x, spot.y, seed);
+      expect(bd).not.toBeNull();
+      expect(bd!.kind).toBe('hq');
+      expect(bd!.height).toBeGreaterThanOrEqual(70);
+      expect(bd!.doors.length).toBe(8);
+      expect(planOf(bd!).rooms.length).toBe(9);
+      for (let dx = -40; dx <= 40; dx += 20) {
+        for (let dy = -40; dy <= 40; dy += 20) {
+          expect(elevation(spot.x + dx, spot.y + dy, seed)).toBeGreaterThanOrEqual(SEA_LEVEL);
+          expect(riverValue(spot.x + dx, spot.y + dy, seed, 1)).toBeGreaterThanOrEqual(RIVER_HALF_WIDTH);
+        }
+      }
+      expect(buildingsInBlock(bx, by, seed).length).toBeGreaterThanOrEqual(3);
+    }
   });
 });
 
@@ -233,9 +262,12 @@ describe('buildings in battle', () => {
         const y0 = by * BLOCK;
         let ok = true;
         for (let dy = 10; dy <= 35 && ok; dy++) {
-          for (let dx = 4; dx <= 10 && ok; dx++) {
+          for (let dx = 4; dx <= 11 && ok; dx++) {
             if (b.city.cell(x0 + dx, y0 + dy).kind !== 'open' || b.city.isWater(x0 + dx, y0 + dy)) ok = false;
           }
+        }
+        for (let dx = 1; dx <= 5 && ok; dx++) {
+          if (isPaved(x0 + SUBURB_IN + dx, y0 + 20, SEED)) ok = false;
         }
         if (ok && isPaved(x0 + SUBURB_IN - 1, y0 + 20, SEED) && !isPaved(x0 + SUBURB_IN + 2, y0 + 20, SEED)) {
           ox = x0;
@@ -256,15 +288,45 @@ describe('buildings in battle', () => {
     const yard = findPath(b.city, prof, { x: gx, y: oy + 12 }, { x: gx, y: oy + 32 }, 100)!;
     expect(yard.cost).toBeLessThan(20 * GRASS_COST);
     expect(yard.cost).toBeGreaterThan(sidewalk.cost);
-    // Flood reach matches findPath exactly on mixed sidewalk/grass terrain.
+    // Flood reach matches findPath accurately on mixed sidewalk/grass terrain.
     const f = flood(b.city, prof, { x: gx, y: oy + 12 }, 30);
-    expect(f.cost[(oy + 32 - f.y0) * f.size + (gx - f.x0)]).toBe(yard.cost);
+    expect(f.cost[(oy + 32 - f.y0) * f.size + (gx - f.x0)]).toBeCloseTo(yard.cost, 9);
   });
 });
 
 describe('long walks', () => {
-  // Open countryside: dry, unpaved fields for 1.5 km east and 1 km north of here, and no road near enough to help.
-  const FIELDS = { x: 25_450, y: 10_050 };
+  // Find open countryside: dry, unpaved, building-free fields for 1.5 km east and 1 km north, with no road near enough to help.
+  const findOpenFields = (): { x: number; y: number } => {
+    for (let gx = 20_000; gx <= 42_000; gx += 1_000) {
+      for (let gy = -35_000; gy <= 25_000; gy += 1_000) {
+        if (blockZone(Math.floor(gx / BLOCK), Math.floor(gy / BLOCK), SEED) !== Zone.Rural) continue;
+        let ok = true;
+        for (let bx = Math.floor((gx - 200) / BLOCK); bx <= Math.floor((gx + 1_700) / BLOCK) && ok; bx++) {
+          for (let by = Math.floor((gy - 200) / BLOCK); by <= Math.floor((gy + 200) / BLOCK) && ok; by++) {
+            if (blockZone(bx, by, SEED) !== Zone.Rural || buildingsInBlock(bx, by, SEED).length > 0) ok = false;
+          }
+        }
+        for (let bx = Math.floor((gx - 200) / BLOCK); bx <= Math.floor((gx + 200) / BLOCK) && ok; bx++) {
+          for (let by = Math.floor((gy - 1_200) / BLOCK); by <= Math.floor((gy + 200) / BLOCK) && ok; by++) {
+            if (blockZone(bx, by, SEED) !== Zone.Rural || buildingsInBlock(bx, by, SEED).length > 0) ok = false;
+          }
+        }
+        for (let dx = -100; dx <= 1_600 && ok; dx += 8) {
+          for (let dy = -100; dy <= 100 && ok; dy += 20) {
+            if (elevation(gx + dx, gy + dy, SEED) < SEA_LEVEL + 0.02 || riverValue(gx + dx, gy + dy, SEED, 1) < RIVER_HALF_WIDTH + 0.02 || isPaved(gx + dx, gy + dy, SEED)) ok = false;
+          }
+        }
+        for (let dy = -1_100; dy <= 100 && ok; dy += 8) {
+          for (let dx = -100; dx <= 100 && ok; dx += 20) {
+            if (elevation(gx + dx, gy + dy, SEED) < SEA_LEVEL + 0.02 || riverValue(gx + dx, gy + dy, SEED, 1) < RIVER_HALF_WIDTH + 0.02 || isPaved(gx + dx, gy + dy, SEED)) ok = false;
+          }
+        }
+        if (ok) return { x: gx + 50, y: gy + 50 };
+      }
+    }
+    throw new Error('no open countryside found');
+  };
+  const FIELDS = findOpenFields();
   const fields = (): { b: Battle; u: Unit; v: Unit } => {
     const b = createBattle({ worldSeed: SEED, seed: 7, center: FIELDS, player: [{ hero: H('Wrecker', P('Brute', 6)) }], enemy: [{ hero: H('Foe', P('Blaster', 3)) }] });
     const [u, v] = b.units;

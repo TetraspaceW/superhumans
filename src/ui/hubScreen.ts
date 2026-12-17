@@ -21,6 +21,7 @@ import { pulseArea } from '../render/pulse';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken, outlinedText } from '../render/tokens';
+import { hqSpot } from '../world/city';
 import { heroCard, powerChip } from './cards';
 import { openCaseboard } from './caseboard';
 import { clear, h, toast } from './dom';
@@ -111,7 +112,14 @@ export class HubScreen implements Scene {
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
     this.drawTurf(ctx, cam);
-    drawToken(ctx, cam.sx(0), cam.sy(0), { r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: hub.hq });
+    const hq = hqSpot(this.c.worldSeed);
+    // Fade the floating HQ emblem away once zoomed right in so the bespoke HQ building & floor plan shine through.
+    if (cam.mpp >= 0.85) {
+      drawToken(ctx, cam.sx(hq.x), cam.sy(hq.y), {
+        r: 15, fill: '#3a4a66', ring: '#9fd0ff', symbol: '⌂', square: true, label: hub.hq,
+        alpha: cam.mpp < 1.8 ? (cam.mpp - 0.85) / 0.95 : 1,
+      });
+    }
     this.placed = [];
     const boost = spotBoost(this.c);
     for (const s of this.c.sightings) {
@@ -205,16 +213,30 @@ export class HubScreen implements Scene {
     return best;
   }
 
+  private hitHq(p: PointerInfo): boolean {
+    if (this.view.cam.mpp < 0.85) return false;
+    const hq = hqSpot(this.c.worldSeed);
+    return Math.hypot(this.view.cam.sx(hq.x) - p.sx, this.view.cam.sy(hq.y) - p.sy) < 20;
+  }
+
   onHover(p: PointerInfo | null): boolean {
     const s = p && this.hit(p);
-    const cursor = s && this.pickable(s) ? 'pointer' : '';
+    const overHq = !s && !!p && !railroaded(this.c) && this.hitHq(p);
+    const cursor = (s && this.pickable(s)) || overHq ? 'pointer' : '';
     if (this.view.canvas.style.cursor !== cursor) this.view.canvas.style.cursor = cursor;
     return false;
   }
 
   onClick(p: PointerInfo): void {
     const s = this.hit(p);
-    if (s && this.pickable(s)) this.select(s, false);
+    if (s && this.pickable(s)) {
+      this.select(s, false);
+      return;
+    }
+    if (!railroaded(this.c) && this.hitHq(p)) {
+      const hq = hqSpot(this.c.worldSeed);
+      void this.view.flyTo({ x: hq.x, y: hq.y, mpp: 0.35 }, { maxMs: 1400 });
+    }
   }
 
   /** Can this be picked out on the map? While the tutorial is showing you round, only its first fight can. */

@@ -125,10 +125,23 @@ export const hud = {
   doorNote: "Hides what's beyond it; shots go through (soaks 20% of damage)",
   partitionNote: 'Blocks movement and sight; shots go through (soaks 20% of damage)',
   wallNote: 'Blocks movement, sight and shots',
+  /** Human-readable name for each building kind. */
+  buildingKinds: {
+    hq: 'Headquarters',
+    tower: 'High-rise',
+    office: 'Office building',
+    apartment: 'Apartment block',
+    rowhouse: 'Rowhouse',
+    warehouse: 'Warehouse',
+    retail: 'Shop',
+    house: 'House',
+    barn: 'Barn',
+  } as Record<string, string>,
   /** A building: the crime scene ("The bank"), a house, or any other building, and how tall it is unless it's a house. */
-  building: (scene: string | null, house: boolean, height: number) => {
+  building: (scene: string | null, house: boolean, height: number, kind?: string) => {
     const tall = house ? '' : ` · ${height} m tall`;
-    return scene ? `${scene}${tall}` : house ? 'House' : `Building${tall}`;
+    const name = (kind && hud.buildingKinds[kind]) || (house ? 'House' : 'Building');
+    return scene ? `${scene}${tall}` : `${name}${tall}`;
   },
   buildingStats: (state: string, wallHp: string, partitionHp: number, doorHp: number, structHp: string, damaged: number | null) =>
     `${state}. Walls ${wallHp} HP, partitions ${partitionHp}, doors ${doorHp} · structure ${structHp} HP${damaged !== null ? ` (${damaged}% damaged)` : ''}`,

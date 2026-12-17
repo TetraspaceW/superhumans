@@ -369,6 +369,115 @@ export class Board {
     }
   }
 
+  private circle(ctx: CanvasRenderingContext2D, p: P, R: number, fill: string, stroke: string, dashed = false, label?: string): void {
+    const cam = this.view.cam;
+    const cx = cam.sx(p.x + 0.5);
+    const cy = cam.sy(p.y + 0.5);
+    const r = (R + 0.5) / cam.mpp;
+    const pad = 6;
+    const nx = Math.max(0, Math.min(cam.w, cx));
+    const ny = Math.max(0, Math.min(cam.h, cy));
+    if (Math.hypot(cx - nx, cy - ny) > r + pad) return;
+    const fx = cx < cam.w / 2 ? cam.w : 0;
+    const fy = cy < cam.h / 2 ? cam.h : 0;
+    if (Math.hypot(cx - fx, cy - fy) < r - pad) {
+      if (fill !== 'rgba(0,0,0,0)') {
+        ctx.fillStyle = fill;
+        ctx.fillRect(0, 0, cam.w, cam.h);
+      }
+      return;
+    }
+    if (r <= 16_000) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (fill !== 'rgba(0,0,0,0)') {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      if (dashed) ctx.setLineDash([8, 6]);
+      ctx.stroke();
+      if (dashed) ctx.setLineDash([]);
+    } else {
+      const x0 = -pad;
+      const y0 = -pad;
+      const x1 = cam.w + pad;
+      const y1 = cam.h + pad;
+      const angles: number[] = [];
+      for (const ex of [x0, x1]) {
+        const dx = ex - cx;
+        if (Math.abs(dx) < r) {
+          const dy = Math.sqrt(r * r - dx * dx);
+          angles.push(Math.atan2(dy, dx), Math.atan2(-dy, dx));
+        }
+      }
+      for (const ey of [y0, y1]) {
+        const dy = ey - cy;
+        if (Math.abs(dy) < r) {
+          const dx = Math.sqrt(r * r - dy * dy);
+          angles.push(Math.atan2(dy, dx), Math.atan2(dy, -dx));
+        }
+      }
+      angles.sort((a, b) => a - b);
+      const arcs: [number, number][] = [];
+      for (let i = 0; i < angles.length; i++) {
+        const a0 = angles[i];
+        const a1 = i + 1 < angles.length ? angles[i + 1] : angles[0] + Math.PI * 2;
+        if (a1 - a0 < 1e-7) continue;
+        const am = (a0 + a1) / 2;
+        const mx = cx + Math.cos(am) * r;
+        const my = cy + Math.sin(am) * r;
+        if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) arcs.push([a0, a1]);
+      }
+      if (fill !== 'rgba(0,0,0,0)' && arcs.length) {
+        const pts: [number, number][] = [];
+        for (const [a0, a1] of arcs) {
+          const steps = 16;
+          for (let s = 0; s <= steps; s++) {
+            const a = a0 + ((a1 - a0) * s) / steps;
+            pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+          }
+        }
+        for (const [bx, by] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) {
+          if (Math.hypot(bx - cx, by - cy) <= r) pts.push([bx, by]);
+        }
+        if (pts.length >= 3) {
+          let sx = 0;
+          let sy = 0;
+          for (const q of pts) {
+            sx += q[0];
+            sy += q[1];
+          }
+          sx /= pts.length;
+          sy /= pts.length;
+          pts.sort((p1, p2) => Math.atan2(p1[1] - sy, p1[0] - sx) - Math.atan2(p2[1] - sy, p2[0] - sx));
+          ctx.beginPath();
+          pts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      if (dashed) ctx.setLineDash([8, 6]);
+      for (const [a0, a1] of arcs) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, a0, a1);
+        ctx.stroke();
+      }
+      if (dashed) ctx.setLineDash([]);
+    }
+    if (label && cx > -100 && cx < cam.w + 100 && cy - r > -50 && cy - r < cam.h + 50) {
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = stroke;
+      ctx.fillText(label, Math.max(60, Math.min(cam.w - 60, cx)), Math.max(16, cy - r - 4));
+    }
+  }
+
   /** Where the villains were caught in the act: the building they're in, or the spot in the open. */
   private drawScene(ctx: CanvasRenderingContext2D): void {
     const sc = this.b.scene;
@@ -429,13 +538,16 @@ export class Board {
           ctx.drawImage(reach.img, cam.sx(reach.x0), cam.sy(reach.y0), reach.w / cam.mpp, reach.h / cam.mpp);
           ctx.imageSmoothingEnabled = true;
           const why = u.kind === 'vehicle' ? note : how === 'getOut' ? '' : wallNote || board.wallsInWay;
-          this.square(ctx, u, Math.floor(budget), 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, u.kind === 'vehicle' ? `${verb}${why}` : `${board.reach(verb, formatMeters(far))}${why}`);
+          this.circle(ctx, u, budget, 'rgba(0,0,0,0)', 'rgba(130,195,255,0.4)', true, u.kind === 'vehicle' ? `${verb}${why}` : `${board.reach(verb, formatMeters(far))}${why}`);
         } else {
-          this.square(ctx, u, Math.floor(budget), 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${board.reach(verb, formatMeters(far))}${note}`);
+          this.circle(ctx, u, budget, 'rgba(77,163,255,0.07)', 'rgba(130,195,255,0.85)', false, `${board.reach(verb, formatMeters(far))}${note}`);
         }
       }
     } else if (a.target !== 'self') {
-      if (budget >= 1) this.square(ctx, u, Math.floor(budget) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, strings.board.moveAndAct(a.label));
+      if (budget >= 1) {
+        if (a.range <= 1) this.circle(ctx, u, budget + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, strings.board.moveAndAct(a.label));
+        else this.square(ctx, u, Math.floor(budget) + a.range, 'rgba(255,90,90,0.025)', 'rgba(255,150,150,0.4)', true, strings.board.moveAndAct(a.label));
+      }
       this.square(ctx, u, a.range, 'rgba(255,90,90,0.08)', 'rgba(255,130,130,0.9)', false, strings.board.attackRange(a.label, formatMeters(a.range), a.kind === 'ranged'));
     }
     if (!hover || this.unitAt(hover)) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { aiTurn, runUnit } from '../src/battle/ai';
-import { findPath, skyClear, stepCost } from '../src/battle/nav';
+import { findPath, lineOfFire, skyClear, stepCost } from '../src/battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
   WEAR_MAX, dodgeAt, driveOptions, driveToward, endTurn, evasion, findStandable, handling, running, getOut, guarded, hearingRange, hpOf, jumpOut, jumpRisk, moveProfile, moveUnit,
@@ -282,7 +282,7 @@ describe('vehicles', () => {
     const [car] = vehicles(b);
     const spark = riders(b, car).find((u) => u.name === 'Spark')!;
     const wall = b.units.find((u) => u.team === 1)!;
-    const spot = findStandable(b, wall, car.x + 12, car.y, 8)!;
+    const spot = findStandable(b, wall, car.x + 12, car.y, 16, (x, y) => b.city.cell(x, y).kind === 'open' && lineOfFire(b.city, car, { x, y }))!;
     wall.x = spot.x;
     wall.y = spot.y;
     const blast = actionsFor(b, spark).find((a) => a.kind === 'ranged')!;
@@ -387,8 +387,7 @@ describe('momentum', () => {
   });
 
   it('drives end with it going however fast it was going there, and the next round starts from that', () => {
-    const b = convoy([ride('car')]);
-    const [car] = vehicles(b);
+    const { b, v: car } = moving('car', 0);
     const h0 = car.facing!;
     const to = { x: car.x + Math.round(Math.cos(h0) * 28), y: car.y + Math.round(Math.sin(h0) * 28) };
     const slow = routeTo(b, car, to, 'slow') as { end: { v: number } } | null;
@@ -413,10 +412,14 @@ describe('momentum', () => {
       expect(went).toBeGreaterThan(70);
       expect(speedOf(v)).toBe(20);
     }
-    // Now point it at a building, close up.
-    const bd = buildingsInRect(v.x - 300, v.y - 300, v.x + 300, v.y + 300, b.worldSeed).find((x) => x.x1 - x.x0 > 8 && x.y1 - x.y0 > 8)!;
+    // Now point it at a building, close up, with clear road approaching its west face.
+    const bd = buildingsInRect(v.x - 400, v.y - 400, v.x + 400, v.y + 400, b.worldSeed).find((x) => {
+      if (x.x1 - x.x0 <= 8 || x.y1 - x.y0 <= 8) return false;
+      const my = Math.floor((x.y0 + x.y1) / 2);
+      return !!findStandable(b, v, x.x0 - 15, my, 4, (px, py) => px < x.x0 - 8 && py >= x.y0 + 1 && py < x.y1 - 1);
+    })!;
     const y = Math.floor((bd.y0 + bd.y1) / 2);
-    const spot = findStandable(b, v, bd.x0 - 15, y, 6)!;
+    const spot = findStandable(b, v, bd.x0 - 15, y, 4, (px, py) => px < bd.x0 - 8 && py >= bd.y0 + 1 && py < bd.y1 - 1)!;
     v.x = spot.x;
     v.y = spot.y;
     v.facing = 0;

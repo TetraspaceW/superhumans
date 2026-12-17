@@ -1,3 +1,4 @@
+import { octile } from '../core/scale';
 import { STOPPED } from '../battle/drive';
 import { flood, type PathResult } from '../battle/nav';
 import {
@@ -74,9 +75,18 @@ export class Previews {
   move(u: Unit, p: PointerInfo, preview = false): MovePreview | null {
     const budget = moveBudget(this.b, u);
     if (budget < 1) return null;
-    const R = Math.floor(budget);
     const s = this.view.snap(p.wx, p.wy);
-    const dest = { x: Math.max(u.x - R, Math.min(u.x + R, s.x)), y: Math.max(u.y - R, Math.min(u.y + R, s.y)) };
+    const dx = s.x - u.x;
+    const dy = s.y - u.y;
+    const prof = u.kind === 'vehicle' ? null : moveProfile(u);
+    const metric = prof && !prof.fly ? octile(0, 0, dx, dy) : Math.hypot(dx, dy);
+    let dest = s;
+    if (metric > budget) {
+      const k = budget / metric;
+      dest = { x: u.x + Math.round(dx * k), y: u.y + Math.round(dy * k) };
+      const check = prof && !prof.fly ? octile(u.x, u.y, dest.x, dest.y) : Math.hypot(dest.x - u.x, dest.y - u.y);
+      if (check > budget) dest = { x: u.x + Math.trunc(dx * k), y: u.y + Math.trunc(dy * k) };
+    }
     if (dest.x === u.x && dest.y === u.y) return null;
     const key = `${u.id}:${dest.x},${dest.y}:${this.b.version}:${u.moveLeft}:${this.arrival}`;
     if (this.moveCache?.key === key) return this.moveCache;
@@ -153,7 +163,7 @@ export class Previews {
     return this.hintCache.text;
   }
 
-  /** Where `u` can get to this turn, as an image (null for flyers and long moves: the square says it all). */
+  /** Where `u` can get to this turn, as an image (null for flyers and long moves: the circle says it all). */
   reach(u: Unit): ReachImage | null {
     const budget = moveBudget(this.b, u);
     if (budget < 1) return null;
@@ -167,8 +177,8 @@ export class Previews {
       c.width = c.height = f.size;
       const g = c.getContext('2d')!;
       const img = g.createImageData(f.size, f.size);
-      // Reachable cells get a light tint; cells in range but cut off by walls or water are shaded. Inside buildings,
-      // neither where nobody has seen: that would draw the walls.
+      // Reachable cells get a light tint; cells within open-ground reach but cut off by walls, grass or water are
+      // shaded. Inside buildings, neither where nobody has seen: that would draw the walls.
       const city = this.b.city;
       for (let i = 0; i < f.cost.length; i++) {
         const x = f.x0 + (i % f.size);
@@ -176,6 +186,7 @@ export class Previews {
         const code = city.layout(x, y);
         if (code && !knowsCell(this.b, 0, city.layoutBuilding(code), x, y)) continue;
         const ok = f.cost[i] >= 0;
+        if (!ok && octile(u.x, u.y, x, y) > budget + 1e-9) continue;
         img.data[i * 4] = ok ? 77 : 8;
         img.data[i * 4 + 1] = ok ? 163 : 10;
         img.data[i * 4 + 2] = ok ? 255 : 16;

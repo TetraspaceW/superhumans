@@ -2,82 +2,55 @@
 // The tile renderer draws from these and the battle rules collide with them,
 // so what you see on the map is exactly what blocks movement and sight.
 
-import { hash2, makeRng } from '../core/rng';
+import { hash2, makeRng, type Rng } from '../core/rng';
 import { fbm, fbmSlope, gridDist } from './noise';
+import {
+  BEACH_MARGIN, BLOCK, District, FIELD, HEDGEROW, HIGHWAY_BRIDGE_MIN, RING_ROAD, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
+  Zone, arterialDistX, arterialDistY, bigPark, classifyZoneAndDistrict, curvedRoadMargin, elevation, elevationSlope,
+  fieldEdge, fieldInfo, isArterialEdgeX, isArterialEdgeY, majorRoadAt, riverSlope, riverValue,
+} from './geography';
 
-export const SEA_LEVEL = 0.43;
-export const RING_ROAD = 14_000;
-export const BLOCK = 100;
+export {
+  BEACH_MARGIN, BLOCK, District, FIELD, HEDGEROW, HIGHWAY_BRIDGE_MIN, RING_ROAD, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
+  Zone, arterialDistX, arterialDistY, bigPark, curvedRoadMargin, elevation, elevationSlope, fieldEdge, fieldInfo,
+  isArterialEdgeX, isArterialEdgeY, majorRoadAt, riverSlope, riverValue,
+};
 
-export const Zone = { Rural: 0, Suburb: 1, Core: 2 } as const;
-export type Zone = (typeof Zone)[keyof typeof Zone];
+// ------------------------------------------------------------------ block caches
 
-export const Road = { None: 0, Street: 1, Arterial: 2, Highway: 3 } as const;
-export type Road = (typeof Road)[keyof typeof Road];
-
-const ELEV_WL = 30_000;
-const ELEV_OCTAVES = 9;
-const ELEV_FALLOFF = 55_000;
-const elevMinWl = (s: number) => Math.max(120, 2 * s);
-
-export function elevation(x: number, y: number, seed: number, s = 1): number {
-  const r = Math.sqrt(x * x + y * y);
-  const e = fbm(x, y, seed, ELEV_WL, elevMinWl(s), ELEV_OCTAVES);
-  // Keep the centre mostly dry and let the sea creep in near the edges.
-  return e + 0.1 - 0.2 * Math.min(1, r / ELEV_FALLOFF);
-}
-
-/** Bound on how much elevation(…, s) can change per metre of |Δx| + |Δy|. */
-export const elevationSlope = (s: number): number => fbmSlope(ELEV_WL, elevMinWl(s), ELEV_OCTAVES) + 0.2 / ELEV_FALLOFF;
-
-const RIVER_WL = 22_000;
-const RIVER_OCTAVES = 7;
-const riverMinWl = (s: number) => Math.max(200, 2 * s);
-
-export function riverValue(x: number, y: number, seed: number, s: number): number {
-  return Math.abs(fbm(x + 7_000, y - 3_000, seed + 99, RIVER_WL, riverMinWl(s), RIVER_OCTAVES) - 0.5);
-}
-
-/** Bound on how much riverValue(…, s) can change per metre of |Δx| + |Δy|. */
-export const riverSlope = (s: number): number => fbmSlope(RIVER_WL, riverMinWl(s), RIVER_OCTAVES);
-export const RIVER_HALF_WIDTH = 0.0045;
-/** Outside the core, land this close above sea level is beach. */
-export const BEACH_MARGIN = 0.004;
-
-function zoneAt(x: number, y: number, seed: number): Zone {
-  const r2 = x * x + y * y;
-  const d = Math.exp(-r2 / (2 * 15_000 * 15_000)) + 1.1 * (fbm(x, y, seed + 5, 14_000, 600, 5) - 0.5);
-  return d > 0.62 ? Zone.Core : d > 0.2 ? Zone.Suburb : Zone.Rural;
-}
-
-// Small caches keyed by 100 m block. Workers and the main thread each keep their own.
 const bkey = (bx: number, by: number) => (bx + 4096) * 8192 + (by + 4096);
 let cacheSeed = NaN;
-// Zones and block-wide dryness/forest proofs in a direct-mapped table (zone + 1; 0 if empty).
 const ZONE_BITS = 15;
 const zoneBx = new Int32Array(1 << ZONE_BITS);
 const zoneBy = new Int32Array(1 << ZONE_BITS);
 const zoneVal = new Uint8Array(1 << ZONE_BITS);
-/** Bitmask per cached block: 1=dry checked, 2=all dry (no sea/beach/river), 4=forest checked, 8=forest uniform, 16=all forest. */
-const blockMeta = new Uint8Array(1 << ZONE_BITS);
-const buildingCache = new Map<number, Building[]>();
-// The last lookups, since the renderer and pathfinding ask about the same block many times running.
+const distVal = new Uint8Array(1 << ZONE_BITS);
+/** Bitmask per cached block: 1=dry checked, 2=all dry, 4=forest checked, 8=forest uniform, 16=all forest, 32=bigPark checked, 64=is bigPark, 128=curved checked, 256=clear of curved roads. */
+const blockMeta = new Uint16Array(1 << ZONE_BITS);
+const blockCache = new Map<number, BlockInfo>();
+
 let lastZoneK = NaN;
 let lastZone: Zone = Zone.Rural;
+let lastDistrict: District = District.Rural;
 let lastZoneSlot = 0;
-let lastBuildingsK = NaN;
-let lastBuildings: Building[] = [];
+let lastBlockK = NaN;
+let lastBlock: BlockInfo | null = null;
+let cachedHqBlock: { bx: number; by: number } | null = null;
+
 function checkSeed(seed: number): void {
   if (seed === cacheSeed) return;
   cacheSeed = seed;
   zoneVal.fill(0);
+  distVal.fill(0);
   blockMeta.fill(0);
-  buildingCache.clear();
+  blockCache.clear();
   plans.clear();
   lastZoneK = NaN;
-  lastBuildingsK = NaN;
+  lastBlockK = NaN;
+  lastBlock = null;
   lastPlanned = null;
   lastPlan = null;
+  cachedHqBlock = null;
 }
 
 function zoneSlot(bx: number, by: number, seed: number): number {
@@ -86,30 +59,71 @@ function zoneSlot(bx: number, by: number, seed: number): number {
   if (k === lastZoneK) return lastZoneSlot;
   const i = (Math.imul(bx, 0x9e3779b1) ^ Math.imul(by, 0x85ebca77)) >>> (32 - ZONE_BITS);
   let z: Zone;
+  let d: District;
   if (zoneVal[i] && zoneBx[i] === bx && zoneBy[i] === by) {
     z = (zoneVal[i] - 1) as Zone;
+    d = distVal[i] as District;
   } else {
-    z = zoneAt(bx * BLOCK + 50, by * BLOCK + 50, seed);
+    const res = classifyZoneAndDistrict(bx * BLOCK + 50, by * BLOCK + 50, seed);
+    z = res.zone;
+    d = res.district;
     zoneBx[i] = bx;
     zoneBy[i] = by;
     zoneVal[i] = z + 1;
+    distVal[i] = d;
     blockMeta[i] = 0;
   }
   lastZoneK = k;
   lastZone = z;
+  lastDistrict = d;
   lastZoneSlot = i;
   return i;
 }
 
 /** Zones are decided per city block, so a block is entirely core, suburb or countryside. */
 export function blockZone(bx: number, by: number, seed: number): Zone {
-  if (seed === cacheSeed) {
-    const k = (bx + 4096) * 8192 + (by + 4096);
-    if (k === lastZoneK) return lastZone;
-  }
+  if (seed === cacheSeed && bkey(bx, by) === lastZoneK) return lastZone;
   zoneSlot(bx, by, seed);
   return lastZone;
 }
+
+/** Coherent urban district of block (bx, by). */
+export function blockDistrict(bx: number, by: number, seed: number): District {
+  if (seed === cacheSeed && bkey(bx, by) === lastZoneK) return lastDistrict;
+  zoneSlot(bx, by, seed);
+  return lastDistrict;
+}
+
+/** Cached check for whether block (bx, by) is part of a big park or common. */
+export function blockBigPark(bx: number, by: number, seed: number): boolean {
+  const i = zoneSlot(bx, by, seed);
+  let m = blockMeta[i];
+  if (!(m & 32)) {
+    const bp = lastZone !== Zone.Rural && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed);
+    m |= bp ? 96 : 32;
+    blockMeta[i] = m;
+  }
+  return (m & 64) !== 0;
+}
+
+/** Cached check for whether the entire 100 m block (bx, by) is well clear of all curved highways, rings, and radials. */
+export function blockNoCurvedRoad(bx: number, by: number, seed: number): boolean {
+  const i = zoneSlot(bx, by, seed);
+  let m = blockMeta[i];
+  if (!(m & 128)) {
+    const clear = curvedRoadMargin(bx * BLOCK + 50, by * BLOCK + 50, lastZone, seed) > 85;
+    m |= clear ? 384 : 128;
+    blockMeta[i] = m;
+  }
+  return (m & 256) !== 0;
+}
+
+const ELEV_SLOPE_1 = elevationSlope(1);
+const RIVER_SLOPE_1 = riverSlope(1);
+const FOREST_SLOPE_1 = fbmSlope(4_000, 250, 4);
+const BLOCK_ELEV_DRIFT = ELEV_SLOPE_1 * BLOCK + 1e-9;
+const BLOCK_RIVER_DRIFT = RIVER_SLOPE_1 * BLOCK + 1e-9;
+const BLOCK_FOREST_DRIFT = FOREST_SLOPE_1 * BLOCK + 1e-9;
 
 /** True if the entire 100 m block (bx, by) is proven clear of sea, beach and rivers at 1 m resolution. */
 export function blockAllDry(bx: number, by: number, seed: number): boolean {
@@ -129,85 +143,28 @@ export function blockAllDry(bx: number, by: number, seed: number): boolean {
 
 export const zoneOf = (x: number, y: number, seed: number): Zone => blockZone(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
 
-/** Whole-kilometre parks inside the core, visible from district zoom. */
-export function bigPark(x: number, y: number, seed: number): boolean {
-  return hash2(Math.floor(x / 1_000), Math.floor(y / 1_000), seed + 41) < 0.07;
-}
-
-/** Is block (bx, by), in `zone`, a core block given over to a big park? */
+/** Is block (bx, by), in `zone`, a block given over to a big park or common? */
 function parkBlock(bx: number, by: number, zone: Zone, seed: number): boolean {
-  return zone === Zone.Core && bigPark(bx * BLOCK + 50, by * BLOCK + 50, seed);
-}
-
-/** Major roads only: these are drawn at coarse zoom and cross water as bridges. */
-export function majorRoadAt(x: number, y: number, zone: Zone, s: number): Road {
-  const pad = s / 2;
-  const ring = 24 + pad * 1.2;
-  // Only points within a metre or so of the ring need the exact distance.
-  const r2 = x * x + y * y;
-  const lo = RING_ROAD - ring - 1;
-  const hi = RING_ROAD + ring + 1;
-  if ((lo <= 0 || r2 > lo * lo) && r2 < hi * hi && Math.abs(Math.sqrt(r2) - RING_ROAD) < ring) return Road.Highway;
-  if (Math.abs(x) < 24 + pad || Math.abs(y) < 24 + pad) return Road.Highway;
-  if (zone !== Zone.Rural && s <= 120) {
-    if (gridDist(x, 1_000) < 13 + pad || gridDist(y, 1_000) < 13 + pad) return Road.Arterial;
-  } else if (zone === Zone.Rural && s <= 160) {
-    if (gridDist(x, 3_000) < 5 + pad || gridDist(y, 3_000) < 5 + pad) return Road.Arterial;
-  }
-  return Road.None;
+  return zone !== Zone.Rural && blockBigPark(bx, by, seed);
 }
 
 export function isWater(x: number, y: number, seed: number): boolean {
-  if (blockAllDry(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed)) return false;
-  const sea = elevation(x, y, seed) < SEA_LEVEL;
+  const bx = Math.floor(x / BLOCK);
+  const by = Math.floor(y / BLOCK);
+  if (blockAllDry(bx, by, seed)) return false;
+  const e = elevation(x, y, seed);
+  const sea = e < SEA_LEVEL;
   if (!sea && riverValue(x, y, seed, 1) >= RIVER_HALF_WIDTH) return false;
-  // Highways cross anything on causeways; arterials only bridge rivers.
-  const road = majorRoadAt(x, y, zoneOf(x, y, seed), 1);
-  return !(road === Road.Highway || (road === Road.Arterial && !sea));
-}
-
-/**
- * Is the ground at cell (x, y) paved (a road, street, sidewalk or paved core
- * block) rather than grass, woods or fields? Walkers move slightly faster on
- * paved ground than across lawns, parks and countryside.
- */
-export function isPaved(x: number, y: number, seed: number): boolean {
-  const px = x + 0.5;
-  const py = y + 0.5;
-  const bx = Math.floor(px / BLOCK);
-  const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
-  if (majorRoadAt(px, py, zone, 1) !== Road.None) return true;
-  if (zone === Zone.Rural) return false;
-  if (parkBlock(bx, by, zone, seed)) return false;
-  const lx = px - bx * BLOCK;
-  const ly = py - by * BLOCK;
-  if (zone === Zone.Suburb) {
-    return lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN;
-  }
-  if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return true;
-  return hash2(bx, by, seed + 11) >= 0.06;
+  const road = majorRoadAt(x, y, zone, 1, seed);
+  if (road === Road.Highway && e >= HIGHWAY_BRIDGE_MIN) return false;
+  if (road === Road.Arterial && !sea && (zone === Zone.Core || e >= SEA_LEVEL + BEACH_MARGIN)) return false;
+  return true;
 }
 
-/**
- * Is cell (x, y) on a road or a street, rather than a plaza, a car park or a yard inside a block? Where a car can
- * be left and still drive off.
- */
-export function onStreet(x: number, y: number, seed: number): boolean {
-  const px = x + 0.5;
-  const py = y + 0.5;
-  const bx = Math.floor(px / BLOCK);
-  const by = Math.floor(py / BLOCK);
-  const zone = blockZone(bx, by, seed);
-  if (majorRoadAt(px, py, zone, 1) !== Road.None) return true;
-  if (zone === Zone.Rural || parkBlock(bx, by, zone, seed)) return false;
-  const edge = zone === Zone.Core ? CORE_IN : SUBURB_IN;
-  const lx = px - bx * BLOCK;
-  const ly = py - by * BLOCK;
-  return lx < edge || lx >= BLOCK - edge || ly < edge || ly >= BLOCK - edge;
-}
+// ------------------------------------------------------------------ buildings & block layout
 
-// ------------------------------------------------------------------ buildings
+export type BuildingKind = 'hq' | 'tower' | 'office' | 'apartment' | 'rowhouse' | 'warehouse' | 'retail' | 'house' | 'barn';
 
 export interface Building {
   id: string;
@@ -218,6 +175,9 @@ export interface Building {
   y1: number;
   height: number;
   house: boolean;
+  kind: BuildingKind;
+  /** Pitched roof ridge axis ('x' = ridge runs E-W, 'y' = ridge runs N-S), if pitched. */
+  ridge?: 'x' | 'y';
   /** Damage needed to punch a hole in a wall cell. */
   wallHp: number;
   /** Total damage that brings the whole building down. */
@@ -227,42 +187,215 @@ export interface Building {
   roof: number;
 }
 
+export type BlockStyle =
+  | 'hq'
+  | 'rural'
+  | 'ruralFarm'
+  | 'bigPark'
+  | 'pocketPark'
+  | 'plaza'
+  | 'paved'
+  | 'gardenSquare'
+  | 'terrace'
+  | 'estate'
+  | 'suburbRes'
+  | 'suburbClose'
+  | 'suburbRetail'
+  | 'suburbPark';
+
+export interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface YardLayout {
+  /** true = two rows facing N & S (back spine runs E-W); false = two cols facing W & E (back spine runs N-S). */
+  horiz: boolean;
+  /** Local coordinate (0..100) of the spine back-garden fence/hedge. */
+  mid: number;
+  /** Local coordinates along the street axis of side fences/hedges between neighbouring lots. */
+  splits: number[];
+  /** Local coordinate range where side fences exist (leaving front gardens open to the street). */
+  frontLo: number;
+  frontHi: number;
+  /** Local coordinate range of the back spine fence. */
+  lotLo: number;
+  lotHi: number;
+}
+
+export interface BlockInfo {
+  bx: number;
+  by: number;
+  zone: Zone;
+  district: District;
+  style: BlockStyle;
+  buildings: Building[];
+  inX0: number;
+  inY0: number;
+  inX1: number;
+  inY1: number;
+  /** Paved patches inside grassy blocks (driveways, close lanes, footpaths, farmyards) in world coords. */
+  paved: Rect[];
+  /** Green patches inside paved blocks (garden squares, back-garden strips) in world coords. */
+  green: Rect[];
+  /** Parking bays inside paved blocks (world coords) for close-up markings. */
+  parking: Rect[];
+  yard?: YardLayout;
+}
+
 export const CORE_IN = 9;
 export const CORE_OUT = 91;
 export const SUBURB_IN = 6;
 /** Half the width of the street that runs along every block edge. */
 export const streetHalfWidth = (zone: Zone): number => (zone === Zone.Core ? 6 : 4.5);
 
-const overlapsBand = (a0: number, a1: number, period: number, half: number): boolean =>
-  Math.floor((a1 + half) / period) * period >= a0 - half;
+function inRects(rects: readonly Rect[], x: number, y: number): boolean {
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) return true;
+  }
+  return false;
+}
 
-const ELEV_SLOPE_1 = elevationSlope(1);
-const RIVER_SLOPE_1 = riverSlope(1);
-const FOREST_SLOPE_1 = fbmSlope(4_000, 250, 4);
-const BLOCK_ELEV_DRIFT = ELEV_SLOPE_1 * BLOCK + 1e-9;
-const BLOCK_RIVER_DRIFT = RIVER_SLOPE_1 * BLOCK + 1e-9;
-const BLOCK_FOREST_DRIFT = FOREST_SLOPE_1 * BLOCK + 1e-9;
+/**
+ * Is the ground at cell (x, y) paved (a road, street, sidewalk, driveway, path or paved
+ * core block) rather than grass, woods or fields?
+ */
+/**
+ * The prime downtown city block reserved for the team's Headquarters compound.
+ * Searches outward from the city centre for the nearest dry, road-clear, full-sized urban block
+ * surrounded by dry land (never in water or marooned on an isolated spit).
+ */
+export function hqBlock(seed: number): { bx: number; by: number } {
+  checkSeed(seed);
+  if (cachedHqBlock) return cachedHqBlock;
+  const landSurround = (bx: number, by: number): boolean =>
+    !isWater((bx - 1) * BLOCK + 50, by * BLOCK + 50, seed) &&
+    !isWater((bx + 1) * BLOCK + 50, by * BLOCK + 50, seed) &&
+    !isWater(bx * BLOCK + 50, (by - 1) * BLOCK + 50, seed) &&
+    !isWater(bx * BLOCK + 50, (by + 1) * BLOCK + 50, seed);
+  const fits = (bx: number, by: number, pass: number): boolean => {
+    const z = blockZone(bx, by, seed);
+    if (pass === 0 && z !== Zone.Core) return false;
+    if (pass === 1 && z === Zone.Rural) return false;
+    if (z !== Zone.Rural && blockBigPark(bx, by, seed)) return false;
+    if (z === Zone.Core && hash2(bx, by, seed + 11) < 0.09) return false;
+    if (!blockAllDry(bx, by, seed)) return false;
+    if (pass <= 1 && !blockNoCurvedRoad(bx, by, seed)) return false;
+    if (pass === 0 && (isArterialEdgeX(bx, seed) || isArterialEdgeX(bx + 1, seed) || isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed))) {
+      return false;
+    }
+    if (pass <= 1 && !landSurround(bx, by)) return false;
+    return true;
+  };
+  const limits = [180, 350, 480];
+  for (let pass = 0; pass < 3; pass++) {
+    const maxR = limits[pass];
+    const step = pass === 2 ? 2 : 1;
+    for (let r = 0; r <= maxR; r += step) {
+      for (let i = -r; i <= r; i += step) {
+        if (r === 0) {
+          if (fits(0, 0, pass)) return (cachedHqBlock = { bx: 0, by: 0 });
+          continue;
+        }
+        if (fits(i, -r, pass)) return (cachedHqBlock = { bx: i, by: -r });
+        if (fits(i, r, pass)) return (cachedHqBlock = { bx: i, by: r });
+        if (Math.abs(i) < r) {
+          if (fits(-r, i, pass)) return (cachedHqBlock = { bx: -r, by: i });
+          if (fits(r, i, pass)) return (cachedHqBlock = { bx: r, by: i });
+        }
+      }
+    }
+  }
+  // Last-resort safeguard: scan for any non-water block in the entire 100 km region.
+  for (let r = 0; r <= 480; r += 4) {
+    for (let i = -r; i <= r; i += 4) {
+      for (const [bx, by] of r === 0 ? [[0, 0]] : [[i, -r], [i, r], [-r, i], [r, i]]) {
+        if (!isWater(bx * BLOCK + 50, by * BLOCK + 50, seed)) return (cachedHqBlock = { bx, by });
+      }
+    }
+  }
+  cachedHqBlock = { bx: 0, by: 0 };
+  return cachedHqBlock;
+}
 
-function clearOfRoadsAndWater(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
-  const { x0, y0, x1, y1 } = b;
-  if ((x0 < 26 && x1 > -26) || (y0 < 26 && y1 > -26)) return false;
-  const nx = Math.max(x0, Math.min(0, x1));
-  const ny = Math.max(y0, Math.min(0, y1));
-  const dmin = Math.hypot(nx, ny);
-  const dmax = Math.hypot(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1)));
-  if (dmax > RING_ROAD - 28 && dmin < RING_ROAD + 28) return false;
-  if (zone !== Zone.Rural && (overlapsBand(x0, x1, 1_000, 14) || overlapsBand(y0, y1, 1_000, 14))) return false;
+/** World coordinates (metres) of the centre of the team's Headquarters Citadel. */
+export function hqSpot(seed: number): { x: number; y: number } {
+  const { bx, by } = hqBlock(seed);
+  return { x: bx * BLOCK + 50, y: by * BLOCK + 50 };
+}
+
+export function isPaved(x: number, y: number, seed: number): boolean {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const bx = Math.floor(px / BLOCK);
+  const by = Math.floor(py / BLOCK);
+  const zone = blockZone(bx, by, seed);
+  if (majorRoadAt(px, py, zone, 1, seed) !== Road.None) return true;
+  const info = blockInfo(bx, by, seed);
+  if (info.style === 'rural') return false;
+  if (info.style === 'ruralFarm') return inRects(info.paved, px, py);
+  if (info.style === 'bigPark') return bigParkPath(px, py, seed);
+  const lx = px - bx * BLOCK;
+  const ly = py - by * BLOCK;
+  if (lx < info.inX0 || lx >= info.inX1 || ly < info.inY0 || ly >= info.inY1) return true;
+  if (info.style === 'hq' || info.style === 'paved' || info.style === 'plaza' || info.style === 'suburbRetail') {
+    return !inRects(info.green, px, py);
+  }
+  if (info.style === 'gardenSquare' || info.style === 'terrace') {
+    return !inRects(info.green, px, py);
+  }
+  return inRects(info.paved, px, py);
+}
+
+/**
+ * Is cell (x, y) on a road or a street, rather than a plaza, a car park or a yard inside a block?
+ * Where a car can be left and still drive off.
+ */
+export function onStreet(x: number, y: number, seed: number): boolean {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const bx = Math.floor(px / BLOCK);
+  const by = Math.floor(py / BLOCK);
+  const zone = blockZone(bx, by, seed);
+  if (majorRoadAt(px, py, zone, 1, seed) !== Road.None) return true;
+  if (zone === Zone.Rural || parkBlock(bx, by, zone, seed)) return false;
+  const edge = zone === Zone.Core ? CORE_IN : SUBURB_IN;
+  const lx = px - bx * BLOCK;
+  const ly = py - by * BLOCK;
+  return lx < edge || lx >= BLOCK - edge || ly < edge || ly >= BLOCK - edge;
+}
+
+// ------------------------------------------------------------------ site validation
+
+/** Check that a building footprint is clear of curved highways/radials/rings, sea, beach, and rivers. */
+function clearOfRoadsAndWater(
+  b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean, clearCurved: boolean,
+): boolean {
+  if (!clearCurved) {
+    const pad = 4;
+    const stepX = Math.max(1, Math.min(8, Math.floor((b.x1 - b.x0) / 2)));
+    const stepY = Math.max(1, Math.min(8, Math.floor((b.y1 - b.y0) / 2)));
+    for (let x = b.x0; x <= b.x1; x += stepX) {
+      if (curvedRoadMargin(x, b.y0, zone, seed) < pad || curvedRoadMargin(x, b.y1, zone, seed) < pad) return false;
+    }
+    if (curvedRoadMargin(b.x1, b.y0, zone, seed) < pad || curvedRoadMargin(b.x1, b.y1, zone, seed) < pad) return false;
+    for (let y = b.y0 + stepY; y < b.y1; y += stepY) {
+      if (curvedRoadMargin(b.x0, y, zone, seed) < pad || curvedRoadMargin(b.x1, y, zone, seed) < pad) return false;
+    }
+    if (curvedRoadMargin((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, zone, seed) < pad) return false;
+  }
   return (drySea && dryRiver) || siteIsDry(b, zone, seed, drySea, dryRiver);
 }
 
 /**
  * Is the whole footprint dry land that can be built on: no sea, no river and,
- * outside the core, no beach? A single centre sample with the field's slope
- * bound settles most footprints; ones near a shoreline or riverbank fall back
- * to a 9-point check and then a 4 m grid.
+ * outside the core (or for any house), no beach?
  */
 function siteIsDry(b: Building, zone: Zone, seed: number, drySea: boolean, dryRiver: boolean): boolean {
-  const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
+  const shore = SEA_LEVEL + (zone === Zone.Core && !b.house ? 0 : BEACH_MARGIN);
   const mx = (b.x0 + b.x1) / 2;
   const my = (b.y0 + b.y1) / 2;
   const reach = (b.x1 - b.x0 + b.y1 - b.y0) / 2;
@@ -308,93 +441,922 @@ function siteIsDry(b: Building, zone: Zone, seed: number, drySea: boolean, dryRi
   return dry(b.x1 - 0.5, b.y1 - 0.5);
 }
 
-function addDoors(b: Building, h: number, sides: number[]): void {
+// ------------------------------------------------------------------ building & door helpers
+
+function addDoors(b: Building, fallback: number, sides: number[]): void {
   const mx = Math.floor((b.x0 + b.x1) / 2);
   const my = Math.floor((b.y0 + b.y1) / 2);
+  const seen = new Set<number>();
   for (const side of sides) {
+    if (seen.has(side)) continue;
+    seen.add(side);
     if (side === 0) b.doors.push({ x: mx - 1, y: b.y0 }, { x: mx, y: b.y0 });
-    if (side === 1) b.doors.push({ x: b.x1 - 1, y: my - 1 }, { x: b.x1 - 1, y: my });
-    if (side === 2) b.doors.push({ x: mx - 1, y: b.y1 - 1 }, { x: mx, y: b.y1 - 1 });
-    if (side === 3) b.doors.push({ x: b.x0, y: my - 1 }, { x: b.x0, y: my });
+    else if (side === 1) b.doors.push({ x: b.x1 - 1, y: my - 1 }, { x: b.x1 - 1, y: my });
+    else if (side === 2) b.doors.push({ x: mx - 1, y: b.y1 - 1 }, { x: mx, y: b.y1 - 1 });
+    else if (side === 3) b.doors.push({ x: b.x0, y: my - 1 }, { x: b.x0, y: my });
   }
-  if (!b.doors.length) addDoors(b, h, [Math.floor(h * 4)]);
+  if (!b.doors.length) addDoors(b, fallback, [fallback & 3]);
 }
 
-function makeBlock(bx: number, by: number, seed: number): Building[] {
-  const zone = blockZone(bx, by, seed);
-  if (zone === Zone.Rural) return [];
-  const ox = bx * BLOCK;
-  const oy = by * BLOCK;
-  if (zone === Zone.Core) {
-    if (bigPark(ox + 50, oy + 50, seed)) return [];
-    if (hash2(bx, by, seed + 11) < 0.09) return []; // park or plaza
-  }
-  // Most blocks are well clear of sea and rivers: prove it once from the centre.
-  const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
-  const ce = elevation(ox + 50, oy + 50, seed);
-  if (ce < shore - BLOCK_ELEV_DRIFT) return [];
-  const drySea = ce >= shore + BLOCK_ELEV_DRIFT;
-  const dryRiver = riverValue(ox + 50, oy + 50, seed, 1) >= RIVER_HALF_WIDTH + BLOCK_RIVER_DRIFT;
-  const out: Building[] = [];
-  if (zone === Zone.Core) {
-    const nx = 1 + Math.floor(hash2(bx, by, seed + 12) * 3);
-    const ny = 1 + Math.floor(hash2(bx, by, seed + 13) * 3);
-    const span = CORE_OUT - CORE_IN;
-    for (let ix = 0; ix < nx; ix++) {
-      for (let iy = 0; iy < ny; iy++) {
-        const hl = hash2(bx * 4 + ix, by * 4 + iy, seed + 14);
-        const height = Math.round(10 + hl * 60);
-        const b: Building = {
-          id: `${bx},${by},${ix},${iy}`,
-          x0: ox + CORE_IN + Math.round((ix * span) / nx) + 2,
-          x1: ox + CORE_IN + Math.round(((ix + 1) * span) / nx) - 2,
-          y0: oy + CORE_IN + Math.round((iy * span) / ny) + 2,
-          y1: oy + CORE_IN + Math.round(((iy + 1) * span) / ny) - 2,
-          height, house: false, wallHp: 0, structHp: 0, doors: [], roof: Math.floor(hl * 991),
-        };
-        b.wallHp = Math.round(600 + 20 * height);
-        b.structHp = Math.round(b.wallHp * Math.max(4, ((b.x1 - b.x0) * (b.y1 - b.y0)) / 60));
-        addDoors(b, hl, [0, 1, 2, 3].filter((side) => hash2(bx * 4 + ix, by * 4 + iy, seed + 50 + side) < 0.45));
-        if (clearOfRoadsAndWater(b, zone, seed, drySea, dryRiver)) out.push(b);
-      }
-    }
+function createBuilding(
+  id: string, x0: number, y0: number, x1: number, y1: number,
+  height: number, kind: BuildingKind, roof: number, sides: number[], ridge?: 'x' | 'y',
+): Building | null {
+  const ix0 = Math.round(x0);
+  const iy0 = Math.round(y0);
+  const ix1 = Math.round(x1);
+  const iy1 = Math.round(y1);
+  const w = ix1 - ix0;
+  const h = iy1 - iy0;
+  const minSize = kind === 'house' ? 8 : 6;
+  if (w < minSize || h < minSize) return null;
+  const house = kind === 'house';
+  let wallHp: number;
+  let structHp: number;
+  const area = w * h;
+  if (house) {
+    wallHp = 120;
+    structHp = Math.round(480 + area * 1.1);
+  } else if (kind === 'hq') {
+    wallHp = 2_400;
+    structHp = Math.round(wallHp * Math.max(8, area / 45));
+  } else if (kind === 'barn') {
+    wallHp = 220;
+    structHp = Math.round(wallHp * Math.max(4, area / 65));
+  } else if (kind === 'warehouse' || kind === 'retail') {
+    wallHp = Math.round(480 + 20 * height);
+    structHp = Math.round(wallHp * Math.max(4, area / 60));
   } else {
-    for (let ix = 0; ix < 4; ix++) {
-      for (let iy = 0; iy < 2; iy++) {
-        const h = hash2(bx * 8 + ix, by * 8 + iy, seed + 22);
-        const x0 = ox + SUBURB_IN + 22 * ix + 5 + Math.floor(h * 3);
-        const y0 = oy + SUBURB_IN + 44 * iy + 14 + Math.floor(h * 10);
-        const b: Building = {
-          id: `${bx},${by},h${ix},${iy}`, x0, y0, x1: x0 + 12, y1: y0 + 10,
-          height: 6, house: true, wallHp: 120, structHp: 600, doors: [], roof: Math.floor(h * 977),
-        };
-        addDoors(b, h, h < 0.3 ? [0, 2] : [0]);
-        if (clearOfRoadsAndWater(b, zone, seed, drySea, dryRiver)) out.push(b);
-      }
+    wallHp = Math.round(600 + 20 * height);
+    structHp = Math.round(wallHp * Math.max(4, area / 60));
+  }
+  const b: Building = {
+    id, x0: ix0, y0: iy0, x1: ix1, y1: iy1,
+    height: Math.round(height), house, kind,
+    ...(ridge ? { ridge } : {}),
+    wallHp, structHp, doors: [], roof,
+  };
+  addDoors(b, roof, sides);
+  return b;
+}
+
+/** Which sides (0=N, 1=E, 2=S, 3=W) of rect `[x0,x1)×[y0,y1)` front onto the street perimeter of `[ix0,ix1)×[iy0,iy1)`. */
+function streetSidesOf(x0: number, y0: number, x1: number, y1: number, ix0: number, iy0: number, ix1: number, iy1: number): number[] {
+  const sides: number[] = [];
+  if (y0 <= iy0 + 3) sides.push(0);
+  if (x1 >= ix1 - 3) sides.push(1);
+  if (y1 >= iy1 - 3) sides.push(2);
+  if (x0 <= ix0 + 3) sides.push(3);
+  return sides;
+}
+
+/** Subdivide a linear strip [lo, hi) into varied building segments of width in [minW, maxW] with `gap` between them. */
+function splitStrip(lo: number, hi: number, minW: number, maxW: number, gap: number, rng: Rng): [number, number][] {
+  const out: [number, number][] = [];
+  let cur = lo;
+  while (hi - cur >= minW) {
+    const rem = hi - cur;
+    if (rem <= maxW) {
+      out.push([cur, hi]);
+      break;
     }
+    const hiPick = Math.min(maxW, rem - minW - gap);
+    if (hiPick < minW) {
+      out.push([cur, hi]);
+      break;
+    }
+    const w = rng.int(minW, hiPick);
+    out.push([cur, cur + w]);
+    cur += w + gap;
   }
   return out;
 }
 
-export function buildingsInBlock(bx: number, by: number, seed: number): Building[] {
+/** Recursive unequal parceling of a rectangle `[x0,x1)×[y0,y1)` into varied building footprints. */
+function splitParcels(
+  x0: number, y0: number, x1: number, y1: number, minSpan: number, maxSpan: number, gap: number, rng: Rng, out: Rect[],
+): void {
+  const w = x1 - x0;
+  const h = y1 - y0;
+  const canX = w >= 2 * minSpan + gap;
+  const canY = h >= 2 * minSpan + gap;
+  if ((!canX && !canY) || (w <= maxSpan && h <= maxSpan && rng.chance(0.45))) {
+    out.push({ x0, y0, x1, y1 });
+    return;
+  }
+  const splitX = canX && (!canY || (w > h * 1.15 ? true : h > w * 1.15 ? false : rng.chance(0.5)));
+  if (splitX) {
+    const lo = x0 + minSpan;
+    const hi = x1 - minSpan - gap;
+    const cut = Math.round(lo + (0.25 + 0.5 * rng.next()) * (hi - lo));
+    splitParcels(x0, y0, cut, y1, minSpan, maxSpan, gap, rng, out);
+    splitParcels(cut + gap, y0, x1, y1, minSpan, maxSpan, gap, rng, out);
+  } else {
+    const lo = y0 + minSpan;
+    const hi = y1 - minSpan - gap;
+    const cut = Math.round(lo + (0.25 + 0.5 * rng.next()) * (hi - lo));
+    splitParcels(x0, y0, x1, cut, minSpan, maxSpan, gap, rng, out);
+    splitParcels(x0, cut + gap, x1, y1, minSpan, maxSpan, gap, rng, out);
+  }
+}
+
+// ------------------------------------------------------------------ block generators
+
+function makeBlockInfo(bx: number, by: number, seed: number): BlockInfo {
+  const zone = blockZone(bx, by, seed);
+  const district = blockDistrict(bx, by, seed);
+  const ox = bx * BLOCK;
+  const oy = by * BLOCK;
+  const baseIn = zone === Zone.Core ? CORE_IN : SUBURB_IN;
+  // Road-aware buildable inset: if a block edge borders a local High Street arterial, inset cleanly past its sidewalk.
+  const artIn = 15;
+  const inX0 = zone !== Zone.Rural && isArterialEdgeX(bx, seed) ? artIn : baseIn;
+  const inX1 = BLOCK - (zone !== Zone.Rural && isArterialEdgeX(bx + 1, seed) ? artIn : baseIn);
+  const inY0 = zone !== Zone.Rural && isArterialEdgeY(by, seed) ? artIn : baseIn;
+  const inY1 = BLOCK - (zone !== Zone.Rural && isArterialEdgeY(by + 1, seed) ? artIn : baseIn);
+
+  const info: BlockInfo = {
+    bx, by, zone, district,
+    style: zone === Zone.Rural ? 'rural' : 'paved',
+    buildings: [],
+    inX0, inY0, inX1, inY1,
+    paved: [],
+    green: [],
+    parking: [],
+  };
+
+  // Bespoke Headquarters compound: central Citadel tower + flanking wings + stone plaza + landscaped gardens.
+  const hqb = hqBlock(seed);
+  if (bx === hqb.bx && by === hqb.by) {
+    info.style = 'hq';
+    const cx = ox + 50;
+    const cy = oy + 50;
+    const citadel = createBuilding(`${bx},${by},hq`, cx - 18, cy - 18, cx + 18, cy + 18, 76, 'hq', 0, [0, 1, 2, 3]);
+    const labWing = createBuilding(`${bx},${by},hqlab`, ox + 11, oy + 11, ox + 27, oy + 25, 16, 'office', 11, [1, 2]);
+    const garageWing = createBuilding(`${bx},${by},hqgar`, ox + 73, oy + 75, ox + 89, oy + 89, 12, 'warehouse', 22, [0, 3]);
+    if (citadel) info.buildings.push(citadel);
+    if (labWing) info.buildings.push(labWing);
+    if (garageWing) info.buildings.push(garageWing);
+    // Symmetrical landscaped security gardens framing the stone forecourt.
+    info.green.push(
+      { x0: ox + 72, y0: oy + 12, x1: ox + 88, y1: oy + 26 },
+      { x0: ox + 12, y0: oy + 74, x1: ox + 28, y1: oy + 88 },
+    );
+    // Vehicle staging apron tucked cleanly beside the garage annex (clear of the east walkway).
+    info.parking.push({ x0: ox + 73, y0: oy + 55, x1: ox + 88, y1: oy + 72 });
+    return info;
+  }
+
+  // Organic multi-block parks & commons (core or suburb).
+  if (zone !== Zone.Rural && blockBigPark(bx, by, seed)) {
+    info.style = 'bigPark';
+    return info;
+  }
+
+  // Core pocket parks & civic plazas (preserving exact hash2(bx, by, seed + 11) < 0.06 for pocket parks).
+  const hb = hash2(bx, by, seed + 11);
+  if (zone === Zone.Core) {
+    if (hb < 0.06) {
+      info.style = 'pocketPark';
+      info.paved.push(
+        { x0: ox + inX0, y0: oy + 49, x1: ox + inX1, y1: oy + 51 },
+        { x0: ox + 49, y0: oy + inY0, x1: ox + 51, y1: oy + inY1 },
+      );
+      return info;
+    }
+    if (hb < 0.085) {
+      info.style = 'plaza';
+      return info;
+    }
+  }
+
+  // Water & curved-road fast checks for the whole block.
+  const shore = SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN);
+  const cx = ox + 50;
+  const cy = oy + 50;
+  const ce = elevation(cx, cy, seed);
+  if (ce < shore - BLOCK_ELEV_DRIFT) {
+    if (zone === Zone.Suburb) info.style = 'suburbRes';
+    return info;
+  }
+  const drySea = ce >= shore + BLOCK_ELEV_DRIFT;
+  const dryRiver = riverValue(cx, cy, seed, 1) >= RIVER_HALF_WIDTH + BLOCK_RIVER_DRIFT;
+  const clearCurved = curvedRoadMargin(cx, cy, zone, seed) > 85;
+
+  const rng = makeRng(Math.floor(hash2(bx, by, seed + 19) * 4_294_967_296));
+  const ix0 = ox + inX0;
+  const iy0 = oy + inY0;
+  const ix1 = ox + inX1;
+  const iy1 = oy + inY1;
+  let seq = 0;
+
+  const tryAdd = (b: Building | null): boolean => {
+    if (!b) return false;
+    if (b.x0 < ox || b.x1 > ox + BLOCK || b.y0 < oy || b.y1 > oy + BLOCK) return false;
+    for (let i = 0; i < info.buildings.length; i++) {
+      const o = info.buildings[i];
+      if (b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1) return false;
+    }
+    if (!clearOfRoadsAndWater(b, zone, seed, drySea && !b.house, dryRiver, clearCurved)) return false;
+    info.buildings.push(b);
+    return true;
+  };
+
+  // ---------------- RURAL: farmsteads & crossroads hamlets ----------------
+  if (zone === Zone.Rural) {
+    if (forestAt(cx, cy, seed)) return info;
+    // Check if near a rural radial trunk road (hamlet / roadside farmstead) or sparse interior farmstead.
+    const rd = curvedRoadMargin(cx, cy, zone, seed);
+    const nearRoad = rd < 95 && rd > -5;
+    const hr = hash2(bx, by, seed + 61);
+    const isHamlet = nearRoad && hr < 0.08;
+    const isFarm = !isHamlet && ((nearRoad && hr < 0.22) || hr < 0.022);
+    if (!isHamlet && !isFarm) return info;
+
+    // Ensure the farmyard sits clear of field hedgerows so rural buildings never collide with hedges.
+    if (fieldEdge(cx, cy, seed) < 42) return info;
+    info.style = 'ruralFarm';
+
+    if (isHamlet) {
+      // Small crossroads hamlet / village cluster: 3–5 cottages + country store / barn.
+      const yx0 = ox + 12;
+      const yy0 = oy + 12;
+      const yy1 = oy + 88;
+      info.paved.push({ x0: ox + 42, y0: yy0, x1: ox + 56, y1: yy1 });
+      const slots: [number, number, number, number, BuildingKind, number][] = [
+        [yx0 + 2, yy0 + 4, 12, 10, 'house', 1],
+        [yx0 + 4, yy0 + 30, 14, 11, 'retail', 1],
+        [yx0 + 2, yy0 + 54, 12, 10, 'house', 1],
+        [ox + 60, yy0 + 8, 13, 10, 'house', 3],
+        [ox + 60, yy0 + 44, 18, 12, 'barn', 3],
+      ];
+      for (const [sx, sy, sw, sh, kind, side] of slots) {
+        if (!rng.chance(0.8)) continue;
+        const jx = rng.int(-2, 2);
+        const jy = rng.int(-3, 3);
+        const ridge = sw >= sh ? 'x' : 'y';
+        const b = createBuilding(
+          `${bx},${by},v${seq++}`, sx + jx, sy + jy, sx + jx + sw, sy + jy + sh,
+          kind === 'house' ? rng.int(5, 7) : rng.int(6, 9), kind, rng.int(0, 990),
+          [side], kind === 'retail' ? undefined : ridge,
+        );
+        tryAdd(b);
+      }
+    } else {
+      // Classic farmstead: 1 farmhouse + 1–2 barns around a compact gravel farmyard.
+      const fx = ox + rng.int(22, 34);
+      const fy = oy + rng.int(22, 34);
+      const fw = rng.int(11, 14);
+      const fh = rng.int(9, 11);
+      const house = createBuilding(
+        `${bx},${by},f${seq++}`, fx, fy, fx + fw, fy + fh,
+        rng.int(6, 7), 'house', rng.int(0, 990), [2, 0], fw >= fh ? 'x' : 'y',
+      );
+      if (tryAdd(house)) {
+        info.paved.push({ x0: fx - 2, y0: fy + fh + 1, x1: fx + fw + 22, y1: fy + fh + 15 });
+        const bw = rng.int(16, 24);
+        const bh = rng.int(10, 14);
+        const barn1 = createBuilding(
+          `${bx},${by},b${seq++}`, fx + fw + 6, fy + 2, fx + fw + 6 + bw, fy + 2 + bh,
+          rng.int(7, 9), 'barn', rng.int(0, 990), [2, 3], 'x',
+        );
+        tryAdd(barn1);
+        if (rng.chance(0.55)) {
+          const b2w = rng.int(12, 18);
+          const b2h = rng.int(9, 12);
+          const barn2 = createBuilding(
+            `${bx},${by},b${seq++}`, fx + 2, fy + fh + 16, fx + 2 + b2w, fy + fh + 16 + b2h,
+            rng.int(6, 8), 'barn', rng.int(0, 990), [0], 'x',
+          );
+          tryAdd(barn2);
+        }
+      }
+    }
+    if (!info.buildings.length) {
+      info.style = 'rural';
+      info.paved.length = 0;
+    }
+    return info;
+  }
+
+  // ---------------- SUBURB PARK / COMMON ----------------
+  const onArt = isArterialEdgeX(bx, seed) || isArterialEdgeX(bx + 1, seed) || isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed);
+  if (zone === Zone.Suburb && district !== District.Terrace && hb < 0.055) {
+    info.style = 'suburbPark';
+    info.paved.push(
+      { x0: ix0, y0: oy + 49, x1: ix1, y1: oy + 51 },
+      { x0: ox + 49, y0: iy0, x1: ox + 51, y1: iy1 },
+    );
+    return info;
+  }
+
+  // ---------------- SUBURB ARTERIAL HIGH STREET / PARADE ----------------
+  if (zone === Zone.Suburb && district !== District.Terrace && onArt && hb > 0.62) {
+    info.style = 'suburbRetail';
+    const horiz = isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed);
+    const north = isArterialEdgeY(by, seed);
+    const west = isArterialEdgeX(bx, seed);
+    // High-street parade: shops front directly onto the arterial High Street, with service car park & green strip behind!
+    if (horiz) {
+      const depth = rng.int(16, 21);
+      const ry0 = north ? iy0 + 1 : iy1 - depth - 1;
+      const ry1 = ry0 + depth;
+      const backY0 = north ? ry1 + 3 : iy0 + 3;
+      const backY1 = north ? iy1 - 3 : ry0 - 3;
+      if (backY1 - backY0 >= 14) {
+        const splitY = Math.round((backY0 + backY1) / 2);
+        if (north) {
+          info.parking.push({ x0: ix0 + 3, y0: backY0, x1: ix1 - 3, y1: splitY });
+          if (backY1 - splitY >= 12) info.green.push({ x0: ix0 + 4, y0: splitY + 3, x1: ix1 - 4, y1: backY1 });
+        } else {
+          info.parking.push({ x0: ix0 + 3, y0: splitY, x1: ix1 - 3, y1: backY1 });
+          if (splitY - backY0 >= 12) info.green.push({ x0: ix0 + 4, y0: backY0, x1: ix1 - 4, y1: splitY - 3 });
+        }
+      }
+      const segs = splitStrip(ix0 + 1, ix1 - 1, 12, 22, 1, rng);
+      for (const [sx0, sx1] of segs) {
+        const doorSide = north ? 0 : 2;
+        const b = createBuilding(
+          `${bx},${by},r${seq++}`, sx0, ry0, sx1, ry1,
+          rng.int(7, 11), 'retail', rng.int(0, 990), [doorSide, doorSide ^ 2],
+        );
+        tryAdd(b);
+      }
+    } else {
+      const depth = rng.int(16, 21);
+      const rx0 = west ? ix0 + 1 : ix1 - depth - 1;
+      const rx1 = rx0 + depth;
+      const backX0 = west ? rx1 + 3 : ix0 + 3;
+      const backX1 = west ? ix1 - 3 : rx0 - 3;
+      if (backX1 - backX0 >= 14) {
+        const splitX = Math.round((backX0 + backX1) / 2);
+        if (west) {
+          info.parking.push({ x0: backX0, y0: iy0 + 3, x1: splitX, y1: iy1 - 3 });
+          if (backX1 - splitX >= 12) info.green.push({ x0: splitX + 3, y0: iy0 + 4, x1: backX1, y1: iy1 - 4 });
+        } else {
+          info.parking.push({ x0: splitX, y0: iy0 + 3, x1: backX1, y1: iy1 - 3 });
+          if (splitX - backX0 >= 12) info.green.push({ x0: backX0, y0: iy0 + 4, x1: splitX - 3, y1: iy1 - 4 });
+        }
+      }
+      const segs = splitStrip(iy0 + 1, iy1 - 1, 12, 22, 1, rng);
+      for (const [sy0, sy1] of segs) {
+        const doorSide = west ? 3 : 1;
+        const b = createBuilding(
+          `${bx},${by},r${seq++}`, rx0, sy0, rx1, sy1,
+          rng.int(7, 11), 'retail', rng.int(0, 990), [doorSide, doorSide ^ 2],
+        );
+        tryAdd(b);
+      }
+    }
+    return info;
+  }
+
+  // ---------------- CORE: FINANCIAL (Skyscrapers, towers, corporate plazas) ----------------
+  if (district === District.Financial) {
+    info.style = 'paved';
+    const roll = rng.next();
+    if (roll < 0.35) {
+      // Unequal parceling with tall towers + mid-rise annexes.
+      const parcels: Rect[] = [];
+      splitParcels(ix0 + 1, iy0 + 1, ix1 - 1, iy1 - 1, 18, 38, 3, rng, parcels);
+      for (const p of parcels) {
+        const area = (p.x1 - p.x0) * (p.y1 - p.y0);
+        const tall = area > 420 || rng.chance(0.55);
+        const h = tall ? rng.int(38, 92) : rng.int(18, 42);
+        const kind: BuildingKind = h >= 36 ? 'tower' : 'office';
+        const st = streetSidesOf(p.x0, p.y0, p.x1, p.y1, ix0 + 1, iy0 + 1, ix1 - 1, iy1 - 1);
+        const sides = st.length ? st.filter((_, idx) => idx === 0 || rng.chance(0.5)) : [rng.int(0, 3)];
+        if (rng.chance(0.35)) sides.push((sides[0] + 2) & 3);
+        tryAdd(createBuilding(`${bx},${by},f${seq++}`, p.x0, p.y0, p.x1, p.y1, h, kind, rng.int(0, 990), sides));
+      }
+    } else if (roll < 0.68) {
+      // Perimeter towers framing a central corporate atrium / plaza.
+      const dN = rng.int(17, 23);
+      const dS = rng.int(17, 23);
+      const dW = rng.int(16, 22);
+      const dE = rng.int(16, 22);
+      for (const [sx0, sx1] of splitStrip(ix0 + 1, ix1 - 1, 18, 36, 3, rng)) {
+        const h = rng.int(30, 82);
+        tryAdd(createBuilding(`${bx},${by},fn${seq++}`, sx0, iy0 + 1, sx1, iy0 + 1 + dN, h, h >= 36 ? 'tower' : 'office', rng.int(0, 990), [0, 2]));
+      }
+      for (const [sx0, sx1] of splitStrip(ix0 + 1, ix1 - 1, 18, 36, 3, rng)) {
+        const h = rng.int(30, 82);
+        tryAdd(createBuilding(`${bx},${by},fs${seq++}`, sx0, iy1 - 1 - dS, sx1, iy1 - 1, h, h >= 36 ? 'tower' : 'office', rng.int(0, 990), [2, 0]));
+      }
+      const midY0 = iy0 + dN + 4;
+      const midY1 = iy1 - dS - 4;
+      if (midY1 - midY0 >= 16) {
+        const hW = rng.int(24, 66);
+        tryAdd(createBuilding(`${bx},${by},fw${seq++}`, ix0 + 1, midY0, ix0 + 1 + dW, midY1, hW, hW >= 36 ? 'tower' : 'office', rng.int(0, 990), [3, 1]));
+        const hE = rng.int(24, 66);
+        tryAdd(createBuilding(`${bx},${by},fe${seq++}`, ix1 - 1 - dE, midY0, ix1 - 1, midY1, hE, hE >= 36 ? 'tower' : 'office', rng.int(0, 990), [1, 3]));
+      }
+    } else if (roll < 0.84) {
+      // Landmark supertall tower with setback forecourt + corner podium/annexes.
+      const pad = rng.int(6, 11);
+      const tx0 = ix0 + pad;
+      const ty0 = iy0 + pad;
+      const tx1 = ix1 - pad - rng.int(0, 14);
+      const ty1 = iy1 - pad - rng.int(0, 12);
+      tryAdd(createBuilding(`${bx},${by},fl${seq++}`, tx0, ty0, tx1, ty1, rng.int(58, 98), 'tower', rng.int(0, 990), [0, 1, 2, 3].filter((s) => s === 0 || rng.chance(0.5))));
+      if (ix1 - tx1 >= 14) {
+        tryAdd(createBuilding(`${bx},${by},fa${seq++}`, tx1 + 3, ty0, ix1 - 1, iy1 - 2, rng.int(16, 32), 'office', rng.int(0, 990), [1, 3]));
+      }
+      if (iy1 - ty1 >= 14) {
+        tryAdd(createBuilding(`${bx},${by},fb${seq++}`, ix0 + 2, ty1 + 3, tx1, iy1 - 1, rng.int(14, 28), 'office', rng.int(0, 990), [2, 0]));
+      }
+    } else {
+      // Twin-avenue dense commercial strip with central service lane.
+      const horiz = rng.chance(0.5);
+      if (horiz) {
+        const alley = Math.round((iy0 + iy1) / 2) + rng.int(-3, 3);
+        for (const [sx0, sx1] of splitStrip(ix0 + 1, ix1 - 1, 14, 28, 2, rng)) {
+          const h = rng.int(24, 68);
+          tryAdd(createBuilding(`${bx},${by},ft${seq++}`, sx0, iy0 + 1, sx1, alley - 2, h, h >= 36 ? 'tower' : 'office', rng.int(0, 990), [0, 2]));
+        }
+        for (const [sx0, sx1] of splitStrip(ix0 + 1, ix1 - 1, 14, 28, 2, rng)) {
+          const h = rng.int(24, 68);
+          tryAdd(createBuilding(`${bx},${by},fb${seq++}`, sx0, alley + 3, sx1, iy1 - 1, h, h >= 36 ? 'tower' : 'office', rng.int(0, 990), [2, 0]));
+        }
+      } else {
+        const alley = Math.round((ix0 + ix1) / 2) + rng.int(-3, 3);
+        for (const [sy0, sy1] of splitStrip(iy0 + 1, iy1 - 1, 14, 28, 2, rng)) {
+          const h = rng.int(24, 68);
+          tryAdd(createBuilding(`${bx},${by},fl${seq++}`, ix0 + 1, sy0, alley - 2, sy1, h, h >= 36 ? 'tower' : 'office', rng.int(0, 990), [3, 1]));
+        }
+        for (const [sy0, sy1] of splitStrip(iy0 + 1, iy1 - 1, 14, 28, 2, rng)) {
+          const h = rng.int(24, 68);
+          tryAdd(createBuilding(`${bx},${by},fr${seq++}`, alley + 3, sy0, ix1 - 1, sy1, h, h >= 36 ? 'tower' : 'office', rng.int(0, 990), [1, 3]));
+        }
+      }
+    }
+    return info;
+  }
+
+  // ---------------- CORE: INDUSTRIAL / WHARVES / LOGISTICS ----------------
+  if (district === District.Industrial) {
+    info.style = 'paved';
+    const roll = rng.next();
+    if (roll < 0.45) {
+      // Twin long warehouses + paved loading yard & small dispatch office.
+      const horiz = rng.chance(0.5);
+      if (horiz) {
+        const h1 = rng.int(18, 26);
+        const h2 = rng.int(16, 24);
+        const w1 = rng.int(36, Math.max(38, ix1 - ix0 - 6));
+        tryAdd(createBuilding(`${bx},${by},w${seq++}`, ix0 + 2, iy0 + 2, ix0 + 2 + w1, iy0 + 2 + h1, rng.int(7, 13), 'warehouse', rng.int(0, 990), [0, 2], 'x'));
+        const w2 = rng.int(30, Math.max(32, ix1 - ix0 - 18));
+        tryAdd(createBuilding(`${bx},${by},w${seq++}`, ix1 - 2 - w2, iy1 - 2 - h2, ix1 - 2, iy1 - 2, rng.int(7, 12), 'warehouse', rng.int(0, 990), [2, 0], 'x'));
+        if (ix1 - 2 - w2 - (ix0 + 2) >= 14) {
+          tryAdd(createBuilding(`${bx},${by},o${seq++}`, ix0 + 2, iy1 - 2 - 14, ix0 + 16, iy1 - 2, rng.int(8, 12), 'office', rng.int(0, 990), [2, 3]));
+        }
+        if (iy1 - 2 - h2 - (iy0 + 2 + h1) >= 12) {
+          info.parking.push({ x0: ix0 + 4, y0: iy0 + 4 + h1, x1: ix1 - 4, y1: iy1 - 4 - h2 });
+        }
+      } else {
+        const w1 = rng.int(18, 26);
+        const w2 = rng.int(16, 24);
+        const h1 = rng.int(36, Math.max(38, iy1 - iy0 - 6));
+        tryAdd(createBuilding(`${bx},${by},w${seq++}`, ix0 + 2, iy0 + 2, ix0 + 2 + w1, iy0 + 2 + h1, rng.int(7, 13), 'warehouse', rng.int(0, 990), [3, 1], 'y'));
+        const h2 = rng.int(30, Math.max(32, iy1 - iy0 - 18));
+        tryAdd(createBuilding(`${bx},${by},w${seq++}`, ix1 - 2 - w2, iy1 - 2 - h2, ix1 - 2, iy1 - 2, rng.int(7, 12), 'warehouse', rng.int(0, 990), [1, 3], 'y'));
+        if (ix1 - 2 - w2 - (ix0 + 2 + w1) >= 12) {
+          info.parking.push({ x0: ix0 + 4 + w1, y0: iy0 + 4, x1: ix1 - 4 - w2, y1: iy1 - 4 });
+        }
+      }
+    } else if (roll < 0.8) {
+      // Multi-unit light industrial estate (3–6 warehouse units separated by wide truck lanes).
+      const parcels: Rect[] = [];
+      splitParcels(ix0 + 2, iy0 + 2, ix1 - 2, iy1 - 2, 16, 36, 6, rng, parcels);
+      for (const p of parcels) {
+        const kind: BuildingKind = (p.x1 - p.x0) * (p.y1 - p.y0) < 260 && rng.chance(0.4) ? 'office' : 'warehouse';
+        const st = streetSidesOf(p.x0, p.y0, p.x1, p.y1, ix0 + 2, iy0 + 2, ix1 - 2, iy1 - 2);
+        const sides = st.length ? [st[0], (st[0] + 2) & 3] : [0, 2];
+        tryAdd(createBuilding(
+          `${bx},${by},w${seq++}`, p.x0, p.y0, p.x1, p.y1,
+          rng.int(7, 12), kind, rng.int(0, 990), sides,
+          kind === 'warehouse' ? (p.x1 - p.x0 >= p.y1 - p.y0 ? 'x' : 'y') : undefined,
+        ));
+      }
+    } else {
+      // Large logistics depot + generous staging yard.
+      const dw = Math.min(54, ix1 - ix0 - 16);
+      const dh = Math.min(44, iy1 - iy0 - 18);
+      const flipX = rng.chance(0.5);
+      const flipY = rng.chance(0.5);
+      const x0 = flipX ? ix1 - 2 - dw : ix0 + 2;
+      const y0 = flipY ? iy1 - 2 - dh : iy0 + 2;
+      tryAdd(createBuilding(`${bx},${by},d${seq++}`, x0, y0, x0 + dw, y0 + dh, rng.int(9, 14), 'warehouse', rng.int(0, 990), [0, 1, 2, 3].filter((s) => s === (flipY ? 2 : 0) || rng.chance(0.5)), 'x'));
+      if (flipY) info.parking.push({ x0: ix0 + 4, y0: iy0 + 3, x1: ix1 - 4, y1: y0 - 3 });
+      else info.parking.push({ x0: ix0 + 4, y0: y0 + dh + 3, x1: ix1 - 4, y1: iy1 - 3 });
+    }
+    return info;
+  }
+
+  // ---------------- CORE: HISTORIC / GEORGIAN SQUARES & PERIMETER BLOCKS ----------------
+  if (district === District.Historic) {
+    const roll = rng.next();
+    if (roll < 0.7) {
+      // Perimeter block lining all 4 streets (8–14 buildings!): either leafy Garden Square or mews court.
+      const isGarden = roll < 0.42;
+      info.style = isGarden ? 'gardenSquare' : 'paved';
+      const dN = rng.int(14, 18);
+      const dS = rng.int(14, 18);
+      const dW = rng.int(14, 18);
+      const dE = rng.int(14, 18);
+      const gap = isGarden ? 0 : 1; // Continuous Georgian terraces around garden squares!
+      const kinds: BuildingKind[] = ['rowhouse', 'apartment', 'office', 'retail'];
+      const pickKind = (corner: boolean): BuildingKind =>
+        corner && rng.chance(0.35) ? 'retail' : kinds[rng.int(0, 2)];
+
+      const nSegs = splitStrip(ix0 + 1, ix1 - 1, 11, 20, gap, rng);
+      nSegs.forEach(([sx0, sx1], idx) => {
+        const k = pickKind(idx === 0 || idx === nSegs.length - 1);
+        const h = k === 'retail' ? rng.int(10, 16) : rng.int(14, 24);
+        const ridge = k === 'rowhouse' ? 'x' : undefined;
+        tryAdd(createBuilding(`${bx},${by},hn${seq++}`, sx0, iy0 + 1, sx1, iy0 + 1 + dN, h, k, rng.int(0, 990), [0, 2], ridge));
+      });
+      const sSegs = splitStrip(ix0 + 1, ix1 - 1, 11, 20, gap, rng);
+      sSegs.forEach(([sx0, sx1], idx) => {
+        const k = pickKind(idx === 0 || idx === sSegs.length - 1);
+        const h = k === 'retail' ? rng.int(10, 16) : rng.int(14, 24);
+        const ridge = k === 'rowhouse' ? 'x' : undefined;
+        tryAdd(createBuilding(`${bx},${by},hs${seq++}`, sx0, iy1 - 1 - dS, sx1, iy1 - 1, h, k, rng.int(0, 990), [2, 0], ridge));
+      });
+      // Leave clean entrance passages (3 m) into the central garden square / mews court.
+      const mY0 = iy0 + 1 + dN + 3;
+      const mY1 = iy1 - 1 - dS - 3;
+      if (mY1 - mY0 >= 12) {
+        for (const [sy0, sy1] of splitStrip(mY0, mY1, 11, 20, gap, rng)) {
+          const k = pickKind(false);
+          const h = rng.int(14, 24);
+          tryAdd(createBuilding(`${bx},${by},hw${seq++}`, ix0 + 1, sy0, ix0 + 1 + dW, sy1, h, k, rng.int(0, 990), [3, 1], k === 'rowhouse' ? 'y' : undefined));
+        }
+        for (const [sy0, sy1] of splitStrip(mY0, mY1, 11, 20, gap, rng)) {
+          const k = pickKind(false);
+          const h = rng.int(14, 24);
+          tryAdd(createBuilding(`${bx},${by},he${seq++}`, ix1 - 1 - dE, sy0, ix1 - 1, sy1, h, k, rng.int(0, 990), [1, 3], k === 'rowhouse' ? 'y' : undefined));
+        }
+      }
+      const cX0 = ix0 + 1 + dW + 4;
+      const cX1 = ix1 - 1 - dE - 4;
+      const cY0 = iy0 + 1 + dN + 4;
+      const cY1 = iy1 - 1 - dS - 4;
+      if (cX1 - cX0 >= 14 && cY1 - cY0 >= 14) {
+        if (isGarden) {
+          info.green.push({ x0: cX0, y0: cY0, x1: cX1, y1: cY1 });
+        } else if (rng.chance(0.75) && cX1 - cX0 >= 18 && cY1 - cY0 >= 15) {
+          // Small inner mews building / coach-house inside the paved courtyard.
+          const mw = rng.int(12, Math.min(22, cX1 - cX0 - 4));
+          const mh = rng.int(10, Math.min(16, cY1 - cY0 - 4));
+          const mx = Math.floor((cX0 + cX1 - mw) / 2);
+          const my = Math.floor((cY0 + cY1 - mh) / 2);
+          tryAdd(createBuilding(`${bx},${by},hm${seq++}`, mx, my, mx + mw, my + mh, rng.int(9, 14), 'rowhouse', rng.int(0, 990), [0, 2], 'x'));
+        }
+      }
+    } else {
+      // Mixed-use historic commercial / civic parceling (5–9 varied buildings).
+      info.style = 'paved';
+      const parcels: Rect[] = [];
+      splitParcels(ix0 + 1, iy0 + 1, ix1 - 1, iy1 - 1, 14, 30, 2, rng, parcels);
+      for (const p of parcels) {
+        const area = (p.x1 - p.x0) * (p.y1 - p.y0);
+        const kind: BuildingKind = area > 450 ? 'office' : rng.chance(0.45) ? 'apartment' : rng.chance(0.5) ? 'office' : 'retail';
+        const h = kind === 'retail' ? rng.int(9, 15) : rng.int(15, 32);
+        const st = streetSidesOf(p.x0, p.y0, p.x1, p.y1, ix0 + 1, iy0 + 1, ix1 - 1, iy1 - 1);
+        const sides = st.length ? st.filter((_, idx) => idx === 0 || rng.chance(0.5)) : [rng.int(0, 3)];
+        if (rng.chance(0.4)) sides.push((sides[0] + 2) & 3);
+        tryAdd(createBuilding(`${bx},${by},hc${seq++}`, p.x0, p.y0, p.x1, p.y1, h, kind, rng.int(0, 990), sides));
+      }
+    }
+    return info;
+  }
+
+  // ---------------- INNER TERRACES, COUNCIL ESTATES & HIGH STREETS ----------------
+  if (district === District.Terrace) {
+    const roll = rng.next();
+    // High-street parade when bordering an arterial, or occasional local commercial block.
+    if ((onArt && roll < 0.55) || roll < 0.16) {
+      info.style = 'paved';
+      const parcels: Rect[] = [];
+      splitParcels(ix0 + 1, iy0 + 1, ix1 - 1, iy1 - 1, 13, 28, 2, rng, parcels);
+      for (const p of parcels) {
+        const st = streetSidesOf(p.x0, p.y0, p.x1, p.y1, ix0 + 1, iy0 + 1, ix1 - 1, iy1 - 1);
+        const kind: BuildingKind = st.length && rng.chance(0.45) ? 'retail' : rng.chance(0.55) ? 'apartment' : 'office';
+        const h = kind === 'retail' ? rng.int(8, 14) : rng.int(12, 24);
+        const sides = st.length ? [st[0], ...(st.length > 1 && rng.chance(0.5) ? [st[1]] : [])] : [rng.int(0, 3)];
+        if (rng.chance(0.4)) sides.push((sides[0] + 2) & 3);
+        tryAdd(createBuilding(`${bx},${by},hs${seq++}`, p.x0, p.y0, p.x1, p.y1, h, kind, rng.int(0, 990), sides));
+      }
+      return info;
+    }
+    if (roll < 0.38) {
+      // Geometric post-war residential estate / mansion blocks set in lush open green lawns!
+      info.style = 'estate';
+      const horiz = rng.chance(0.5);
+      const count = rng.int(2, 3);
+      info.paved.push(
+        { x0: ix0, y0: oy + 49, x1: ix1, y1: oy + 51 },
+        { x0: ox + 49, y0: iy0, x1: ox + 51, y1: iy1 },
+      );
+      if (horiz) {
+        const span = iy1 - iy0 - 6;
+        const step = Math.floor(span / count);
+        for (let k = 0; k < count; k++) {
+          const y0 = iy0 + 3 + k * step + rng.int(0, 2);
+          const bh = Math.min(15, step - 7);
+          const x0 = ix0 + rng.int(3, 12);
+          const x1 = ix1 - rng.int(3, 12);
+          if (bh >= 10 && x1 - x0 >= 22) {
+            tryAdd(createBuilding(`${bx},${by},e${seq++}`, x0, y0, x1, y0 + bh, rng.int(14, 28), 'apartment', rng.int(0, 990), [0, 2]));
+          }
+        }
+      } else {
+        const span = ix1 - ix0 - 6;
+        const step = Math.floor(span / count);
+        for (let k = 0; k < count; k++) {
+          const x0 = ix0 + 3 + k * step + rng.int(0, 2);
+          const bw = Math.min(15, step - 7);
+          const y0 = iy0 + rng.int(3, 12);
+          const y1 = iy1 - rng.int(3, 12);
+          if (bw >= 10 && y1 - y0 >= 22) {
+            tryAdd(createBuilding(`${bx},${by},e${seq++}`, x0, y0, x0 + bw, y1, rng.int(14, 28), 'apartment', rng.int(0, 990), [3, 1]));
+          }
+        }
+      }
+      return info;
+    }
+
+    // Iconic continuous terraced streets with lush green back-garden strips!
+    info.style = 'terrace';
+    // Neighbourhood-coherent street orientation (groups of 2×2 blocks align along real running avenues).
+    const horiz = hash2(Math.floor(bx / 2), Math.floor(by / 2), seed + 67) < 0.5;
+    const frontPad = 3;
+    const depth = rng.int(11, 14);
+    if (horiz) {
+      const nY0 = iy0 + frontPad;
+      const nY1 = nY0 + depth;
+      const sY1 = iy1 - frontPad;
+      const sY0 = sY1 - depth;
+      // Split each row into abutting/near-abutting terraced units (mix of rowhouse blocks and individual houses).
+      const useHouses = rng.chance(0.45);
+      const minW = useHouses ? 8 : 14;
+      const maxW = useHouses ? 11 : 24;
+      const gap = useHouses ? 0 : 1;
+      for (const [sx0, sx1] of splitStrip(ix0 + 2, ix1 - 2, minW, maxW, gap, rng)) {
+        const kind: BuildingKind = useHouses ? 'house' : 'rowhouse';
+        tryAdd(createBuilding(`${bx},${by},tn${seq++}`, sx0, nY0, sx1, nY1, useHouses ? rng.int(7, 9) : rng.int(9, 14), kind, rng.int(0, 990), [0, 2], 'x'));
+      }
+      for (const [sx0, sx1] of splitStrip(ix0 + 2, ix1 - 2, minW, maxW, gap, rng)) {
+        const kind: BuildingKind = useHouses ? 'house' : 'rowhouse';
+        tryAdd(createBuilding(`${bx},${by},ts${seq++}`, sx0, sY0, sx1, sY1, useHouses ? rng.int(7, 9) : rng.int(9, 14), kind, rng.int(0, 990), [2, 0], 'x'));
+      }
+      if (sY0 - nY1 >= 10) {
+        info.green.push({ x0: ix0 + 2, y0: nY1 + 2, x1: ix1 - 2, y1: sY0 - 2 });
+      }
+    } else {
+      const wX0 = ix0 + frontPad;
+      const wX1 = wX0 + depth;
+      const eX1 = ix1 - frontPad;
+      const eX0 = eX1 - depth;
+      const useHouses = rng.chance(0.45);
+      const minW = useHouses ? 8 : 14;
+      const maxW = useHouses ? 11 : 24;
+      const gap = useHouses ? 0 : 1;
+      for (const [sy0, sy1] of splitStrip(iy0 + 2, iy1 - 2, minW, maxW, gap, rng)) {
+        const kind: BuildingKind = useHouses ? 'house' : 'rowhouse';
+        tryAdd(createBuilding(`${bx},${by},tw${seq++}`, wX0, sy0, wX1, sy1, useHouses ? rng.int(7, 9) : rng.int(9, 14), kind, rng.int(0, 990), [3, 1], 'y'));
+      }
+      for (const [sy0, sy1] of splitStrip(iy0 + 2, iy1 - 2, minW, maxW, gap, rng)) {
+        const kind: BuildingKind = useHouses ? 'house' : 'rowhouse';
+        tryAdd(createBuilding(`${bx},${by},te${seq++}`, eX0, sy0, eX1, sy1, useHouses ? rng.int(7, 9) : rng.int(9, 14), kind, rng.int(0, 990), [1, 3], 'y'));
+      }
+      if (eX0 - wX1 >= 10) {
+        info.green.push({ x0: wX1 + 2, y0: iy0 + 2, x1: eX0 - 2, y1: iy1 - 2 });
+      }
+    }
+    return info;
+  }
+
+  // ---------------- SUBURBS: APARTMENT ESTATES, CLOSES & METROLAND SEMI/DETACHED ----------------
+  if (district === District.InnerSuburb && hb > 0.88 && !onArt) {
+    // Low-rise suburban mansion flats / garden apartments.
+    info.style = 'estate';
+    info.paved.push({ x0: ix0, y0: oy + 49, x1: ix1, y1: oy + 51 });
+    const count = 2;
+    const step = Math.floor((iy1 - iy0 - 8) / count);
+    for (let k = 0; k < count; k++) {
+      const y0 = iy0 + 4 + k * step;
+      const bh = Math.min(14, step - 8);
+      for (const [sx0, sx1] of splitStrip(ix0 + 4, ix1 - 4, 24, 38, 6, rng)) {
+        tryAdd(createBuilding(`${bx},${by},sa${seq++}`, sx0, y0, sx1, y0 + bh, rng.int(10, 16), 'apartment', rng.int(0, 990), [0, 2]));
+      }
+    }
+    return info;
+  }
+
+  // Suburban Cul-de-Sac / Residential Close (~8% of non-arterial suburb blocks).
+  if (!onArt && hb > 0.8 && hb <= 0.88) {
+    info.style = 'suburbClose';
+    const horiz = rng.chance(0.5);
+    if (horiz) {
+      const ly0 = oy + 46;
+      const ly1 = oy + 54;
+      const fromWest = rng.chance(0.5);
+      info.paved.push(fromWest ? { x0: ix0, y0: ly0, x1: ix1 - 14, y1: ly1 } : { x0: ix0 + 14, y0: ly0, x1: ix1, y1: ly1 });
+      // Turning head circle-box at the end of the close.
+      const hx = fromWest ? ix1 - 22 : ix0 + 12;
+      info.paved.push({ x0: hx, y0: ly0 - 3, x1: hx + 10, y1: ly1 + 3 });
+      for (let i = 0; i < 3; i++) {
+        const x0 = ix0 + 6 + i * 24 + rng.int(0, 3);
+        const hw = rng.int(10, 13);
+        const hh = rng.int(9, 11);
+        const ny = ly0 - 5 - hh;
+        const sy = ly1 + 5;
+        if (tryAdd(createBuilding(`${bx},${by},cn${seq++}`, x0, ny, x0 + hw, ny + hh, rng.int(5, 7), 'house', rng.int(0, 990), [2, 0], 'x'))) {
+          info.paved.push({ x0: x0 + hw, y0: ny + 2, x1: x0 + hw + 3, y1: ly0 });
+        }
+        if (tryAdd(createBuilding(`${bx},${by},cs${seq++}`, x0, sy, x0 + hw, sy + hh, rng.int(5, 7), 'house', rng.int(0, 990), [0, 2], 'x'))) {
+          info.paved.push({ x0: x0 - 3, y0: ly1, x1: x0, y1: sy + hh - 2 });
+        }
+      }
+      // End house facing down the close.
+      const ex = fromWest ? ix1 - 12 : ix0 + 2;
+      tryAdd(createBuilding(`${bx},${by},ce${seq++}`, ex, oy + 43, ex + 10, oy + 57, rng.int(5, 7), 'house', rng.int(0, 990), [fromWest ? 3 : 1], 'y'));
+    } else {
+      const lx0 = ox + 46;
+      const lx1 = ox + 54;
+      const fromNorth = rng.chance(0.5);
+      info.paved.push(fromNorth ? { x0: lx0, y0: iy0, x1: lx1, y1: iy1 - 14 } : { x0: lx0, y0: iy0 + 14, x1: lx1, y1: iy1 });
+      const hy = fromNorth ? iy1 - 22 : iy0 + 12;
+      info.paved.push({ x0: lx0 - 3, y0: hy, x1: lx1 + 3, y1: hy + 10 });
+      for (let i = 0; i < 3; i++) {
+        const y0 = iy0 + 6 + i * 24 + rng.int(0, 3);
+        const hw = rng.int(9, 11);
+        const hh = rng.int(10, 13);
+        const wx = lx0 - 5 - hw;
+        const ex = lx1 + 5;
+        if (tryAdd(createBuilding(`${bx},${by},cw${seq++}`, wx, y0, wx + hw, y0 + hh, rng.int(5, 7), 'house', rng.int(0, 990), [1, 3], 'y'))) {
+          info.paved.push({ x0: wx + 2, y0: y0 + hh, x1: lx0, y1: y0 + hh + 3 });
+        }
+        if (tryAdd(createBuilding(`${bx},${by},ce${seq++}`, ex, y0, ex + hw, y0 + hh, rng.int(5, 7), 'house', rng.int(0, 990), [3, 1], 'y'))) {
+          info.paved.push({ x0: lx1, y0: y0 - 3, x1: ex + hw - 2, y1: y0 });
+        }
+      }
+      const ey = fromNorth ? iy1 - 12 : iy0 + 2;
+      tryAdd(createBuilding(`${bx},${by},cc${seq++}`, ox + 43, ey, ox + 57, ey + 10, rng.int(5, 7), 'house', rng.int(0, 990), [fromNorth ? 0 : 2], 'x'));
+    }
+    return info;
+  }
+
+  // ---------------- STANDARD & SEMI-DETACHED SUBURBAN RESIDENTIAL BLOCK ----------------
+  info.style = 'suburbRes';
+  // Neighbourhood-coherent street frontage orientation (2×2 block patches).
+  const horiz = hash2(Math.floor(bx / 2), Math.floor(by / 2), seed + 69) < 0.5;
+  const semiDetached = district === District.InnerSuburb ? rng.chance(0.55) : rng.chance(0.32);
+
+  if (horiz) {
+    const span = inX1 - inX0;
+    const mid = Math.floor((inY0 + inY1) / 2);
+    // Pairs of semi-detached homes (4 homes per side = 8 per block!) or 3–5 detached homes per side.
+    const cols = semiDetached ? (span >= 78 ? 4 : 2) : district === District.InnerSuburb ? (span >= 82 ? 5 : 4) : (span >= 80 ? (rng.chance(0.65) ? 4 : 3) : 3);
+    const lotW = Math.floor(span / cols);
+    const splits: number[] = [];
+    for (let i = 1; i < cols; i++) splits.push(inX0 + i * lotW);
+
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < cols; i++) {
+        const lx0 = ox + inX0 + i * lotW;
+        const lx1 = i === cols - 1 ? ox + inX1 : lx0 + lotW;
+        const lw = lx1 - lx0;
+        const paired = semiDetached && cols % 2 === 0;
+        const leftOfPair = paired && i % 2 === 0;
+        const rightOfPair = paired && i % 2 === 1;
+        const hw = Math.max(8, Math.min(lw - (paired ? 5 : 7), rng.int(10, 14)));
+        const hh = rng.int(9, 11);
+        const setback = rng.int(6, 12);
+        let hx0: number;
+        if (leftOfPair) hx0 = lx1 - hw; // Abuts right twin along the shared pair boundary!
+        else if (rightOfPair) hx0 = lx0;
+        else hx0 = lx0 + Math.floor((lw - hw) / 2) + rng.int(-1, 1);
+        hx0 = Math.max(lx0 + (rightOfPair ? 0 : 2), Math.min(lx1 - hw - (leftOfPair ? 0 : 2), hx0));
+        const hy0 = row === 0 ? oy + inY0 + setback : oy + inY1 - setback - hh;
+        // Never cross the back spine fence!
+        if (row === 0 && hy0 + hh + 3 >= oy + mid) continue;
+        if (row === 1 && hy0 - 2 <= oy + mid) continue;
+        const frontSide = row === 0 ? 0 : 2;
+        const sides = rng.chance(0.4) ? [frontSide, frontSide ^ 2] : [frontSide];
+        const ridge: 'x' | 'y' = paired ? 'x' : hw > hh + 1 ? 'x' : hh > hw + 1 ? 'y' : rng.chance(0.6) ? 'x' : 'y';
+        const b = createBuilding(
+          `${bx},${by},h${i},${row}`, hx0, hy0, hx0 + hw, hy0 + hh,
+          rng.int(5, 7), 'house', rng.int(0, 990), sides, ridge,
+        );
+        if (tryAdd(b)) {
+          // Paved driveway alongside the house connecting to the street sidewalk!
+          const driveLeft = leftOfPair ? true : rightOfPair ? false : rng.chance(0.5);
+          const dx0 = driveLeft ? Math.max(lx0 + 1, hx0 - 3) : Math.min(lx1 - 4, hx0 + hw);
+          const dx1 = dx0 + 3;
+          if (dx0 >= lx0 + 1 && dx1 <= lx1 - 1 && (driveLeft ? dx1 <= hx0 : dx0 >= hx0 + hw)) {
+            if (row === 0) info.paved.push({ x0: dx0, y0: oy + inY0, x1: dx1, y1: hy0 + hh - 1 });
+            else info.paved.push({ x0: dx0, y0: hy0 + 1, x1: dx1, y1: oy + inY1 });
+          }
+        }
+      }
+    }
+    info.yard = {
+      horiz: true,
+      mid,
+      splits,
+      frontLo: inY0 + 8,
+      frontHi: inY1 - 8,
+      lotLo: inX0,
+      lotHi: inX1,
+    };
+  } else {
+    const span = inY1 - inY0;
+    const mid = Math.floor((inX0 + inX1) / 2);
+    const rows = semiDetached ? (span >= 78 ? 4 : 2) : district === District.InnerSuburb ? (span >= 82 ? 5 : 4) : (span >= 80 ? (rng.chance(0.65) ? 4 : 3) : 3);
+    const lotH = Math.floor(span / rows);
+    const splits: number[] = [];
+    for (let i = 1; i < rows; i++) splits.push(inY0 + i * lotH);
+
+    for (let col = 0; col < 2; col++) {
+      for (let i = 0; i < rows; i++) {
+        const ly0 = oy + inY0 + i * lotH;
+        const ly1 = i === rows - 1 ? oy + inY1 : ly0 + lotH;
+        const lh = ly1 - ly0;
+        const paired = semiDetached && rows % 2 === 0;
+        const topOfPair = paired && i % 2 === 0;
+        const botOfPair = paired && i % 2 === 1;
+        const hh = Math.max(8, Math.min(lh - (paired ? 5 : 7), rng.int(10, 14)));
+        const hw = rng.int(9, 11);
+        const setback = rng.int(6, 12);
+        let hy0: number;
+        if (topOfPair) hy0 = ly1 - hh;
+        else if (botOfPair) hy0 = ly0;
+        else hy0 = ly0 + Math.floor((lh - hh) / 2) + rng.int(-1, 1);
+        hy0 = Math.max(ly0 + (botOfPair ? 0 : 2), Math.min(ly1 - hh - (topOfPair ? 0 : 2), hy0));
+        const hx0 = col === 0 ? ox + inX0 + setback : ox + inX1 - setback - hw;
+        if (col === 0 && hx0 + hw + 3 >= ox + mid) continue;
+        if (col === 1 && hx0 - 2 <= ox + mid) continue;
+        const frontSide = col === 0 ? 3 : 1;
+        const sides = rng.chance(0.4) ? [frontSide, frontSide ^ 2] : [frontSide];
+        const ridge: 'x' | 'y' = paired ? 'y' : hh > hw + 1 ? 'y' : hw > hh + 1 ? 'x' : rng.chance(0.6) ? 'y' : 'x';
+        const b = createBuilding(
+          `${bx},${by},h${col},${i}`, hx0, hy0, hx0 + hw, hy0 + hh,
+          rng.int(5, 7), 'house', rng.int(0, 990), sides, ridge,
+        );
+        if (tryAdd(b)) {
+          const driveTop = topOfPair ? true : botOfPair ? false : rng.chance(0.5);
+          const dy0 = driveTop ? Math.max(ly0 + 1, hy0 - 3) : Math.min(ly1 - 4, hy0 + hh);
+          const dy1 = dy0 + 3;
+          if (dy0 >= ly0 + 1 && dy1 <= ly1 - 1 && (driveTop ? dy1 <= hy0 : dy0 >= hy0 + hh)) {
+            if (col === 0) info.paved.push({ x0: ox + inX0, y0: dy0, x1: hx0 + hw - 1, y1: dy1 });
+            else info.paved.push({ x0: hx0 + 1, y0: dy0, x1: ox + inX1, y1: dy1 });
+          }
+        }
+      }
+    }
+    info.yard = {
+      horiz: false,
+      mid,
+      splits,
+      frontLo: inX0 + 8,
+      frontHi: inX1 - 8,
+      lotLo: inY0,
+      lotHi: inY1,
+    };
+  }
+  return info;
+}
+
+/** Cached full layout info of 100 m block (bx, by). */
+export function blockInfo(bx: number, by: number, seed: number): BlockInfo {
   checkSeed(seed);
   const k = bkey(bx, by);
-  if (k === lastBuildingsK) return lastBuildings;
-  let list = buildingCache.get(k);
-  if (!list) {
-    if (buildingCache.size > 8_000) buildingCache.clear();
-    list = makeBlock(bx, by, seed);
-    buildingCache.set(k, list);
+  if (k === lastBlockK && lastBlock) return lastBlock;
+  let info = blockCache.get(k);
+  if (!info) {
+    if (blockCache.size > 6_000) blockCache.clear();
+    info = makeBlockInfo(bx, by, seed);
+    blockCache.set(k, info);
   }
-  lastBuildingsK = k;
-  lastBuildings = list;
-  return list;
+  lastBlockK = k;
+  lastBlock = info;
+  return info;
+}
+
+export function buildingsInBlock(bx: number, by: number, seed: number): Building[] {
+  return blockInfo(bx, by, seed).buildings;
 }
 
 /** The building whose footprint contains the point (x, y), if any. */
 export function buildingAt(x: number, y: number, seed: number): Building | null {
   const list = buildingsInBlock(Math.floor(x / BLOCK), Math.floor(y / BLOCK), seed);
-  for (const b of list) if (x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) return b;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) return b;
+  }
   return null;
 }
 
@@ -424,13 +1386,6 @@ export function buildingsInRect(x0: number, y0: number, x1: number, y1: number, 
 
 // ------------------------------------------------------------------ floor plans
 
-/**
- * What a cell of a building's footprint is. A wall stops people, sight and
- * shots: the outside walls, and the load-bearing walls inside. A partition
- * wall inside stops people and sight, but a shot goes straight through it,
- * and so it does through a doorway, which people walk through but can't see
- * through. The values are the battle layout's codes (see structures.ts).
- */
 export const Part = { Floor: 1, Wall: 2, Door: 3, Partition: 4 } as const;
 export type Part = (typeof Part)[keyof typeof Part];
 
@@ -439,14 +1394,11 @@ export const PLAN_S = 0.5;
 
 /** Damage that knocks a hole in a partition wall, whatever the building. */
 export const PARTITION_HP = 80;
-/** The share of a shot's damage a partition wall soaks up as the shot goes through it (same as a fence in COVER_SOAK). */
 export const PARTITION_SOAK = 0.2;
-/** Damage that knocks a hole in a door, and the share of a shot's damage it soaks up. */
 export const DOOR_HP = 30;
 export const DOOR_SOAK = 0.2;
 
 export interface Room {
-  /** The room's floor, in 1 m cells: [x0, x1) × [y0, y1). */
   x0: number;
   y0: number;
   x1: number;
@@ -454,14 +1406,11 @@ export interface Room {
 }
 
 export interface Plan {
-  /** A `Part` for each cell of the footprint, row by row from its corner. */
   parts: Uint8Array;
   rooms: Room[];
-  /** The room each cell of floor is in (an index into `rooms`), -1 for walls and doors; worked out when first asked. */
   room?: Int16Array;
 }
 
-/** Plans worked out lately. They're quick to work out again, and a city's worth would take a lot of memory. */
 const plans = new Map<Building, Plan>();
 let lastPlanned: Building | null = null;
 let lastPlan: Plan | null = null;
@@ -496,10 +1445,11 @@ export function roomAt(b: Building, x: number, y: number): number {
 }
 
 /**
- * Split the inside of the building into rooms, one wall at a time, until no
- * room is too long; then knock a doorway through every wall. The first walls
- * across a building, the ones that span it, mostly hold it up; the rest are
- * partitions. No wall inside meets the outside wall beside a front door.
+ * Split the inside of the building into rooms according to its typology:
+ * - houses: always 2 or 3 cosy rooms
+ * - warehouses / barns: large open bays with minimal dividers
+ * - retail: larger front hall + smaller back rooms
+ * - rowhouses / apartments / offices / towers: varied multi-room plans with load-bearing cores & partitions
  */
 function makePlan(b: Building): Plan {
   const w = b.x1 - b.x0;
@@ -509,52 +1459,141 @@ function makePlan(b: Building): Plan {
   for (let x = b.x0; x < b.x1; x++) parts[at(x, b.y0)] = parts[at(x, b.y1 - 1)] = Part.Wall;
   for (let y = b.y0; y < b.y1; y++) parts[at(b.x0, y)] = parts[at(b.x1 - 1, y)] = Part.Wall;
   for (const d of b.doors) parts[at(d.x, d.y)] = Part.Door;
+
   const rng = makeRng(Math.floor(hash2(b.x0, b.y0, b.roof + 61) * 4_294_967_296));
-  const min = b.house ? 3 : 4;
-  const max = b.house ? 5 : rng.int(9, 15);
   const rooms: Room[] = [];
-  /** Each wall inside, as the cells it runs along. */
   const walls: { x0: number; y0: number; x1: number; y1: number; across: boolean }[] = [];
-  /** Would a wall across the room at `pos` (a column if `across`, else a row) meet the outside wall beside a door? */
+
   const byDoor = (r: Room, across: boolean, pos: number): boolean =>
     b.doors.some((d) =>
       across
         ? Math.abs(d.x - pos) <= 1 && ((d.y === b.y0 && r.y0 === b.y0 + 1) || (d.y === b.y1 - 1 && r.y1 === b.y1 - 1))
         : Math.abs(d.y - pos) <= 1 && ((d.x === b.x0 && r.x0 === b.x0 + 1) || (d.x === b.x1 - 1 && r.x1 === b.x1 - 1)),
     );
-  const split = (r: Room, depth: number): void => {
+
+  const trySplitRoom = (r: Room, min: number, depth: number, bearingChance: number): [Room, Room] | null => {
     const rw = r.x1 - r.x0;
     const rh = r.y1 - r.y0;
-    // Now and then an office keeps a big open-plan room.
-    if (!b.house && depth > 0 && Math.max(rw, rh) <= 2 * max && rng.chance(0.2)) {
-      rooms.push(r);
-      return;
-    }
-    // Split the long way first: a wall across it, from one side to the other.
     const ways = rw > rh || (rw === rh && rng.chance(0.5)) ? [true, false] : [false, true];
     for (const across of ways) {
       const len = across ? rw : rh;
-      if (len <= max) continue;
+      if (len < 2 * min + 1) continue;
       const lo = across ? r.x0 : r.y0;
       const options: number[] = [];
       for (let pos = lo + min; pos < lo + len - min; pos++) if (!byDoor(r, across, pos)) options.push(pos);
       if (!options.length) continue;
-      // Nearer the middle than the ends, so it isn't all slivers.
       const pos = options[Math.floor(((rng.next() + rng.next()) / 2) * options.length)];
       const span = across ? rh : rw;
-      const bearing = depth === 0 ? rng.chance(b.house ? 0.5 : 0.85) : depth === 1 && span >= 24 && rng.chance(0.5);
-      const wall = across ? { x0: pos, y0: r.y0, x1: pos + 1, y1: r.y1, across } : { x0: r.x0, y0: pos, x1: r.x1, y1: pos + 1, across };
-      for (let y = wall.y0; y < wall.y1; y++) for (let x = wall.x0; x < wall.x1; x++) parts[at(x, y)] = bearing ? Part.Wall : Part.Partition;
+      const bearing =
+        depth === 0 ? rng.chance(bearingChance) : depth === 1 && span >= 22 && rng.chance(bearingChance * 0.55);
+      const wall = across
+        ? { x0: pos, y0: r.y0, x1: pos + 1, y1: r.y1, across }
+        : { x0: r.x0, y0: pos, x1: r.x1, y1: pos + 1, across };
+      for (let y = wall.y0; y < wall.y1; y++) {
+        for (let x = wall.x0; x < wall.x1; x++) parts[at(x, y)] = bearing ? Part.Wall : Part.Partition;
+      }
       walls.push(wall);
-      split(across ? { ...r, x1: pos } : { ...r, y1: pos }, depth + 1);
-      split(across ? { ...r, x0: pos + 1 } : { ...r, y0: pos + 1 }, depth + 1);
-      return;
+      return across
+        ? [{ ...r, x1: pos }, { ...r, x0: pos + 1 }]
+        : [{ ...r, y1: pos }, { ...r, y0: pos + 1 }];
     }
-    rooms.push(r);
+    return null;
   };
-  split({ x0: b.x0 + 1, y0: b.y0 + 1, x1: b.x1 - 1, y1: b.y1 - 1 }, 0);
-  // A doorway through every wall, where it has floor on both sides rather than another wall meeting it. Offices get
-  // double doors where there's room, and a long wall a second doorway.
+
+  const inner: Room = { x0: b.x0 + 1, y0: b.y0 + 1, x1: b.x1 - 1, y1: b.y1 - 1 };
+
+  if (b.kind === 'hq' && w >= 28 && h >= 28) {
+    // Bespoke Headquarters floor plan: grand central Command Atrium surrounded by 4 cardinal
+    // entrance lobbies and 4 corner suites (briefing room, Thinker lab, medbay, armoury).
+    const xA = b.x0 + 9;
+    const xB = b.x1 - 10;
+    const yA = b.y0 + 9;
+    const yB = b.y1 - 10;
+    const mx = Math.floor((b.x0 + b.x1) / 2);
+    const my = Math.floor((b.y0 + b.y1) / 2);
+    // Load-bearing inner core walls enclosing the Command Atrium.
+    for (let x = xA; x <= xB; x++) parts[at(x, yA)] = parts[at(x, yB)] = Part.Wall;
+    for (let y = yA; y <= yB; y++) parts[at(xA, y)] = parts[at(xB, y)] = Part.Wall;
+    // Partition walls separating corner suites from cardinal entrance lobbies.
+    for (let y = b.y0 + 1; y < yA; y++) parts[at(xA, y)] = parts[at(xB, y)] = Part.Partition;
+    for (let y = yB + 1; y < b.y1 - 1; y++) parts[at(xA, y)] = parts[at(xB, y)] = Part.Partition;
+    for (let x = b.x0 + 1; x < xA; x++) parts[at(x, yA)] = parts[at(x, yB)] = Part.Partition;
+    for (let x = xB + 1; x < b.x1 - 1; x++) parts[at(x, yA)] = parts[at(x, yB)] = Part.Partition;
+    // Wide double doors from all 4 cardinal lobbies straight into the Command Atrium.
+    parts[at(mx - 1, yA)] = parts[at(mx, yA)] = Part.Door;
+    parts[at(mx - 1, yB)] = parts[at(mx, yB)] = Part.Door;
+    parts[at(xA, my - 1)] = parts[at(xA, my)] = Part.Door;
+    parts[at(xB, my - 1)] = parts[at(xB, my)] = Part.Door;
+    // Doors connecting each corner suite to its adjacent lobbies.
+    const midN = b.y0 + 5;
+    const midS = b.y1 - 6;
+    const midW = b.x0 + 5;
+    const midE = b.x1 - 6;
+    parts[at(xA, midN)] = parts[at(xB, midN)] = Part.Door;
+    parts[at(xA, midS)] = parts[at(xB, midS)] = Part.Door;
+    parts[at(midW, yA)] = parts[at(midW, yB)] = Part.Door;
+    parts[at(midE, yA)] = parts[at(midE, yB)] = Part.Door;
+    rooms.push(
+      { x0: xA + 1, y0: yA + 1, x1: xB, y1: yB }, // Command Atrium
+      { x0: b.x0 + 1, y0: b.y0 + 1, x1: xA, y1: yA }, // NW suite
+      { x0: xA + 1, y0: b.y0 + 1, x1: xB, y1: yA }, // N lobby
+      { x0: xB + 1, y0: b.y0 + 1, x1: b.x1 - 1, y1: yA }, // NE suite
+      { x0: b.x0 + 1, y0: yA + 1, x1: xA, y1: yB }, // W lobby
+      { x0: xB + 1, y0: yA + 1, x1: b.x1 - 1, y1: yB }, // E lobby
+      { x0: b.x0 + 1, y0: yB + 1, x1: xA, y1: b.y1 - 1 }, // SW suite
+      { x0: xA + 1, y0: yB + 1, x1: xB, y1: b.y1 - 1 }, // S lobby
+      { x0: xB + 1, y0: yB + 1, x1: b.x1 - 1, y1: b.y1 - 1 }, // SE suite
+    );
+    return { parts, rooms };
+  }
+
+  if (b.house) {
+    // Houses always have 2 or 3 cosy rooms, whatever their footprint.
+    const first = trySplitRoom(inner, 2, 0, 0.45);
+    if (!first) {
+      rooms.push(inner);
+    } else {
+      const [a, c] = first;
+      const areaA = (a.x1 - a.x0) * (a.y1 - a.y0);
+      const areaC = (c.x1 - c.x0) * (c.y1 - c.y0);
+      const big = areaA >= areaC ? a : c;
+      const small = areaA >= areaC ? c : a;
+      rooms.push(small);
+      const second = rng.chance(0.55) ? trySplitRoom(big, 2, 1, 0) : null;
+      if (second) rooms.push(second[0], second[1]);
+      else rooms.push(big);
+    }
+  } else {
+    const isWarehouse = b.kind === 'warehouse' || b.kind === 'barn';
+    const isRow = b.kind === 'rowhouse' || b.kind === 'apartment';
+    const min = isWarehouse ? 5 : isRow ? 3 : 3;
+    const max = isWarehouse ? rng.int(11, 16) : isRow ? rng.int(5, 7) : b.kind === 'retail' ? rng.int(6, 9) : rng.int(7, 10);
+    const openChance = isWarehouse ? 0.3 : b.kind === 'retail' ? 0.2 : 0.12;
+    const bearingChance = isWarehouse ? 0.4 : isRow ? 0.55 : 0.72;
+
+    const split = (r: Room, depth: number): void => {
+      const rw = r.x1 - r.x0;
+      const rh = r.y1 - r.y0;
+      if (depth > 0 && Math.max(rw, rh) <= 2 * max && rng.chance(openChance)) {
+        rooms.push(r);
+        return;
+      }
+      if (rw <= max && rh <= max) {
+        rooms.push(r);
+        return;
+      }
+      const res = trySplitRoom(r, min, depth, bearingChance);
+      if (!res) {
+        rooms.push(r);
+        return;
+      }
+      split(res[0], depth + 1);
+      split(res[1], depth + 1);
+    };
+    split(inner, 0);
+  }
+
+  // Knock doorways through every interior wall where floor sits on both sides.
   for (const wl of walls) {
     const free: number[] = [];
     const len = wl.across ? wl.y1 - wl.y0 : wl.x1 - wl.x0;
@@ -565,12 +1604,14 @@ function makePlan(b: Building): Plan {
       const c = wl.across ? at(x + 1, y) : at(x, y + 1);
       if (parts[a] === Part.Floor && parts[c] === Part.Floor) free.push(i);
     }
-    const doors = !b.house && len >= 20 && rng.chance(0.5) ? 2 : 1;
+    const doors = !b.house && len >= 18 && rng.chance(0.5) ? 2 : 1;
     for (let n = 0; n < doors && free.length; n++) {
       const k = rng.int(0, free.length - 1);
       const i = free[k];
       const wide = !b.house && free.includes(i + 1);
-      for (const j of wide ? [i, i + 1] : [i]) parts[wl.across ? at(wl.x0, wl.y0 + j) : at(wl.x0 + j, wl.y0)] = Part.Door;
+      for (const j of wide ? [i, i + 1] : [i]) {
+        parts[wl.across ? at(wl.x0, wl.y0 + j) : at(wl.x0 + j, wl.y0)] = Part.Door;
+      }
       free.splice(Math.max(0, k - 3), 7);
     }
   }
@@ -579,20 +1620,9 @@ function makePlan(b: Building): Plan {
 
 // ------------------------------------------------------------------ cover
 
-/**
- * What grows or stands on open ground that hides whoever is behind it without
- * stopping a shot or anyone walking through: tree canopies in parks, yards and
- * woods, hedgerows round the fields, and the fences and hedges between back yards.
- */
 export const Cover = { None: 0, Tree: 1, Hedge: 2, Fence: 3 } as const;
 export type Cover = (typeof Cover)[keyof typeof Cover];
-/** Damage that clears a cell of each: a tree's branches shot away, a hedge torn through, a fence panel kicked in. */
 export const COVER_HP: readonly number[] = [0, 80, 40, 20];
-// What each is called is in strings.terrain.covers.
-/**
- * The share of what's left of a shot that each metre of it soaks up as the shot goes through, taking that much damage
- * itself, up to what it has left. A tree's canopy is several metres across, so it soaks less a metre.
- */
 export const COVER_SOAK: readonly number[] = [0, 0.1, 0.15, 0.2];
 
 /** Is (x, y) under the canopy of one of the trees scattered over a grid of `cell` metres, `density` of its squares with one? */
@@ -605,7 +1635,7 @@ export function treeAt(x: number, y: number, seed: number, cell: number, density
       if (h > density) continue;
       const tx = (cx + dx + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 32)) * cell;
       const ty = (cy + dy + 0.2 + 0.6 * hash2(cx + dx, cy + dy, seed + 33)) * cell;
-      const tr = cell * (0.35 + 0.25 * h / density);
+      const tr = cell * (0.35 + (0.25 * h) / density);
       if ((x - tx) ** 2 + (y - ty) ** 2 < tr * tr) return true;
     }
   }
@@ -622,8 +1652,8 @@ export function forestAt(x: number, y: number, seed: number, s = 1): boolean {
     if (!(m & 4)) {
       const f = fbm(bx * BLOCK + 50, by * BLOCK + 50, seed + 20, 4_000, 250, 4);
       m |= 4;
-      if (f > 0.6 + BLOCK_FOREST_DRIFT) m |= 24; // uniform + all-forest
-      else if (f <= 0.6 - BLOCK_FOREST_DRIFT) m |= 8; // uniform + no-forest
+      if (f > 0.6 + BLOCK_FOREST_DRIFT) m |= 24;
+      else if (f <= 0.6 - BLOCK_FOREST_DRIFT) m |= 8;
       blockMeta[i] = m;
     }
     if (m & 8) return (m & 16) !== 0;
@@ -631,51 +1661,90 @@ export function forestAt(x: number, y: number, seed: number, s = 1): boolean {
   return fbm(x, y, seed + 20, 4_000, Math.max(250, 2 * s), 4) > 0.6;
 }
 
-/** The countryside is farmed in squares this many metres across, with hedgerows round them. */
-export const FIELD = 400;
-/** Half the width of a hedgerow. */
-export const HEDGEROW = 2.5;
-
-/** How far (x, y) is from the nearest edge of the field it's in. */
-export function fieldEdge(x: number, y: number): number {
-  const fx = Math.floor(x / FIELD);
-  const fy = Math.floor(y / FIELD);
-  return Math.min(x - fx * FIELD, (fx + 1) * FIELD - x, y - fy * FIELD, (fy + 1) * FIELD - y);
-}
-
-/** A suburban block is four lots across and two deep inside its sidewalks, each with its house set back from the street. */
+/** Nominal suburban lot dimensions (kept for compatibility). */
 export const LOT_W = 22;
 export const LOT_D = 44;
-/** Front gardens are open to the street: the fences between neighbours start this far back from the sidewalk. */
-const FRONT_YARD = 8;
 
 /**
  * The fence or hedge, if any, on cell (lx, ly) of suburban block (bx, by), in
- * whole metres from the block's corner. One runs along the backs of the lots,
- * where the two rows meet, and one between each pair of neighbours from behind
- * their front gardens. Each stretch of it is a fence, a hedge or nothing.
+ * whole metres from the block's corner. Never overlaps a house or its shadow.
  */
 export function yardEdge(bx: number, by: number, lx: number, ly: number, seed: number): Cover {
-  const back = SUBURB_IN + LOT_D;
-  let stretch: number;
-  if (ly === back) {
-    if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN) return Cover.None;
-    stretch = Math.floor((lx - SUBURB_IN) / LOT_W);
-  } else {
-    const i = lx - SUBURB_IN;
-    if (i <= 0 || i >= 4 * LOT_W || i % LOT_W) return Cover.None;
-    if (ly < SUBURB_IN + FRONT_YARD || ly >= BLOCK - SUBURB_IN - FRONT_YARD) return Cover.None;
-    stretch = 2 + 2 * (i / LOT_W) + (ly > back ? 1 : 0);
+  const info = blockInfo(bx, by, seed);
+  const y = info.yard;
+  if (!y) return Cover.None;
+  const x = bx * BLOCK + lx;
+  const wy = by * BLOCK + ly;
+  // Never run a fence/hedge through a building, its shadow, or a paved driveway.
+  for (let i = 0; i < info.buildings.length; i++) {
+    const o = info.buildings[i];
+    if (x >= o.x0 - 1 && x < o.x1 + 2 && wy >= o.y0 - 1 && wy < o.y1 + 2) return Cover.None;
   }
+  if (inRects(info.paved, x + 0.5, wy + 0.5)) return Cover.None;
+
+  let stretch = -1;
+  if (y.horiz) {
+    if (ly === y.mid) {
+      if (lx < y.lotLo || lx >= y.lotHi) return Cover.None;
+      let seg = 0;
+      while (seg < y.splits.length && lx >= y.splits[seg]) seg++;
+      stretch = seg;
+    } else if (ly >= y.frontLo && ly < y.frontHi) {
+      const idx = y.splits.indexOf(lx);
+      if (idx < 0) return Cover.None;
+      stretch = 6 + 2 * idx + (ly > y.mid ? 1 : 0);
+    }
+  } else {
+    if (lx === y.mid) {
+      if (ly < y.lotLo || ly >= y.lotHi) return Cover.None;
+      let seg = 0;
+      while (seg < y.splits.length && ly >= y.splits[seg]) seg++;
+      stretch = seg;
+    } else if (lx >= y.frontLo && lx < y.frontHi) {
+      const idx = y.splits.indexOf(ly);
+      if (idx < 0) return Cover.None;
+      stretch = 6 + 2 * idx + (lx > y.mid ? 1 : 0);
+    }
+  }
+  if (stretch < 0) return Cover.None;
   const h = hash2(bx * 16 + stretch, by, seed + 25);
-  return h < 0.5 ? Cover.Fence : h < 0.75 ? Cover.Hedge : Cover.None;
+  return h < 0.52 ? Cover.Fence : h < 0.78 ? Cover.Hedge : Cover.None;
+}
+
+/** True if point `(px, py)` sits on a building or the shadow it casts in a grassy/gardened block. */
+export function inBuildingOrShadow(list: readonly Building[], px: number, py: number): boolean {
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (px >= o.x0 && px < o.x1 && py >= o.y0 && py < o.y1) return true;
+    const sh = o.house ? 2 : 1.5 + (7 * Math.min(60, Math.max(0, o.height - 10))) / 60;
+    if (o.house) {
+      if (px > o.x0 + 1.5 && px < o.x1 + 2 && py > o.y0 + 1.5 && py < o.y1 + 2) return true;
+    } else if (px - sh >= o.x0 && px - sh < o.x1 && py - sh >= o.y0 && py - sh < o.y1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Continuous gently winding footpaths across big parks & commons (no seams between park blocks). */
+export function bigParkPath(px: number, py: number, seed: number): boolean {
+  const phase = (seed & 1023) * 0.017;
+  const dx = gridDist(px + 28 * Math.sin(py / 135 + phase), 230);
+  if (dx < 1.6) return true;
+  const dy = gridDist(py + 28 * Math.cos(px / 145 - phase), 230);
+  return dy < 1.6;
+}
+
+/** Tree density in a big park: organic glades and lush wooded groves rather than uniform dots. */
+export function bigParkTree(px: number, py: number, seed: number): boolean {
+  const grove = fbm(px, py, seed + 47, 360, 60, 3);
+  if (grove < 0.34) return false;
+  return treeAt(px, py, seed, 9, grove > 0.5 ? 0.65 : 0.4);
 }
 
 /**
- * The cover on the 1 m cell (x, y) as the city was built. It's decided at the
- * cell's centre the way the map draws it there (see `baseColor` in terrain.ts),
- * so whatever looks like a tree, a hedge or a fence on the map hides people.
- * Water, beaches, roads, sidewalks and buildings have none.
+ * The cover on the 1 m cell (x, y) as the city was built. Shared with `terrain.ts`
+ * so whatever looks like a tree, a hedge or a fence at 1 m resolution hides people.
  */
 export function coverAt(x: number, y: number, seed: number): Cover {
   const px = x + 0.5;
@@ -683,33 +1752,49 @@ export function coverAt(x: number, y: number, seed: number): Cover {
   const bx = Math.floor(px / BLOCK);
   const by = Math.floor(py / BLOCK);
   const zone = blockZone(bx, by, seed);
-  if (majorRoadAt(px, py, zone, 1) !== Road.None) return Cover.None;
+  if (majorRoadAt(px, py, zone, 1, seed, blockNoCurvedRoad(bx, by, seed)) !== Road.None) return Cover.None;
+  const info = blockInfo(bx, by, seed);
   let c: Cover = Cover.None;
-  if (zone === Zone.Rural) {
+
+  if (info.style === 'rural' || info.style === 'ruralFarm') {
+    if (info.buildings.length && (inBuildingOrShadow(info.buildings, px, py) || inRects(info.paved, px, py))) {
+      return Cover.None;
+    }
     if (forestAt(px, py, seed)) c = treeAt(px, py, seed + 7, 6, 0.85) ? Cover.Tree : Cover.None;
-    else if (fieldEdge(px, py) < HEDGEROW) c = Cover.Hedge;
-  } else if (parkBlock(bx, by, zone, seed)) {
-    if (treeAt(px, py, seed, 9, 0.45)) c = Cover.Tree;
+    else if (fieldEdge(px, py, seed) < HEDGEROW) c = Cover.Hedge;
+  } else if (info.style === 'bigPark') {
+    if (!bigParkPath(px, py, seed) && bigParkTree(px, py, seed)) c = Cover.Tree;
   } else {
     const lx = x - bx * BLOCK;
     const ly = y - by * BLOCK;
-    if (zone === Zone.Core) {
-      // Inside the sidewalks of a small park; any other block in the core is paved.
-      if (lx < CORE_IN || lx >= CORE_OUT || ly < CORE_IN || ly >= CORE_OUT) return Cover.None;
-      if (hash2(bx, by, seed + 11) < 0.06 && treeAt(px, py, seed, 9, 0.5)) c = Cover.Tree;
-    } else {
-      if (lx < SUBURB_IN || lx >= BLOCK - SUBURB_IN || ly < SUBURB_IN || ly >= BLOCK - SUBURB_IN) return Cover.None;
-      for (const o of buildingsInBlock(bx, by, seed)) {
-        // The house, and the shadow it casts.
-        if (px >= o.x0 && px < o.x1 && py >= o.y0 && py < o.y1) return Cover.None;
-        if (px > o.x0 + 1.5 && px < o.x1 + 2 && py > o.y0 + 1.5 && py < o.y1 + 2) return Cover.None;
+    if (lx < info.inX0 || lx >= info.inX1 || ly < info.inY0 || ly >= info.inY1) return Cover.None;
+    if (info.buildings.length && inBuildingOrShadow(info.buildings, px, py)) return Cover.None;
+
+    if (info.style === 'hq') {
+      if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.38)) c = Cover.Tree;
+    } else if (info.style === 'pocketPark') {
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.5)) c = Cover.Tree;
+    } else if (info.style === 'gardenSquare') {
+      if (inRects(info.green, px, py) && treeAt(px, py, seed, 9, 0.42)) c = Cover.Tree;
+    } else if (info.style === 'terrace') {
+      if (inRects(info.green, px, py) && treeAt(px, py, seed, 8, 0.25)) c = Cover.Tree;
+    } else if (info.style === 'estate') {
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.26)) c = Cover.Tree;
+    } else if (info.style === 'suburbPark') {
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 9, 0.36)) c = Cover.Tree;
+    } else if (info.style === 'suburbRetail') {
+      if (info.green.length && inRects(info.green, px, py) && treeAt(px, py, seed, 9, 0.3)) c = Cover.Tree;
+    } else if (info.style === 'suburbRes') {
+      if (!inRects(info.paved, px, py)) {
+        c = yardEdge(bx, by, lx, ly, seed) || (treeAt(px, py, seed, 8, 0.22) ? Cover.Tree : Cover.None);
       }
-      c = yardEdge(bx, by, lx, ly, seed) || (treeAt(px, py, seed, 8, 0.22) ? Cover.Tree : Cover.None);
+    } else if (info.style === 'suburbClose') {
+      if (!inRects(info.paved, px, py) && treeAt(px, py, seed, 8, 0.22)) c = Cover.Tree;
     }
   }
+
   if (!c) return c;
   if (blockAllDry(bx, by, seed)) return c;
-  // Nothing grows in the water or on the beach.
   if (elevation(px, py, seed) < SEA_LEVEL + (zone === Zone.Core ? 0 : BEACH_MARGIN)) return Cover.None;
   return riverValue(px, py, seed, 1) < RIVER_HALF_WIDTH ? Cover.None : c;
 }

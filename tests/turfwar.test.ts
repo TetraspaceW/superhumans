@@ -26,11 +26,12 @@ function person(name: string, powers: [PowerClass, number, Element][]): Hero {
   return { id: `tw${ids}`, name, bio: '', powers: powers.map(([cls, r, el]) => generatePower(rng, cls, r, el)) };
 }
 
-/** A campaign whose two gangs work next door to each other. */
+/** A campaign whose first two gangs work next door to each other, well clear of any others. */
 function neighbours(seed: number): { c: Campaign; f: Faction; g: Faction } {
   const c = campaign(seed);
-  const [f, g] = c.factions;
+  const [f, g, ...others] = c.factions;
   Object.assign(g, { x: f.x + 800, y: f.y });
+  others.forEach((o, i) => Object.assign(o, { x: f.x + 25_000 * (i + 1), y: f.y + 25_000 * (i + 1) }));
   return { c, f, g };
 }
 

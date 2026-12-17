@@ -15,13 +15,33 @@ let n = 0;
 const P = (cls: PowerClass, rating: number, element: Element = '山'): Power => ({ id: `p${n++}`, cls, rating, element, desc: '' });
 const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
 
-/** A decent-sized office building with open ground on its west side. */
+/** A decent-sized office building with wide open ground on its west and east sides (street frontage) and multiple rooms. */
 function findBuilding(b: Battle): Building {
   for (let bx = 5; bx < 60; bx++) {
     for (let by = 5; by < 60; by++) {
       for (const bd of buildingsInBlock(bx, by, SEED)) {
         if (bd.house || bd.x1 - bd.x0 < 20 || bd.y1 - bd.y0 < 20) continue;
-        if (b.city.cell(bd.x0 - 2, Math.floor((bd.y0 + bd.y1) / 2)).kind === 'open') return bd;
+        if (planOf(bd).rooms.length <= 2) continue;
+        const my = Math.floor((bd.y0 + bd.y1) / 2);
+        let clear = true;
+        for (let y = bd.y0 + 1; y < bd.y1 - 1 && clear; y++) {
+          for (let dx = 1; dx <= 7 && clear; dx++) {
+            if (b.city.cell(bd.x0 - dx, y).kind !== 'open' || b.city.isWater(bd.x0 - dx, y)) clear = false;
+          }
+        }
+        if (!clear) continue;
+        if (b.city.cell(bd.x1 + 3, my).kind !== 'open' || b.city.isWater(bd.x1 + 3, my)) continue;
+        // Has at least one row crossing 2+ rooms.
+        let hasMulti = false;
+        for (let y = bd.y0 + 1; y < bd.y1 - 1; y++) {
+          const rs = new Set<number>();
+          for (let x = bd.x0 + 1; x < bd.x1 - 3; x++) {
+            const k = roomAt(bd, x, y);
+            if (k >= 0) rs.add(k);
+          }
+          if (rs.size >= 2) { hasMulti = true; break; }
+        }
+        if (hasMulti) return bd;
       }
     }
   }
@@ -206,8 +226,16 @@ describe('Seeing into rooms', () => {
   it("the map hides just what you haven't seen, wherever in the city the building is", () => {
     const { b } = setup([H('Walker', P('Striker', 2))], [H('Hider', P('Striker', 2))]);
     // Either side of the origin: coordinates there are negative.
-    for (const [bx, by] of [[12, 12], [-12, -12]]) {
-      const bd = buildingsInBlock(bx, by, SEED).find((o) => planOf(o).rooms.length > 2)!;
+    for (const [sx, sy] of [[12, 12], [-12, -12]]) {
+      let bd: Building | undefined;
+      for (let r = 0; r < 10 && !bd; r++) {
+        for (let dx = -r; dx <= r && !bd; dx++) {
+          for (let dy = -r; dy <= r && !bd; dy++) {
+            bd = buildingsInBlock(sx + dx, sy + dy, SEED).find((o) => planOf(o).rooms.length > 2);
+          }
+        }
+      }
+      if (!bd) throw new Error('no multi-room building found');
       b.rooms[0].set(bd.id, new Set([0]));
       let hidden = 0;
       for (let y = bd.y0; y < bd.y1; y++) for (let x = bd.x0; x < bd.x1; x++) if (!knowsCell(b, 0, bd, x, y)) hidden++;

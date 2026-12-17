@@ -1,7 +1,7 @@
 // Movement and line of sight through the city.
-//  - Movers fly: straight lines, buildings don't matter.
-//  - Everyone else walks an 8-connected 1 m grid (diagonals cost the same as
-//    straight steps, matching the Chebyshev ranges). Walls block; doors and
+//  - Movers fly: straight Euclidean lines, buildings don't matter.
+//  - Everyone else walks an 8-connected 1 m grid (diagonal steps cost √2 times
+//    a straight step, matching Euclidean distance). Walls block; doors and
 //    holes don't. Units that can break a wall in one blow may crash through it
 //    at extra cost, leaving a hole.
 //  - Sight is blocked by intact walls, doorways and partition walls (inside
@@ -14,7 +14,7 @@
 //    breaches included, need room either side for how wide they are, and go
 //    at half speed off the road.
 
-import { cheb } from '../core/scale';
+import { cheb, euclid, octile } from '../core/scale';
 import { BLOCK, Cover, PARTITION_HP, Part, buildingsInBlock, isPaved, planOf } from '../world/city';
 import { blockedAt, groundBlocksSight, groundCost, groundDeflects, slowZones } from './fields';
 import { KIND, PARTITION, Surface, WALL, type CityState } from './structures';
@@ -44,8 +44,8 @@ const WALL_BREAK_COST = 3;
 export const GRASS_COST = 1.25;
 /** The same for anything on wheels: across lawns, parks and fields at half speed. */
 export const OFFROAD_COST = 2;
-/** Fixed-point resolution for bucketed flood fill (1/4 m, exact for 1 and 1.25). */
-const COST_Q = 4;
+/** Float tolerance when comparing accumulated Euclidean/octile path costs against a budget. */
+const COST_EPS = 1e-9;
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const DX = Int32Array.from(DIRS, (d) => d[0]);
 const DY = Int32Array.from(DIRS, (d) => d[1]);
@@ -135,6 +135,7 @@ const lineCell = (a: P, b: P, n: number, i: number): P => ({
 
 function straight(city: CityState, prof: MoveProfile, a: P, b: P, maxCost: number): PathResult | null {
   const n = cheb(a.x, a.y, b.x, b.y);
+  const lim = maxCost + COST_EPS;
   let cost = 0;
   const breaks: P[] = [];
   let prev = a;
@@ -142,10 +143,11 @@ function straight(city: CityState, prof: MoveProfile, a: P, b: P, maxCost: numbe
     const c = lineCell(a, b, n, i);
     const k = stepCost(city, prof, c.x, c.y);
     if (!k) return null;
-    if (c.x !== prev.x && c.y !== prev.y && !stepCost(city, prof, c.x, prev.y) && !stepCost(city, prof, prev.x, c.y)) return null;
+    const diag = c.x !== prev.x && c.y !== prev.y;
+    if (diag && !stepCost(city, prof, c.x, prev.y) && !stepCost(city, prof, prev.x, c.y)) return null;
     if (smashes(city, k, c)) breaks.push(c);
-    cost += k;
-    if (cost > maxCost) return null;
+    cost += diag ? k * Math.SQRT2 : k;
+    if (cost > lim) return null;
     prev = c;
   }
   return { path: [{ x: a.x, y: a.y }, { x: b.x, y: b.y }], cost, breaks };
@@ -307,19 +309,28 @@ const SMASH_PENALTY = 2;
  * greedier still (see SETTLE and SMASH_PENALTY).
  */
 export function findPath(city: CityState, prof: MoveProfile, a: P, goal: P, maxCost: number, opts: PathOpts = {}): PathResult | null {
-  const d = cheb(a.x, a.y, goal.x, goal.y);
-  if (d === 0) return { path: [{ x: a.x, y: a.y }], cost: 0, breaks: [] };
+  if (a.x === goal.x && a.y === goal.y) return { path: [{ x: a.x, y: a.y }], cost: 0, breaks: [] };
   if (prof.fly) {
-    if (d <= maxCost) return { path: [{ x: a.x, y: a.y }, { x: goal.x, y: goal.y }], cost: d, breaks: [] };
+    const eu = euclid(a.x, a.y, goal.x, goal.y);
+    if (eu <= maxCost + COST_EPS) return { path: [{ x: a.x, y: a.y }, { x: goal.x, y: goal.y }], cost: eu, breaks: [] };
     if (!opts.partial) return null;
-    const k = Math.floor(maxCost) / d;
-    const end = { x: Math.round(a.x + (goal.x - a.x) * k), y: Math.round(a.y + (goal.y - a.y) * k) };
-    return { path: [{ x: a.x, y: a.y }, end], cost: cheb(a.x, a.y, end.x, end.y), breaks: [] };
+    const k = maxCost / eu;
+    const dx = (goal.x - a.x) * k;
+    const dy = (goal.y - a.y) * k;
+    let end = { x: a.x + Math.round(dx), y: a.y + Math.round(dy) };
+    let cost = euclid(a.x, a.y, end.x, end.y);
+    if (cost > maxCost + COST_EPS) {
+      end = { x: a.x + Math.trunc(dx), y: a.y + Math.trunc(dy) };
+      cost = euclid(a.x, a.y, end.x, end.y);
+    }
+    if (end.x === a.x && end.y === a.y) return null;
+    return { path: [{ x: a.x, y: a.y }, end], cost, breaks: [] };
   }
-  if (d <= maxCost) {
-    // Straight ahead is the best way unless it wades through something that could be walked round.
+  const oct = octile(a.x, a.y, goal.x, goal.y);
+  if (oct <= maxCost + COST_EPS) {
+    // Straight ahead is optimal if every step is clear cost-1 ground (matching octile distance).
     const s = straight(city, prof, a, goal, maxCost);
-    if (s && s.cost === d + (WALL_BREAK_COST - 1) * s.breaks.length) return s;
+    if (s && s.breaks.length === 0 && s.cost <= oct + COST_EPS) return s;
   } else if (!opts.partial) {
     return null;
   }
@@ -348,6 +359,7 @@ function search(
   }
   const gx = goal.x;
   const gy = goal.y;
+  const lim = maxCost + COST_EPS;
   const h = heuristic(city, prof, goal);
   // Ties go to the cell nearer the goal.
   let weight = 1.001;
@@ -364,7 +376,7 @@ function search(
   cellsAt(a.x >> 6, a.y >> 6, gen).node[((a.y & 63) << 6) | (a.x & 63)] = 0;
   heap.push(0, 0);
   let closest = 0;
-  let bestD = cheb(a.x, a.y, gx, gy);
+  let bestD = (a.x - gx) ** 2 + (a.y - gy) ** 2;
   const costs = new Float64Array(8);
   // Where each neighbour's entry is: its chunk and its index there.
   const near: Cells[] = [];
@@ -376,7 +388,7 @@ function search(
       settleAt = stage + 1 < SETTLE.length ? exactNodes * SETTLE[stage + 1][0] : Infinity;
       stage++;
       heap.clear();
-      for (let j = 0; j < count; j++) if (!closed[j]) heap.push(j, gs[j] + pen[j] + weight * (h ? h(xs[j], ys[j]) : cheb(xs[j], ys[j], gx, gy)));
+      for (let j = 0; j < count; j++) if (!closed[j]) heap.push(j, gs[j] + pen[j] + weight * (h ? h(xs[j], ys[j]) : octile(xs[j], ys[j], gx, gy)));
       continue;
     }
     const i = heap.pop();
@@ -384,10 +396,10 @@ function search(
     closed[i] = 1;
     const x = xs[i];
     const y = ys[i];
-    const di = cheb(x, y, gx, gy);
-    if (di === 0) return { end: i, closest, nodes: count };
-    if (di < bestD) {
-      bestD = di;
+    const d2 = (x - gx) ** 2 + (y - gy) ** 2;
+    if (d2 === 0) return { end: i, closest, nodes: count };
+    if (d2 < bestD) {
+      bestD = d2;
       closest = i;
     }
     const kx = x >> 6;
@@ -414,15 +426,15 @@ function search(
       const dy = DY[k];
       // No squeezing diagonally between two blocked cells.
       if (k >= 4 && !costs[dx > 0 ? 0 : 1] && !costs[dy > 0 ? 2 : 3]) continue;
-      const ng = gi + c;
-      if (ng > maxCost) continue;
+      const ng = gi + (k >= 4 ? c * Math.SQRT2 : c);
+      if (ng > lim) continue;
       const node = near[k].node;
       let j = node[at[k]];
-      if (j >= 0 && (closed[j] || ng >= gs[j])) continue;
+      if (j >= 0 && (closed[j] || ng >= gs[j] - 1e-12)) continue;
       const nx = x + dx;
       const ny = y + dy;
-      const nh = h ? h(nx, ny) : cheb(nx, ny, gx, gy);
-      if (!partial && ng + nh > maxCost) continue;
+      const nh = h ? h(nx, ny) : octile(nx, ny, gx, gy);
+      if (!partial && ng + nh > lim) continue;
       if (j < 0) {
         if (count >= limit) continue;
         j = count++;
@@ -455,7 +467,7 @@ function heuristic(city: CityState, prof: MoveProfile, goal: P): ((x: number, y:
     return c <= z.r ? z.r - c + 1 : 0;
   });
   return (x, y) => {
-    const d = cheb(x, y, goal.x, goal.y);
+    const d = octile(x, y, goal.x, goal.y);
     let v = d;
     for (let i = 0; i < zones.length; i++) {
       const z = zones[i];
@@ -492,99 +504,76 @@ export interface Flood {
 }
 
 // Reusable scratch buffers for `flood()` so repeated floods don't churn megabytes of typed arrays.
-let floodQcost = new Int32Array(0);
-let floodPass = new Int16Array(0);
-let floodHead = new Int32Array(0);
-let floodNext = new Int32Array(0);
-let floodNodeIdx = new Int32Array(0);
+const floodHeap = new Heap();
+let floodPass = new Float64Array(0);
+let floodClosed = new Uint8Array(0);
 
 /** Every cell reachable within maxCost (for drawing where a walker can go). */
 export function flood(city: CityState, prof: MoveProfile, a: P, maxCost: number): Flood {
   const R = Math.floor(maxCost);
-  const maxQ = Math.floor(maxCost * COST_Q + 1e-9);
+  const lim = maxCost + COST_EPS;
   const size = 2 * R + 1;
   const cells = size * size;
   const x0 = a.x - R;
   const y0 = a.y - R;
-  if (floodQcost.length < cells) {
-    floodQcost = new Int32Array(cells);
-    floodPass = new Int16Array(cells);
+  const cost = new Float64Array(cells);
+  cost.fill(-1);
+  if (floodPass.length < cells) {
+    floodPass = new Float64Array(cells);
+    floodClosed = new Uint8Array(cells);
   }
-  const qcost = floodQcost;
   const passable = floodPass;
-  qcost.fill(-1, 0, cells);
+  const done = floodClosed;
   passable.fill(-1, 0, cells);
-  if (floodHead.length <= maxQ) floodHead = new Int32Array(maxQ + 1);
-  const head = floodHead;
-  head.fill(-1, 0, maxQ + 1);
-  // Intrusive singly-linked bucket lists over push entries (avoids maxQ+1 JS arrays).
-  let pushCap = Math.max(cells * 2, floodNext.length);
-  if (floodNext.length < pushCap) {
-    floodNext = new Int32Array(pushCap);
-    floodNodeIdx = new Int32Array(pushCap);
-  }
-  let pushCount = 0;
-  const pushBucket = (c: number, idx: number): void => {
-    if (pushCount === floodNext.length) {
-      const grownNext = new Int32Array(pushCount * 2);
-      const grownIdx = new Int32Array(pushCount * 2);
-      grownNext.set(floodNext);
-      grownIdx.set(floodNodeIdx);
-      floodNext = grownNext;
-      floodNodeIdx = grownIdx;
-    }
-    const e = pushCount++;
-    floodNodeIdx[e] = idx;
-    floodNext[e] = head[c];
-    head[c] = e;
-  };
+  done.fill(0, 0, cells);
+  floodHeap.clear();
   const start = R * size + R;
-  qcost[start] = 0;
-  pushBucket(0, start);
+  cost[start] = 0;
+  floodHeap.push(start, 0);
   const pass = (cx: number, cy: number): number => {
     const idx = cy * size + cx;
     let p = passable[idx];
-    if (p < 0) passable[idx] = p = Math.round(stepCost(city, prof, x0 + cx, y0 + cy) * COST_Q);
+    if (p < 0) passable[idx] = p = stepCost(city, prof, x0 + cx, y0 + cy);
     return p;
   };
-  for (let c = 0; c <= maxQ; c++) {
-    for (let e = head[c]; e !== -1; e = floodNext[e]) {
-      const idx = floodNodeIdx[e];
-      if (qcost[idx] !== c) continue;
-      const cx = idx % size;
-      const cy = (idx - cx) / size;
-      for (let k = 0; k < 8; k++) {
-        const dx = DX[k];
-        const dy = DY[k];
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-        const step = pass(nx, ny);
-        if (!step) continue;
-        if (k >= 4 && !pass(cx + dx, cy) && !pass(cx, cy + dy)) continue;
-        const nc = c + step;
-        if (nc > maxQ) continue;
-        const nidx = ny * size + nx;
-        if (qcost[nidx] !== -1 && qcost[nidx] <= nc) continue;
-        qcost[nidx] = nc;
-        pushBucket(nc, nidx);
-      }
+  while (floodHeap.size) {
+    const idx = floodHeap.pop();
+    if (done[idx]) continue;
+    done[idx] = 1;
+    const c = cost[idx];
+    const cx = idx % size;
+    const cy = (idx - cx) / size;
+    for (let k = 0; k < 8; k++) {
+      const dx = DX[k];
+      const dy = DY[k];
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const nidx = ny * size + nx;
+      if (done[nidx]) continue;
+      const step = pass(nx, ny);
+      if (!step) continue;
+      if (k >= 4 && !pass(cx + dx, cy) && !pass(cx, cy + dy)) continue;
+      const nc = c + (k >= 4 ? step * Math.SQRT2 : step);
+      if (nc > lim) continue;
+      if (cost[nidx] >= 0 && cost[nidx] <= nc + 1e-12) continue;
+      cost[nidx] = nc;
+      floodHeap.push(nidx, nc);
     }
   }
-  const cost = new Float64Array(cells);
-  for (let i = 0; i < cells; i++) cost[i] = qcost[i] < 0 ? -1 : qcost[i] / COST_Q;
   return { x0, y0, size, cost };
 }
 
 /** Every cell reachable within maxCost, cheapest first (ties: nearest first). Movers can reach every cell in range. */
 export function reachable(city: CityState, prof: MoveProfile, a: P, maxCost: number): P[] {
   const R = Math.floor(maxCost);
+  const lim = maxCost + COST_EPS;
   const out: (P & { k: number })[] = [];
-  const f = prof.fly ? null : flood(city, prof, a, R);
+  const f = prof.fly ? null : flood(city, prof, a, maxCost);
   for (let dy = -R; dy <= R; dy++) {
     for (let dx = -R; dx <= R; dx++) {
-      const c = f ? f.cost[(dy + R) * f.size + dx + R] : Math.max(Math.abs(dx), Math.abs(dy));
-      if (c >= 0) out.push({ x: a.x + dx, y: a.y + dy, k: c * 1e6 + dx * dx + dy * dy });
+      const c = f ? f.cost[(dy + R) * f.size + dx + R] : Math.hypot(dx, dy);
+      if (c >= 0 && c <= lim) out.push({ x: a.x + dx, y: a.y + dy, k: c * 1e6 + dx * dx + dy * dy });
     }
   }
   return out.sort((p, q) => p.k - q.k);
@@ -764,18 +753,42 @@ export function lineClear(city: CityState, a: P, b: P, upto = city.hits.length):
 export function walkPath(city: CityState, prof: MoveProfile, route: PathResult, budget: number, stop?: (p: P) => boolean): { cells: P[]; result: PathResult } {
   const cells: P[] = [{ x: route.path[0].x, y: route.path[0].y }];
   const breaks: P[] = [];
+  const lim = budget + COST_EPS;
   let cost = 0;
+  if (prof.fly) {
+    let base = 0;
+    outer: for (let w = 1; w < route.path.length; w++) {
+      const a = route.path[w - 1];
+      const b = route.path[w];
+      const n = cheb(a.x, a.y, b.x, b.y);
+      for (let i = 1; i <= n; i++) {
+        const c = lineCell(a, b, n, i);
+        const nextCost = base + euclid(a.x, a.y, c.x, c.y);
+        if (nextCost > lim) break outer;
+        cost = nextCost;
+        cells.push(c);
+        if (stop?.(c)) break outer;
+      }
+      base += euclid(a.x, a.y, b.x, b.y);
+    }
+    const last = cells[cells.length - 1];
+    const path = cells.length > 1 ? [cells[0], last] : [cells[0]];
+    return { cells, result: { path, cost: cells.length > 1 ? euclid(cells[0].x, cells[0].y, last.x, last.y) : 0, breaks } };
+  }
+  let prev = cells[0];
   outer: for (let w = 1; w < route.path.length; w++) {
     const a = route.path[w - 1];
     const b = route.path[w];
     const n = cheb(a.x, a.y, b.x, b.y);
     for (let i = 1; i <= n; i++) {
       const c = lineCell(a, b, n, i);
-      const k = prof.fly ? 1 : stepCost(city, prof, c.x, c.y);
-      if (!k || cost + k > budget) break outer;
-      cost += k;
-      if (!prof.fly && smashes(city, k, c)) breaks.push(c);
+      const k = stepCost(city, prof, c.x, c.y);
+      const step = c.x !== prev.x && c.y !== prev.y ? k * Math.SQRT2 : k;
+      if (!k || cost + step > lim) break outer;
+      cost += step;
+      if (smashes(city, k, c)) breaks.push(c);
       cells.push(c);
+      prev = c;
       if (stop?.(c)) break outer;
     }
   }

@@ -90,7 +90,7 @@ describe('Shakers change the ground', () => {
       const exact = reach.cost[(g.y - reach.y0) * reach.size + (g.x - reach.x0)];
       const found = findPath(b.city, moveProfile(u), from, g, 140);
       if (exact < 0) expect(found).toBeNull();
-      else expect(found?.cost).toBe(exact);
+      else expect(found?.cost).toBeCloseTo(exact, 9);
     }
   });
 
@@ -210,8 +210,7 @@ describe('Shakers change the ground', () => {
 
   it('storms strike those out in the open; a building gives shelter', () => {
     const { b, u, v } = battle(H('Out', P('Blaster', 6)), H('In', P('Blaster', 6)));
-    const bd = findBuilding();
-    const my = Math.floor((bd.y0 + bd.y1) / 2);
+    const { bd, my } = findBuilding(b);
     place(v, { x: bd.x0 + 4, y: my });
     place(u, { x: bd.x0 - 3, y: my });
     u.team = 1;
@@ -235,10 +234,16 @@ describe('Shakers change the ground', () => {
   });
 });
 
-function findBuilding(): Building {
+function findBuilding(b: Battle): { bd: Building; my: number } {
   for (let bx = 5; bx < 60; bx++) {
     for (let by = 5; by < 60; by++) {
-      for (const bd of buildingsInBlock(bx, by, SEED)) if (!bd.house && bd.x1 - bd.x0 >= 20 && bd.y1 - bd.y0 >= 20) return bd;
+      for (const bd of buildingsInBlock(bx, by, SEED)) {
+        if (bd.house || bd.x1 - bd.x0 < 20 || bd.y1 - bd.y0 < 20) continue;
+        const my = Math.floor((bd.y0 + bd.y1) / 2);
+        if (b.city.inside(bd.x0 + 4, my) && b.city.cell(bd.x0 - 3, my).kind === 'open' && !b.city.isWater(bd.x0 - 3, my)) {
+          return { bd, my };
+        }
+      }
     }
   }
   throw new Error('no building');

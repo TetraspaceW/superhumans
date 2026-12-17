@@ -15,15 +15,18 @@ const P = (cls: PowerClass, rating: number, element: Element = '山', extra: Par
 });
 const H = (name: string, ...powers: Power[]): Hero => ({ id: `h-${name}-${++pid}`, name, bio: '', powers });
 
-/** Find a standing building with at least 35 m of clear ground west and east of it. */
+/** Find a standing building with at least 30 m of clear ground west and east of it and an open inner room at x0+8..x0+10. */
 function findBuilding(city: ReturnType<typeof createBattle>['city']) {
-  for (let bx = 0; bx < 12; bx++) {
-    for (let by = 0; by < 12; by++) {
+  for (let bx = 0; bx < 16; bx++) {
+    for (let by = 0; by < 16; by++) {
       for (const bd of buildingsInBlock(bx, by, city.seed)) {
         const y = Math.floor((bd.y0 + bd.y1) / 2);
-        let ok = bd.x1 - bd.x0 >= 6;
+        let ok = bd.x1 - bd.x0 >= 14;
         for (let d = 1; d <= 30 && ok; d++) {
           if (city.blocksSight(bd.x0 - d, y) || city.blocksSight(bd.x1 - 1 + d, y)) ok = false;
+        }
+        for (let d = 7; d <= 11 && ok; d++) {
+          if (city.blocksSight(bd.x0 + d, y)) ok = false;
         }
         if (ok) return { bd, y };
       }

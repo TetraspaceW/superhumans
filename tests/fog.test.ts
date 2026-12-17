@@ -150,9 +150,16 @@ describe('fog of war', () => {
     computeFogGrid(b.city, fogObservers(b, undefined, obs), 0, gx0, gy0, gw, gh, 1, vis);
     expect(at(obs.x + 35, obs.y)).toBe(FOG_UNSEEN);
 
-    b.city.addField({ kind: 'glare', element: '天', x: obs.x - 25, y: obs.y, r: 6, rating: 4, seed: 2 });
+    let glareX = obs.x - 25;
+    let glareY = obs.y;
+    for (let r = 18; r <= 32 && b.city.inside(glareX, glareY); r += 2) {
+      for (const [dx, dy] of [[-r, 0], [0, -r], [0, r], [-r, -r], [-r, r]]) {
+        if (!b.city.inside(obs.x + dx, obs.y + dy)) { glareX = obs.x + dx; glareY = obs.y + dy; break; }
+      }
+    }
+    b.city.addField({ kind: 'glare', element: '天', x: glareX, y: glareY, r: 6, rating: 4, seed: 2 });
     computeFogGrid(b.city, [], 0, gx0, gy0, gw, gh, 1, vis);
-    expect(at(obs.x - 25, obs.y)).toBe(FOG_SEEN);
+    expect(at(glareX, glareY)).toBe(FOG_SEEN);
     expect(at(obs.x, obs.y)).toBe(FOG_UNSEEN);
 
     let tree: { x: number; y: number } | null = null;
