@@ -293,7 +293,7 @@ export interface Crime {
   held: boolean;
   /** The vehicle they're breaking into, with the civilians locked inside. */
   vehicle?: VehicleModel;
-  /** How often crews go for it, against 1 for an ordinary job. */
+  /** How often crews go for it, against 1 for an ordinary job of the same kind: in town, or out at the airport. */
   weight?: number;
   /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
   rivals?: boolean;
@@ -316,13 +316,30 @@ export const CRIMES: Crime[] = [
   crime('rampage', { venue: 'open', count: [2, 5], held: false }),
   crime('turf-war', { venue: 'open', count: [0, 2], held: false, rivals: true }),
   crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
-  // There's only the one airport, so crews come out to it from all over the region.
-  crime('smuggling', { venue: 'apron', count: [1, 3], held: false, weight: 0.5 }),
-  crime('parts', { venue: 'hangars', count: [1, 3], held: false, weight: 0.5 }),
-  crime('freight', { venue: 'apron', count: [1, 3], held: true, weight: 0.5 }),
+  // There's only the one airport, so crews come out to it from all over the region: it gets AIRPORT_SHARE of the jobs.
+  crime('smuggling', { venue: 'apron', count: [1, 3], held: false }),
+  crime('parts', { venue: 'hangars', count: [1, 3], held: false }),
+  crime('freight', { venue: 'apron', count: [1, 3], held: true }),
   crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01 }),
   crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01 }),
 ];
+
+/** The share of the jobs crews pull alone that are out at the airport, split between its crimes by their weights. */
+export const AIRPORT_SHARE = 0.03;
+/** The crimes one crew can pull alone, out at the airport and everywhere else. */
+export const AIRPORT_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && AIRSIDE.has(k.venue));
+export const TOWN_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !AIRSIDE.has(k.venue));
+
+/** How likely each crime one crew can pull alone is, all told: the airport's share split by weight, then the rest. */
+export const CRIME_ODDS: readonly (readonly [Crime, number])[] = (() => {
+  const total = (pool: readonly Crime[]) => pool.reduce((s, k) => s + (k.weight ?? 1), 0);
+  const air = total(AIRPORT_CRIMES);
+  const town = total(TOWN_CRIMES);
+  return [
+    ...AIRPORT_CRIMES.map((k) => [k, (AIRPORT_SHARE * (k.weight ?? 1)) / air] as const),
+    ...TOWN_CRIMES.map((k) => [k, ((1 - AIRPORT_SHARE) * (k.weight ?? 1)) / town] as const),
+  ];
+})();
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
 export function gangName(rng: Rng, element?: Element): string {
@@ -331,7 +348,7 @@ export function gangName(rng: Rng, element?: Element): string {
   return gangs.name(first, rng.pick(gangs.second));
 }
 
-export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.filter((k) => !k.rivals).map((k) => [k.text, k.weight ?? 1] as const));
+export const crimeReport = (rng: Rng): string => rng.weighted(CRIME_ODDS.map(([k, p]) => [k.text, p] as const));
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>

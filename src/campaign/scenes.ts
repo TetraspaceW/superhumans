@@ -2,7 +2,7 @@
 // waterfront. When you turn up the crew is there in the middle of it, along with whoever they've caught up in it.
 
 import type { SceneSetup } from '../battle/rules';
-import { CRIMES, OUTDOORS, type Crime, type Hero, type Venue } from '../core/generate';
+import { AIRPORT_CRIMES, AIRPORT_SHARE, CRIMES, OUTDOORS, TOWN_CRIMES, type Crime, type Hero, type Venue } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { strings } from '../i18n';
 import { airportSite, gateScenes, hangarScenes, type AirportSite } from '../world/airport';
@@ -128,12 +128,19 @@ export interface CrimePlan {
   civilians: number;
 }
 
-/** Every crime one crew can pull alone, in a random order, the likelier ones (by weight) nearer the front. */
-const byOdds = (rng: Rng): Crime[] =>
-  CRIMES.map((k) => [k, -Math.log(1 - rng.next()) / (k.weight ?? 1)] as const)
-    .filter(([k]) => !k.rivals)
+/** `pool` in a random order, the likelier ones (by weight) nearer the front. */
+const race = (rng: Rng, pool: readonly Crime[]): Crime[] =>
+  pool
+    .map((k) => [k, -Math.log(1 - rng.next()) / (k.weight ?? 1)] as const)
     .sort((a, b) => a[1] - b[1])
     .map(([k]) => k);
+
+/**
+ * The crimes one crew can pull alone, in the order it tries them until one has somewhere to happen: one time in
+ * AIRPORT_SHARE the airport's first, by weight, then the rest; otherwise just the rest, by weight.
+ */
+export const crimeOrder = (rng: Rng): Crime[] =>
+  rng.next() < AIRPORT_SHARE ? [...race(rng, AIRPORT_CRIMES), ...race(rng, TOWN_CRIMES)] : race(rng, TOWN_CRIMES);
 
 /**
  * A job a crew working around `near` could pull, and exactly where. Downtown that's mostly banks and offices,
@@ -141,7 +148,7 @@ const byOdds = (rng: Rng): Crime[] =>
  * crime (by id) rather than leaving it to chance.
  */
 export function planCrime(seed: number, rng: Rng, near: Spot, only?: string): CrimePlan {
-  const options = only ? CRIMES.filter((k) => k.id === only) : byOdds(rng);
+  const options = only ? CRIMES.filter((k) => k.id === only) : crimeOrder(rng);
   for (const crime of options) {
     const at = venueNear(seed, rng, crime.venue, near);
     if (at) return { crime, at, civilians: rng.int(...crime.count) };

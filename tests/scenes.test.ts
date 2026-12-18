@@ -5,7 +5,7 @@ import {
   targetError, updateSightings, wouldTopple,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
-import { CRIMES, generateMook, generatePower, type Hero } from '../src/core/generate';
+import { CRIMES, TOWN_CRIMES, generateMook, generatePower, type Hero } from '../src/core/generate';
 import type { Element } from '../src/core/elements';
 import type { PowerClass } from '../src/core/powers';
 import { makeRng } from '../src/core/rng';
@@ -87,8 +87,8 @@ describe('crime scenes', () => {
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     const truffles = counts.get('truffle') ?? 0;
-    // Against the ordinary jobs: the other rare ones turn up about as seldom as truffle thefts do.
-    const others = [...counts].filter(([id]) => (CRIMES.find((k) => k.id === id)!.weight ?? 1) >= 1).map(([, n]) => n);
+    // Against the ordinary jobs in town: the airport has a small share of its own.
+    const others = [...counts].filter(([id]) => TOWN_CRIMES.some((k) => k.id === id && (k.weight ?? 1) >= 1)).map(([, n]) => n);
     expect(truffles).toBeGreaterThan(0);
     expect(truffles).toBeLessThan(0.03 * Math.min(...others));
 

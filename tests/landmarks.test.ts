@@ -4,10 +4,10 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { strings } from '../src/i18n';
 import { placeName } from '../src/campaign/places';
-import { battleScene, planCrime } from '../src/campaign/scenes';
+import { battleScene, crimeOrder, planCrime } from '../src/campaign/scenes';
 import type { ThreatSighting } from '../src/campaign/state';
 import { NEUTRAL } from '../src/battle/types';
-import { AIRSIDE, CRIMES } from '../src/core/generate';
+import { AIRPORT_SHARE, AIRSIDE, CRIMES } from '../src/core/generate';
 import { makeRng } from '../src/core/rng';
 import {
   AIRPORT_L, AIRPORT_W, Ground, HANGAR_A0, HANGAR_A1, HANGAR_C0, PlanePart, RWY_A0, RWY_A1, RWY_C, STANDS, STAND_A0,
@@ -333,25 +333,34 @@ describe('the airport', () => {
         }
       }
     }
-    // By chance, from a crew working in town: parts thefts, airfreight robberies and smuggling half as often as an
-    // ordinary job, and the meat and the travel restrictions about as seldom as a truffle theft.
-    const seed = SEEDS[0];
-    const rng = makeRng(3);
-    const counts = new Map<string, number>();
-    const N = 20_000;
-    for (let i = 0; i < N; i++) {
-      const id = planCrime(seed, rng, { x: 2_000, y: -1_500 }).crime.id;
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+    // The airport gets a fixed share of the jobs, split evenly between parts thefts, airfreight robberies and
+    // smuggling, with the meat and the travel restrictions 1% as likely as any of those, as truffle thefts are in town.
+    const order = makeRng(4);
+    const first = new Map<string, number>();
+    const M = 400_000;
+    for (let i = 0; i < M; i++) {
+      const id = crimeOrder(order)[0].id;
+      first.set(id, (first.get(id) ?? 0) + 1);
     }
-    const share = (id: string) => (counts.get(id) ?? 0) / N;
+    const airport = airside.reduce((n, k) => n + (first.get(k.id) ?? 0), 0);
+    expect(airport / M).toBeGreaterThan(AIRPORT_SHARE * 0.95);
+    expect(airport / M).toBeLessThan(AIRPORT_SHARE * 1.05);
     for (const id of ['parts', 'freight', 'smuggling']) {
-      expect(share(id)).toBeGreaterThan(0.02);
-      expect(share(id)).toBeLessThan(0.05);
+      expect((first.get(id) ?? 0) / airport).toBeGreaterThan(0.29);
+      expect((first.get(id) ?? 0) / airport).toBeLessThan(0.37);
     }
     for (const id of ['meat', 'travel']) {
-      expect(counts.get(id) ?? 0).toBeGreaterThan(0);
-      expect(share(id)).toBeLessThan(0.003);
+      expect(first.get(id) ?? 0).toBeGreaterThan(10);
+      expect((first.get(id) ?? 0) / airport).toBeLessThan(0.01);
     }
+    // And they do happen there, from a crew working in town.
+    const seed = SEEDS[0];
+    const rng = makeRng(3);
+    let there = 0;
+    const N = 10_000;
+    for (let i = 0; i < N; i++) if (AIRSIDE.has(planCrime(seed, rng, { x: 2_000, y: -1_500 }).crime.venue)) there++;
+    expect(there / N).toBeGreaterThan(AIRPORT_SHARE * 0.75);
+    expect(there / N).toBeLessThan(AIRPORT_SHARE * 1.25);
     // The fight is out on the apron, with a customs officer caught up in it who runs for it rather than being held.
     const p = planCrime(seed, makeRng(9), { x: 0, y: 0 }, 'smuggling');
     const s = { id: 'smug', kind: 'threat', x: p.at.x, y: p.at.y, act: 'smuggling', crime: p.crime.text, civilians: 2 } as unknown as ThreatSighting;
