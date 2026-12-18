@@ -21,7 +21,7 @@ import { pulseArea } from '../render/pulse';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken, outlinedText } from '../render/tokens';
-import { hospitalSpot, hospitals, hqSpot } from '../world/city';
+import { hqSpot } from '../world/city';
 import { heroCard, powerChip } from './cards';
 import { openCaseboard } from './caseboard';
 import { clear, h, toast } from './dom';
@@ -112,7 +112,6 @@ export class HubScreen implements Scene {
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
     this.drawTurf(ctx, cam);
-    this.drawLandmarks(ctx, cam);
     const hq = hqSpot(this.c.worldSeed);
     // Fade the floating HQ emblem away once zoomed right in so the bespoke HQ building & floor plan shine through.
     if (cam.mpp >= 0.85) {
@@ -159,27 +158,6 @@ export class HubScreen implements Scene {
       });
       this.placed.push({ s, sx: x, sy: y });
     }
-  }
-
-  /**
-   * The hospitals, named quietly on the map in small grey type, across a few districts' worth of zoom. Close in, the
-   * buildings speak for themselves.
-   */
-  private drawLandmarks(ctx: CanvasRenderingContext2D, cam: Camera): void {
-    if (cam.mpp < 1.5 || cam.mpp > 12) return;
-    const names = strings.landmarks.hospitals;
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '500 10px system-ui, sans-serif';
-    for (const hp of hospitals(this.c.worldSeed)) {
-      const p = hospitalSpot(hp);
-      const x = cam.sx(p.x);
-      const y = cam.sy(p.y);
-      if (x < -100 || y < -40 || x > cam.w + 100 || y > cam.h + 40) continue;
-      outlinedText(ctx, names[hp.name % names.length], x, y, 'rgba(226,230,234,0.78)', 'rgba(0,0,0,0.55)', 2.5);
-    }
-    ctx.restore();
   }
 
   /** Each gang's turf: a dashed circle in its colour, labelled when there's room. */

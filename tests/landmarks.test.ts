@@ -14,7 +14,7 @@ import {
   STAND_STEP, STAND_STOP, TERM_A0, TERM_A1, airportBuildings, airportGround, airportSite, planeAt, toLocal, toWorld,
 } from '../src/world/airport';
 import {
-  BLOCK, Cover, HOSPITAL_NAMES, Part, RoomUse, Zone, blockAllDry, blockInfo, blockZone, buildingAt, buildingsInBlock,
+  BLOCK, Cover, Part, RoomUse, Zone, blockAllDry, blockInfo, blockZone, buildingAt, buildingsInBlock,
   buildingsInRect, coverAt, hospitalSpot, hospitals, hqBlock, isPaved, isWater, onRing, onStreet, partAt, planOf, roomAt,
   type Building,
 } from '../src/world/city';
@@ -83,7 +83,6 @@ describe('hospitals', () => {
     for (const seed of SEEDS) {
       const list = hospitals(seed);
       expect(list.length).toBeGreaterThanOrEqual(6);
-      expect(list.length).toBeLessThanOrEqual(HOSPITAL_NAMES);
       const hq = hqBlock(seed);
       for (const hp of list) {
         expect(blockZone(hp.bx, hp.by, seed)).not.toBe(Zone.Rural);
@@ -91,7 +90,6 @@ describe('hospitals', () => {
         expect(Math.hypot(hp.bx - hq.bx, hp.by - hq.by) * BLOCK).toBeGreaterThanOrEqual(2_500);
         for (const o of list) if (o !== hp) expect(Math.hypot(hp.bx - o.bx, hp.by - o.by) * BLOCK).toBeGreaterThanOrEqual(2_500);
       }
-      expect(new Set(list.map((hp) => hp.name)).size).toBe(list.length);
     }
   });
 
@@ -137,10 +135,6 @@ describe('hospitals', () => {
     expect(path).not.toBeNull();
     expect(path!.breaks.length).toBe(0);
     expect(roomAt(main, to.x, to.y)).toBe(planOf(main).rooms.indexOf(ward));
-  });
-
-  it('has a name for every hospital a city can have', () => {
-    expect(strings.landmarks.hospitals.length).toBe(HOSPITAL_NAMES);
   });
 });
 

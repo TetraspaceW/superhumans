@@ -24,15 +24,6 @@ export const places = {
   airport: 'the airport',
 };
 
-/** Hospitals, labelled on the city map. A city has a hospital for each name at most. */
-export const landmarks = {
-  hospitals: [
-    'Royal Infirmary', "St Jude's Hospital", 'Memorial Hospital', "St Agnes' Hospital", 'Mercy General',
-    'Queen Anne Hospital', 'Holy Cross Hospital', 'Lister Hospital', 'Victoria Hospital', "St Cuthbert's Hospital",
-    'Princess Royal Hospital', 'Nightingale Hospital',
-  ],
-};
-
 /** The map's scale bar and zoom buttons. */
 export const map = {
   grid: (size: string, level: string) => `grid ${size} · ${level}`,

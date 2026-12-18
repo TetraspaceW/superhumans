@@ -352,16 +352,12 @@ export function hqSpot(seed: number): { x: number; y: number } {
 export interface Hospital {
   bx: number;
   by: number;
-  /** Which of the hospital names in the string catalogue it goes by. */
-  name: number;
 }
 
 /** How close two hospitals (or a hospital and the HQ) can be. */
 const HOSPITAL_GAP = 2_500;
 /** How many blocks out from where a hospital is wanted to look for a block to put it on. */
 const HOSPITAL_REACH = 12;
-/** How many hospital names there are to go round. */
-export const HOSPITAL_NAMES = 12;
 
 /** The blocks on the square ring `r` blocks out from (bx, by). */
 function ringBlocks(bx: number, by: number, r: number): [number, number][] {
@@ -392,7 +388,6 @@ export function hospitals(seed: number): Hospital[] {
   const ang = rng.next() * Math.PI * 2;
   const dist = 2_600 + rng.next() * 1_600;
   const wanted = [{ x: Math.cos(ang) * dist, y: Math.sin(ang) * dist }, ...p.nodes.map((n) => ({ x: n.x, y: n.y }))];
-  const names = rng.shuffle(Array.from({ length: HOSPITAL_NAMES }, (_, i) => i));
   const onHighStreet = (bx: number, by: number): boolean =>
     isArterialEdgeX(bx, seed) || isArterialEdgeX(bx + 1, seed) || isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed);
   const dry = (bx: number, by: number): boolean => !isWater(bx * BLOCK + 50, by * BLOCK + 50, seed);
@@ -422,7 +417,7 @@ export function hospitals(seed: number): Hospital[] {
         }
       }
     }
-    if (found) out.push({ bx: found[0], by: found[1], name: names[out.length % names.length] });
+    if (found) out.push({ bx: found[0], by: found[1] });
   }
   if (out.length < HOSPITALS_MIN) {
     const step = 2_000;
@@ -440,7 +435,7 @@ export function hospitals(seed: number): Hospital[] {
       search: for (let r = 0; r <= 3; r++) {
         for (const [bx, by] of ringBlocks(cbx, cby, r)) {
           if (fits(bx, by, 1)) {
-            out.push({ bx, by, name: names[out.length % names.length] });
+            out.push({ bx, by });
             break search;
           }
         }
