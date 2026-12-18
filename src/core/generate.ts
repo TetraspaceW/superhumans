@@ -318,8 +318,8 @@ export const CRIMES: Crime[] = [
   crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
   // There's only the one airport, so crews come out to it from all over the region.
   crime('smuggling', { venue: 'apron', count: [1, 3], held: false, weight: 0.5 }),
-  crime('parts', { venue: 'hangars', count: [1, 3], held: false }),
-  crime('freight', { venue: 'apron', count: [1, 3], held: true }),
+  crime('parts', { venue: 'hangars', count: [1, 3], held: false, weight: 0.5 }),
+  crime('freight', { venue: 'apron', count: [1, 3], held: true, weight: 0.5 }),
   crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01 }),
   crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01 }),
 ];

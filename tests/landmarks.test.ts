@@ -333,8 +333,8 @@ describe('the airport', () => {
         }
       }
     }
-    // By chance, from a crew working in town: parts thefts and airfreight robberies as often as an ordinary job,
-    // smuggling half as often, and the meat and the travel restrictions about as seldom as a truffle theft.
+    // By chance, from a crew working in town: parts thefts, airfreight robberies and smuggling half as often as an
+    // ordinary job, and the meat and the travel restrictions about as seldom as a truffle theft.
     const seed = SEEDS[0];
     const rng = makeRng(3);
     const counts = new Map<string, number>();
@@ -344,12 +344,10 @@ describe('the airport', () => {
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     const share = (id: string) => (counts.get(id) ?? 0) / N;
-    for (const id of ['parts', 'freight']) {
-      expect(share(id)).toBeGreaterThan(0.04);
-      expect(share(id)).toBeLessThan(0.1);
+    for (const id of ['parts', 'freight', 'smuggling']) {
+      expect(share(id)).toBeGreaterThan(0.02);
+      expect(share(id)).toBeLessThan(0.05);
     }
-    expect(share('smuggling')).toBeGreaterThan(0.02);
-    expect(share('smuggling')).toBeLessThan(0.05);
     for (const id of ['meat', 'travel']) {
       expect(counts.get(id) ?? 0).toBeGreaterThan(0);
       expect(share(id)).toBeLessThan(0.003);
