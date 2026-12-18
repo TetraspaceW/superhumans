@@ -111,7 +111,10 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   often doesn't know who's really paying them. Fighting crimes drops expiring leads onto the Caseboard (which starts
   switched off until you pick up your first thread); assigning roster members to analyse leads (pulling them off combat
   duty; Thinkers, detectives and vigilantes work much faster) uncovers traced operations — including false positives,
-  staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Toppling an organisation triggers a power
+  staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Each kind of mission is fought in a
+  scene of its own, which no crew ever picks for an ordinary job: a stash or a stronghold in a warehouse, a courier's
+  handover at the water's edge, a cut-out's meet or a shipment out on the road, an ambush or a hired rogue's diversion
+  in the street, and the Mastermind holding court in an office block. Toppling an organisation triggers a power
   vacuum and shifts the balance of power, escalating across the city's scale while keeping lower-tier street jobs and
   recruits alive.
 - **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone

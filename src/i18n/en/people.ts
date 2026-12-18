@@ -245,4 +245,13 @@ export const crimes: Record<CrimeId, { text: string; place: string; civilians: s
   freight: { text: 'robbing an airfreight shipment', place: 'the apron', civilians: ['Cargo handler', 'Cargo handler', 'Forklift driver', 'Customs officer'] },
   meat: { text: 'importing meat products', place: 'the apron', civilians: ['Customs officer', 'Customs officer', 'Sniffer dog handler', 'Baggage handler'] },
   travel: { text: 'enforcing travel restrictions', place: 'the gates', civilians: ['Passenger', 'Passenger', 'Passenger', 'Pilot', 'Flight attendant'] },
+  // Missions: what you find when you follow a lead there.
+  stash: { text: 'guarding a stash of stolen goods', place: 'the stash', civilians: ['Night watchman', 'Warehouse worker'] },
+  handover: { text: 'handing over a package', place: 'the handover', civilians: ['Passer-by', 'Dockworker', 'Jogger'] },
+  ambush: { text: 'lying in wait for you', place: 'the ambush', civilians: ['Passer-by', 'Passer-by', 'Dog walker'] },
+  meet: { text: 'meeting a go-between', place: 'the meet', civilians: ['Passer-by', 'Passer-by', 'Parking attendant'] },
+  shipment: { text: 'moving a shipment for their backers', place: 'the shipment', civilians: ['Delivery driver', 'Warehouse worker'] },
+  stronghold: { text: 'running things from their stronghold', place: 'the stronghold', civilians: ['Captive'] },
+  headquarters: { text: 'holding court at their headquarters', place: 'the headquarters', civilians: ['Captive'] },
+  diversion: { text: 'causing chaos to draw you off', place: 'the diversion', civilians: ['Bystander', 'Commuter', 'Shopper'] },
 };

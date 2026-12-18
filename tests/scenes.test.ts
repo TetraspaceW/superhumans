@@ -5,13 +5,15 @@ import {
   targetError, unitStats, updateSightings, wouldTopple, yours,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
-import { AIRPORT_TIER, AIRSIDE, CRIMES, TOWN_CRIMES, canPull, crimeReport, generateMook, generatePower, type Hero } from '../src/core/generate';
+import {
+  AIRPORT_CRIMES, AIRPORT_TIER, AIRSIDE, CRIMES, OUTDOORS, TOWN_CRIMES, canPull, crimeReport, generateMook, generatePower, type Hero, type Venue,
+} from '../src/core/generate';
 import type { Element } from '../src/core/elements';
 import type { PowerClass } from '../src/core/powers';
 import { makeRng } from '../src/core/rng';
 import { buildingWeight, resolveBattle } from '../src/campaign/aftermath';
 import { landPoint } from '../src/campaign/places';
-import { battleScene, planCrime } from '../src/campaign/scenes';
+import { battleScene, crimeOrder, planCrime } from '../src/campaign/scenes';
 import { advanceDay, newCampaign, populateCity, starterChoices, type Campaign, type ThreatSighting } from '../src/campaign/state';
 import { BLOCK, buildingAt, buildingsInRect, hospitalSpot, hospitals, hqBlock, hqSpot, isWater, onStreet, roomAt } from '../src/world/city';
 
@@ -48,6 +50,21 @@ function heist(c: Campaign, s: ThreatSighting, squad = [person('Spark', [['Blast
 
 const team = (b: Battle, t: number): Unit[] => b.units.filter((u) => u.team === t);
 
+/** Is `p` the kind of place `venue` means? */
+function suits(seed: number, venue: Venue, p: { x: number; y: number }): boolean {
+  const bd = buildingAt(p.x, p.y, seed);
+  if (venue === 'tower') return !!bd && !bd.house;
+  if (venue === 'house') return !!bd?.house;
+  if (venue === 'building') return !!bd;
+  if (venue === 'hospital' || venue === 'warehouse') return bd?.kind === venue;
+  if (bd) return false;
+  if (venue === 'road') return onStreet(p.x, p.y, seed);
+  if (venue === 'shore') {
+    return [2, 4, 6, 8].some((r) => Array.from({ length: 16 }, (_, k) => k).some((k) => isWater(p.x + r * Math.cos(k / 2.5), p.y + r * Math.sin(k / 2.5), seed)));
+  }
+  return true;
+}
+
 describe('crime scenes', () => {
   it('every job on the map happens somewhere that suits it', () => {
     const c = campaign(21);
@@ -59,19 +76,10 @@ describe('crime scenes', () => {
         const crime = CRIMES.find((k) => k.id === s.act)!;
         expect(crime).toBeDefined();
         venues.add(crime.venue);
-        const bd = buildingAt(s.x, s.y, c.worldSeed);
-        if (crime.venue === 'tower') expect(bd?.house).toBe(false);
-        else if (crime.venue === 'house') expect(bd?.house).toBe(true);
-        else if (crime.venue === 'building') expect(bd).not.toBeNull();
-        else if (crime.venue === 'hospital' || crime.venue === 'warehouse') expect(bd?.kind).toBe(crime.venue);
-        else expect(bd).toBeNull();
-        if (crime.venue === 'road') expect(onStreet(s.x, s.y, c.worldSeed)).toBe(true);
+        // At its venue, or failing that where it goes instead.
+        expect([crime.venue, crime.or].some((v) => v && suits(c.worldSeed, v, s))).toBe(true);
         // Whoever's pulling it could: missions are staged on purpose, whoever's there.
         if (!s.missionKind) expect(canPull(crime, s.threat.members)).toBe(true);
-        if (crime.venue === 'shore') {
-          const wet = [2, 4, 6, 8].some((r) => Array.from({ length: 16 }, (_, k) => k).some((k) => isWater(s.x + r * Math.cos(k / 2.5), s.y + r * Math.sin(k / 2.5), c.worldSeed)));
-          expect(wet).toBe(true);
-        }
         expect(s.civilians).toBeGreaterThanOrEqual(crime.count[0]);
         expect(s.civilians).toBeLessThanOrEqual(crime.count[1]);
         if (crime.held && s.civilians) expect(s.threat.desc).toContain('hostage');
@@ -191,6 +199,46 @@ describe('crime scenes', () => {
     const could = new Set(CRIMES.filter((k) => canPull(k, crew)).map((k) => k.text));
     expect(could.has('hacking security systems')).toBe(false);
     for (let i = 0; i < 2_000; i++) expect(could.has(crimeReport(r, crew))).toBe(true);
+  });
+
+  it('intel missions are fought in scenes of their own, which no crew ever picks for a job', () => {
+    const missions = CRIMES.filter((k) => k.mission);
+    expect(missions.map((k) => k.id).sort()).toEqual(['ambush', 'diversion', 'handover', 'headquarters', 'meet', 'shipment', 'stash', 'stronghold']);
+    // Never picked at random, nor in the news.
+    for (const k of missions) {
+      expect(TOWN_CRIMES).not.toContain(k);
+      expect(AIRPORT_CRIMES).not.toContain(k);
+    }
+    const rng = makeRng(12);
+    const texts = new Set(missions.map((k) => k.text));
+    for (let i = 0; i < 2_000; i++) {
+      expect(crimeOrder(rng).some((k) => k.mission)).toBe(false);
+      expect(texts.has(crimeReport(rng))).toBe(false);
+    }
+    // Wherever a scene goes instead of its venue is just as much indoors, or out.
+    for (const k of CRIMES) if (k.or) expect(OUTDOORS.has(k.or)).toBe(OUTDOORS.has(k.venue));
+
+    // Each is staged where it should be, from a spot in town or out in the suburbs.
+    const c = campaign(21);
+    const seed = c.worldSeed;
+    const h = hospitalSpot(hospitals(seed)[0]);
+    const spots = [{ x: h.x + 500, y: h.y + 300 }, landPoint(seed, makeRng(2), 6_000), landPoint(seed, makeRng(3), 9_000)];
+    for (const k of missions) {
+      for (const near of spots) {
+        const p = planCrime(seed, makeRng(4), near, k.id);
+        expect(p.crime).toBe(k);
+        expect([k.venue, k.or].some((v) => v && suits(seed, v, p.at))).toBe(true);
+      }
+    }
+    // A stronghold raid opens like one.
+    const s = bankJob(c, 2);
+    const p = planCrime(seed, makeRng(4), spots[0], 'stronghold');
+    Object.assign(s, { x: p.at.x, y: p.at.y, act: 'stronghold', crime: p.crime.text, civilians: 2 });
+    const scene = battleScene(s)!;
+    expect(scene.label).toBe('the stronghold');
+    expect(scene.indoors).toBe(true);
+    expect(scene.brief).toContain('running things from their stronghold (2 hostages)');
+    expect(scene.civilians).toEqual(['Captive', 'Captive']);
   });
 
   it('truffle thefts turn up about 1% as often as any other job, inside a restaurant', () => {

@@ -217,7 +217,7 @@ export const crimeOrder = (rng: Rng): Crime[] =>
 export function planCrime(seed: number, rng: Rng, near: Spot, only?: string, crew?: readonly Hero[]): CrimePlan {
   const options = only ? CRIMES.filter((k) => k.id === only) : crimeOrder(rng).filter((k) => !crew || canPull(k, crew));
   for (const crime of options) {
-    const at = venueNear(seed, rng, crime.venue, near);
+    const at = venueNear(seed, rng, crime.venue, near) ?? (crime.or ? venueNear(seed, rng, crime.or, near) : null);
     if (at) return { crime, at, civilians: rng.int(...crime.count) };
   }
   // Only when a crime was asked for by name and there's nowhere for it: pull it off in the street.

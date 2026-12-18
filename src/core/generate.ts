@@ -277,13 +277,17 @@ export const OUTDOORS: ReadonlySet<Venue> = new Set<Venue>(['open', 'road', 'sho
 export type CrimeId =
   | 'bank' | 'jeweller' | 'councillor' | 'evidence' | 'nightclub' | 'workshop' | 'shakedown' | 'family' | 'ferry' | 'docks'
   | 'armoured-car' | 'rampage' | 'turf-war' | 'tissue' | 'research' | 'hacking' | 'petty' | 'checkpoint' | 'arms' | 'truffle'
-  | 'smuggling' | 'parts' | 'freight' | 'meat' | 'travel';
+  | 'smuggling' | 'parts' | 'freight' | 'meat' | 'travel'
+  // The scenes of the missions a Thinker's leads turn up (src/campaign/arcs.ts).
+  | 'stash' | 'handover' | 'ambush' | 'meet' | 'shipment' | 'stronghold' | 'headquarters' | 'diversion';
 
 export interface Crime {
   id: CrimeId;
   /** What the news says they're doing: "robbing a bank". From strings.crimes, like `place` and `civilians`. */
   text: string;
   venue: Venue;
+  /** Where it goes if there's no `venue` close enough: indoors if `venue` is, outdoors if it isn't. */
+  or?: Venue;
   /** What the battle map calls the scene: "the bank". */
   place: string;
   /** Who gets caught up in it. The first is always there. */
@@ -298,6 +302,8 @@ export interface Crime {
   weight?: number;
   /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
   rivals?: boolean;
+  /** The scene of a mission a lead turned up: never picked at random, only staged by name. */
+  mission?: boolean;
   /** Only a crew with a superhuman at least this strong goes for it: a big job. */
   minTier?: number;
   /** No crew with a superhuman stronger than this bothers with it: small-time. */
@@ -343,6 +349,15 @@ export const CRIMES: Crime[] = [
   crime('freight', { venue: 'apron', count: [1, 3], held: true, minTier: AIRPORT_TIER }),
   crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01, minTier: AIRPORT_TIER }),
   crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01, minTier: AIRPORT_TIER }),
+  // Where the missions a Thinker's leads turn up are fought.
+  crime('stash', { venue: 'warehouse', or: 'tower', count: [1, 3], held: true, mission: true }),
+  crime('handover', { venue: 'shore', or: 'open', count: [1, 3], held: false, mission: true }),
+  crime('ambush', { venue: 'open', count: [1, 3], held: false, mission: true }),
+  crime('meet', { venue: 'road', or: 'open', count: [1, 3], held: false, mission: true }),
+  crime('shipment', { venue: 'road', or: 'open', count: [1, 2], held: true, mission: true }),
+  crime('stronghold', { venue: 'warehouse', or: 'tower', count: [1, 3], held: true, mission: true }),
+  crime('headquarters', { venue: 'tower', count: [2, 4], held: true, mission: true }),
+  crime('diversion', { venue: 'open', count: [2, 5], held: false, mission: true }),
 ];
 
 /** Could `crew` pull `k`? Strong enough (and not too strong to bother), with the right kind of superhuman for it. */
@@ -357,8 +372,8 @@ export function canPull(k: Crime, crew: readonly Hero[]): boolean {
 /** The share of the jobs crews pull alone that are out at the airport, split between its crimes by their weights. */
 export const AIRPORT_SHARE = 0.03;
 /** The crimes one crew can pull alone, out at the airport and everywhere else. */
-export const AIRPORT_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && AIRSIDE.has(k.venue));
-export const TOWN_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !AIRSIDE.has(k.venue));
+export const AIRPORT_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !k.mission && AIRSIDE.has(k.venue));
+export const TOWN_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !k.mission && !AIRSIDE.has(k.venue));
 
 /**
  * How likely each crime one crew can pull alone is, all told: the airport's share split by weight, then the rest. With
