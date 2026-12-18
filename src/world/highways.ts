@@ -11,8 +11,8 @@ import { hash2 } from '../core/rng';
 import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, Road, SEA_LEVEL, Zone, arterialDistX, arterialDistY, bigPark,
-  classifyZoneAndDistrict, crossDistance, elevation, getSeedParams, isArterialEdgeX, isArterialEdgeY, radialDistance,
-  ringDistance, riverValue, type RadialRoad, type RingDef,
+  classifyZoneAndDistrict, crossAlong, crossDistance, elevation, getSeedParams, isArterialEdgeX, isArterialEdgeY,
+  radialAlong, radialDistance, ringAlong, ringDistance, riverValue, type RadialRoad, type RingDef,
 } from './geography';
 
 // ------------------------------------------------------------------ cross-section (metres from the centreline)
@@ -57,6 +57,13 @@ const LOOP_OUTER = LOOP_REACH + ROADSIDE;
 const NEAR = RAMP_END + RAMP_HW + RAMP_VERGE + ROADSIDE + 2;
 /** Half a high street, as `majorRoadAt` draws it. */
 const ARTERIAL_HW = 11;
+/** Half the inner ring road. */
+const RING_HW = 13;
+/** Half an A-road in town, and out in the country. */
+const RADIAL_HW = 13;
+const RADIAL_HW_RURAL = 6.5;
+/** Half a cross-centre avenue. */
+const CROSS_HW = 12;
 
 /**
  * What part of a motorway corridor a point is on. `Foot` (a footbridge carrying a park path) and `Service` (the
@@ -398,7 +405,7 @@ function net(seed: number): Net {
               const rural = zoneAt(x, y) === Zone.Rural;
               const dirN = dx * nx + dy * ny;
               cands[li].push({
-                u, x, y, cross: Cross.ARoad, at: j, hw: rural ? 6.5 : 13, road: Road.Arterial,
+                u, x, y, cross: Cross.ARoad, at: j, hw: rural ? RADIAL_HW_RURAL : RADIAL_HW, road: Road.Arterial,
                 cot: (dx * tx + dy * ty) / dirN, sin: Math.abs(dirN), rank: 0, tx, ty, nx, ny,
               });
               continue;
@@ -773,17 +780,17 @@ export function motorwayCloverleaves(seed: number): { x: number; y: number }[] {
 export function curvedRoadMargin(x: number, y: number, zone: Zone, seed: number, motorways = true): number {
   const p = getSeedParams(seed);
   let best = motorways ? corridorMargin(x, y, seed) - (zone === Zone.Rural ? 0 : ROADSIDE) : Infinity;
-  const ir = ringDistance(x, y, p.innerRing) - 13;
+  const ir = ringDistance(x, y, p.innerRing) - RING_HW;
   if (ir < best) best = ir;
   for (let i = 0; i < p.radials.length; i++) {
     const rad = p.radials[i];
     if (rad.highway) continue;
-    const d = radialDistance(x, y, rad, p.innerRing) - (zone === Zone.Rural ? 6.5 : 13);
+    const d = radialDistance(x, y, rad, p.innerRing) - (zone === Zone.Rural ? RADIAL_HW_RURAL : RADIAL_HW);
     if (d < best) best = d;
   }
   if (zone !== Zone.Rural) {
     for (let i = 0; i < p.crosses.length; i++) {
-      const d = crossDistance(x, y, p.crosses[i], p.innerRing) - 12;
+      const d = crossDistance(x, y, p.crosses[i], p.innerRing) - CROSS_HW;
       if (d < best) best = d;
     }
   }
@@ -798,17 +805,17 @@ export function otherRoadAt(x: number, y: number, zone: Zone, s: number, seed: n
   const pad = s * 0.55;
   if (!skipCurved) {
     if (s <= 170) {
-      const hw = zone === Zone.Rural ? 6.5 : 13;
+      const hw = zone === Zone.Rural ? RADIAL_HW_RURAL : RADIAL_HW;
       for (let i = 0; i < p.radials.length; i++) {
         const rad = p.radials[i];
         if (!rad.highway && radialDistance(x, y, rad, p.innerRing) < hw + pad) return Road.Arterial;
       }
     }
     if (s <= 140) {
-      if (ringDistance(x, y, p.innerRing) < 13 + pad) return Road.Arterial;
+      if (ringDistance(x, y, p.innerRing) < RING_HW + pad) return Road.Arterial;
       if (zone !== Zone.Rural) {
         for (let i = 0; i < p.crosses.length; i++) {
-          if (crossDistance(x, y, p.crosses[i], p.innerRing) < 12 + pad) return Road.Arterial;
+          if (crossDistance(x, y, p.crosses[i], p.innerRing) < CROSS_HW + pad) return Road.Arterial;
         }
       }
     }
@@ -834,4 +841,78 @@ export function majorRoadAt(
     if (h === Hw.Deck) return hw.deckRoad;
   }
   return otherRoadAt(x, y, zone, s, seed, skipCurved);
+}
+
+// ------------------------------------------------------------------ lane markings on the other major roads
+
+/** How far past the edge of another major road a junction runs, with no lane markings in it. */
+const JUNCTION = 2;
+
+/** Where `arterialLaneAt` found a point to be on the major road it's on. */
+export const arterialLane = {
+  /** Metres from the middle of the road. */
+  across: 0,
+  /** Metres along it, for dashing lines. */
+  along: 0,
+  /** Half the road's width. */
+  half: 0,
+  /** How long a dash and the gap after it are. */
+  dash: 10,
+};
+
+let laneIn = 0;
+let laneNext = 0;
+
+/** Weighs a road `d` metres from (x, y) that's `half` wide each side as the one (x, y) is on. */
+function laneCandidate(d: number, half: number, along: number, dash: number): void {
+  const m = half - d;
+  if (m > laneIn) {
+    laneNext = laneIn;
+    laneIn = m;
+    arterialLane.across = d;
+    arterialLane.along = along;
+    arterialLane.half = half;
+    arterialLane.dash = dash;
+  } else if (m > laneNext) {
+    laneNext = m;
+  }
+}
+
+/**
+ * Is (x, y) on a major road other than a motorway, clear of its junctions with the others? If so, `arterialLane`
+ * holds where across and along it (x, y) is. The high streets, the inner ring road, the A-roads and the cross-centre
+ * avenues all count, so lines painted down one stop short of where it meets another rather than running through.
+ */
+export function arterialLaneAt(x: number, y: number, zone: Zone, seed: number): boolean {
+  const p = getSeedParams(seed);
+  const reach = -JUNCTION;
+  laneIn = reach;
+  laneNext = reach;
+  if (zone !== Zone.Rural) {
+    const ax = arterialDistX(x, seed);
+    if (ax < ARTERIAL_HW + JUNCTION) laneCandidate(ax, ARTERIAL_HW, y, 10);
+    const ay = arterialDistY(y, seed);
+    if (ay < ARTERIAL_HW + JUNCTION) laneCandidate(ay, ARTERIAL_HW, x, 10);
+  }
+  const ir = p.innerRing;
+  const dr = ringDistance(x, y, ir);
+  if (dr < RING_HW + JUNCTION) {
+    const len = TAU * ir.r0;
+    laneCandidate(dr, RING_HW, ringAlong(x, y, ir), len / Math.round(len / 10));
+  }
+  const rhw = zone === Zone.Rural ? RADIAL_HW_RURAL : RADIAL_HW;
+  for (let i = 0; i < p.radials.length; i++) {
+    const rad = p.radials[i];
+    if (rad.highway) continue;
+    const d = radialDistance(x, y, rad, ir);
+    if (d < rhw + JUNCTION) laneCandidate(d, rhw, radialAlong(x, y, rad, ir), 10);
+  }
+  if (zone !== Zone.Rural) {
+    for (let i = 0; i < p.crosses.length; i++) {
+      const cr = p.crosses[i];
+      const d = crossDistance(x, y, cr, ir);
+      if (d < CROSS_HW + JUNCTION) laneCandidate(d, CROSS_HW, crossAlong(x, y, cr), 10);
+    }
+  }
+  return laneIn > 0 && laneNext <= reach;
 }

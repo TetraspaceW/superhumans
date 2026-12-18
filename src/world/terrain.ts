@@ -7,7 +7,7 @@ import { hash2 } from '../core/rng';
 import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, Cover, District, HEDGEROW, HIGHWAY_BRIDGE_MIN, HW_BARRIER, HW_LANES, HW_MEDIAN, HW_PAVED, Hw,
-  PLAN_S, Part, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SERVICE_GRASS, SERVICE_ROAD, Zone, arterialDistX, arterialDistY, bigParkPath, bigParkPathGap,
+  PLAN_S, Part, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SERVICE_GRASS, SERVICE_ROAD, Zone, bigParkPath, bigParkPathGap,
   bigParkTree, blockBigPark, blockDistrict, blockInfo, blockNoCurvedRoad, blockZone, corridorAt, elevation,
   elevationSlope, fieldInfo, forestAt, hqBlock, hw, hwPaved, inBuildingOrShadow, isDoor, onRing, otherRoadAt, partAt, planOf,
   riverSlope, riverValue, roomAt, RoomUse, streetHalfWidth, treeAt, vergeTreeAt, yardEdge, PLANTED, SCATTERED_TREES,
@@ -20,6 +20,7 @@ import {
   STANDS, STAND_A0, PlanePart, airfield, airportBuildings, airportSite, groundLocal, inSite, loopDist, pieceDist, planeAt, planeHit,
   toLocal, type AirportSite, type Piece, type Plane,
 } from './airport';
+import { arterialLane, arterialLaneAt } from './highways';
 import { gridDist } from './noise';
 
 // ---------------------------------------------------------------- colours
@@ -190,19 +191,23 @@ function roadColor(road: Road, x: number, y: number, s: number, zone: Zone, seed
       const across = ax < ay ? ax : ay;
       if (across < 0.12 && (ax >= sw + 3.5 || ay >= sw + 3.5) && (((along % 9) + 9) % 9) < 3) return C.marking;
     }
-  } else if (road === Road.Arterial && s <= 0.28) {
-    const ax = arterialDistX(x, seed);
-    const ay = arterialDistY(y, seed);
-    const across = ax < ay ? ax : ay;
-    const other = ax < ay ? ay : ax;
-    if (across < 11 && other > 13) {
-      if (across > 0.12 && across < 0.36) return C.yellow;
-      const along = ax < ay ? y : x;
-      if (Math.abs(across - 5.2) < 0.12 && (((along % 10) + 10) % 10) < 3.2) return C.marking;
-    }
+  } else if (road === Road.Arterial && s <= 0.28 && arterialLaneAt(x, y, zone, seed)) {
+    // A double yellow line down the middle, and dashed white lines between lanes about 4 m wide each way.
+    const { across, along, half, dash } = arterialLane;
+    if (across > 0.12 && across < CENTRE_LINE) return C.yellow;
+    const lanes = Math.max(1, Math.round((half - CENTRE_LINE - GUTTER) / 4));
+    const w = (half - CENTRE_LINE - GUTTER) / lanes;
+    const k = (across - CENTRE_LINE) / w;
+    const off = Math.abs(k - Math.round(k)) * w;
+    if (k > 0.5 && k < lanes - 0.5 && off < 0.12 && ((along % dash) + dash) % dash < dash * 0.32) return C.marking;
   }
   return base;
 }
+
+/** The outer edge of the double yellow line down the middle of a major road. */
+const CENTRE_LINE = 0.36;
+/** The strip along the kerb of a major road outside its lanes. */
+const GUTTER = 0.96;
 
 const onCell = (v: number, s: number): number => (s <= 1 ? Math.floor(v) + 0.5 : v);
 
