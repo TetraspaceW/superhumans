@@ -12,7 +12,8 @@
 // so each building sits inside one block, as every building in the city must.
 
 import { hash2 } from '../core/rng';
-import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, classifyZoneAndDistrict, curvedRoadMargin, elevation, elevationSlope, riverSlope, riverValue } from './geography';
+import { BEACH_MARGIN, BLOCK, RIVER_HALF_WIDTH, SEA_LEVEL, Zone, classifyZoneAndDistrict, elevation, elevationSlope, riverSlope, riverValue } from './geography';
+import { corridorMargin, curvedRoadMargin } from './highways';
 
 /** Along the runway, and across it, in metres. */
 export const AIRPORT_L = 3_600;
@@ -61,8 +62,11 @@ export const HANGAR_A1 = 2_900;
 export const HANGAR_C0 = 410;
 /** Landside: a loop road round the car park, along the kerb in front of the terminal and back by the fence. */
 export const LOOP = { a0: 1_270, a1: 2_330, c: 780, r: 92 } as const;
-/** The access road comes in through the gate here, to a roundabout on the loop. */
-export const ROAD_A = 1_800;
+/**
+ * The access road comes in through the gate here, to a roundabout on the loop: down the middle of a block, clear of
+ * the hedgerows and lanes along the block edges.
+ */
+export const ROAD_A = 1_850;
 export const ROAD_HALF = 6;
 export const ROUNDABOUT = { a: ROAD_A, c: LOOP.c + LOOP.r, island: 11, r: 25 } as const;
 /**
@@ -152,15 +156,18 @@ function siteRect(bx: number, by: number, horiz: boolean): [number, number, numb
 }
 
 /**
- * How far the access road has to run out from the landside fence to reach a trunk road, or the street round a suburban
- * block (where it ends on the street), or 0 if there's water or nothing in reach.
+ * How far the access road has to run out from the landside fence to reach an A-road or the inner ring road, or the
+ * street round a suburban block (where it ends on the street), or 0 if there's water, a motorway's fenced corridor or
+ * nothing in reach.
  */
 function roadReach(x: number, y: number, dx: number, dy: number, seed: number): number {
   for (let d = 0; d <= 4_000; d += 10) {
     const px = x + dx * d;
     const py = y + dy * d;
     if (elevation(px, py, seed) < SEA_LEVEL + BEACH_MARGIN + 0.002 || riverValue(px, py, seed, 1) < RIVER_HALF_WIDTH + 0.002) return 0;
-    if (curvedRoadMargin(px, py, Zone.Rural, seed) < -2) return d + 4;
+    // Motorways are only joined at their junctions: one in the way leaves the airport no road out this way.
+    if (corridorMargin(px, py, seed) < 2) return 0;
+    if (curvedRoadMargin(px, py, Zone.Rural, seed, false) < -2) return d + 4;
     const zone = classifyZoneAndDistrict(Math.floor(px / BLOCK) * BLOCK + 50, Math.floor(py / BLOCK) * BLOCK + 50, seed).zone;
     if (zone !== Zone.Rural) {
       // Run on to the middle of the street along the edge of the block it has just reached.

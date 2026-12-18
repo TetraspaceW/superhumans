@@ -6,11 +6,13 @@
 import { hash2 } from '../core/rng';
 import { REGION_HALF } from '../core/scale';
 import {
-  BEACH_MARGIN, BLOCK, Cover, District, HEDGEROW, HIGHWAY_BRIDGE_MIN, PLAN_S, Part, RIVER_HALF_WIDTH, Road, SEA_LEVEL,
-  Zone, arterialDistX, arterialDistY, bigParkPath, bigParkTree, blockBigPark, blockDistrict, blockInfo,
-  blockNoCurvedRoad, blockZone, elevation, elevationSlope, fieldInfo, forestAt, hqBlock, inBuildingOrShadow,
-  isDoor, majorRoadAt, onRing, partAt, planOf, riverSlope, riverValue, roomAt, RoomUse, streetHalfWidth, treeAt,
-  yardEdge, type BlockInfo, type Building, type Rect,
+  BEACH_MARGIN, BLOCK, Cover, District, HEDGEROW, HIGHWAY_BRIDGE_MIN, HW_BARRIER, HW_LANES, HW_MEDIAN, HW_PAVED, Hw,
+  PLAN_S, Part, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SERVICE_GRASS, SERVICE_ROAD, Zone, arterialDistX, arterialDistY, bigParkPath, bigParkPathGap,
+  bigParkTree, blockBigPark, blockDistrict, blockInfo, blockNoCurvedRoad, blockZone, corridorAt, elevation,
+  elevationSlope, fieldInfo, forestAt, hqBlock, hw, hwPaved, inBuildingOrShadow, isDoor, onRing, otherRoadAt, partAt, planOf,
+  riverSlope, riverValue, roomAt, RoomUse, streetHalfWidth, treeAt, vergeTreeAt, yardEdge, PLANTED, SCATTERED_TREES,
+  plantingTreeAt, type BlockInfo, type Building,
+  type Rect,
 } from './city';
 import {
   CAR_AISLE, CAR_BAYS, CAR_C0, CAR_CROSS, CAR_CROSS_W, CAR_ROW, Ground, HANGAR_A0, HANGAR_A1, HANGAR_C0, LOOP, ROAD_A, ROAD_HALF, ROUNDABOUT, RWY_A0, RWY_A1, RWY_C, RWY_HALF,
@@ -54,6 +56,11 @@ const C = {
   street: rgb(58, 58, 64),
   arterial: rgb(66, 66, 72),
   highway: rgb(76, 76, 84),
+  median: rgb(86, 86, 92),
+  barrier: rgb(172, 174, 176),
+  parapet: rgb(178, 174, 166),
+  verge: rgb(90, 114, 62),
+  mown: rgb(102, 124, 70),
   curb: rgb(148, 148, 145),
   sidewalk: rgb(132, 130, 126),
   paved: rgb(98, 97, 96),
@@ -300,6 +307,9 @@ function furnished(b: Building, x: number, y: number, cx: number, cy: number, s:
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
 
+/** Which world seed to keep trees clear of curved roads with in the block being drawn (see `treeAt`). */
+let treeClipSeed = NaN;
+
 let lastTreeX = NaN;
 let lastTreeY = NaN;
 let lastTreeSeed = NaN;
@@ -307,11 +317,11 @@ let lastTreeCell = 0;
 let lastTreeDens = NaN;
 let lastTreeVal = false;
 function cachedTreeAt(x: number, y: number, seed: number, cell: number, density: number, s: number): boolean {
-  if (s >= 1) return treeAt(x, y, seed, cell, density);
+  if (s >= 1) return treeAt(x, y, seed, cell, density, treeClipSeed);
   if (x === lastTreeX && y === lastTreeY && seed === lastTreeSeed && cell === lastTreeCell && density === lastTreeDens) {
     return lastTreeVal;
   }
-  const v = treeAt(x, y, seed, cell, density);
+  const v = treeAt(x, y, seed, cell, density, treeClipSeed);
   lastTreeX = x;
   lastTreeY = y;
   lastTreeSeed = seed;
@@ -538,9 +548,9 @@ let lastParkTreeY = NaN;
 let lastParkTreeSeed = NaN;
 let lastParkTreeVal = false;
 function cachedBigParkTree(x: number, y: number, seed: number, s: number): boolean {
-  if (s >= 1) return bigParkTree(x, y, seed);
+  if (s >= 1) return bigParkTree(x, y, seed, treeClipSeed);
   if (x === lastParkTreeX && y === lastParkTreeY && seed === lastParkTreeSeed) return lastParkTreeVal;
-  const v = bigParkTree(x, y, seed);
+  const v = bigParkTree(x, y, seed, treeClipSeed);
   lastParkTreeX = x;
   lastParkTreeY = y;
   lastParkTreeSeed = seed;
@@ -611,6 +621,15 @@ function urbanBlock(info: BlockInfo, x: number, y: number, seed: number, s: numb
 
   // Building shadow check (identical to city.ts `inBuildingOrShadow`).
   const shadowed = info.buildings.length > 0 && inBuildingOrShadow(info.buildings, cx, cy);
+
+  // The land left over where a motorway or curved road cut the block, outside where it's laid out: planted.
+  const lay = info.lay;
+  if (lay && PLANTED.has(info.style) && (cx < lay.x0 || cx > lay.x1 || cy < lay.y0 || cy > lay.y1) && !inRects(info.paved, cx, cy)) {
+    if (shadowed) return shade(C.park, 0.68);
+    const t = SCATTERED_TREES[info.style];
+    if ((t && cachedTreeAt(cx, cy, seed, t[0], t[1], s)) || plantingTreeAt(cx, cy, seed, info, treeClipSeed)) return C.canopy;
+    return C.park;
+  }
 
   if (info.style === 'hq') {
     const inGreen = inRects(info.green, cx, cy);
@@ -1043,6 +1062,110 @@ export function sampleColor(x: number, y: number, seed: number, s: number, facts
   return c;
 }
 
+/** What `corridorColor` needs of `hw`, copied out before anything else samples the motorways. */
+interface Lane {
+  part: Hw;
+  v: number;
+  u: number;
+  dash: number;
+  ramp: boolean;
+  rampIn: number;
+  pave: number;
+  fence: number;
+  fu: number;
+  deckRoad: Road;
+  deckIn: number;
+  shadow: boolean;
+}
+const lane0: Lane = {
+  part: Hw.None, v: 0, u: 0, dash: 9, ramp: false, rampIn: 0, pave: 0, fence: 0, fu: NaN, deckRoad: Road.None, deckIn: 0,
+  shadow: false,
+};
+
+function laneOf(part: Hw): Lane {
+  lane0.part = part;
+  lane0.v = hw.v;
+  lane0.u = hw.u;
+  lane0.dash = hw.dash;
+  lane0.ramp = hw.ramp;
+  lane0.rampIn = hw.rampIn;
+  lane0.pave = hw.pave;
+  lane0.fence = hw.fence;
+  lane0.fu = hw.fu;
+  lane0.deckRoad = hw.deckRoad;
+  lane0.deckIn = hw.deckIn;
+  lane0.shadow = hw.shadow;
+  return lane0;
+}
+
+const LANE_W = (HW_LANES - HW_MEDIAN) / 3;
+
+/** A motorway's carriageway or slip road: barriers, lane lines and the shadows of the bridges over it. */
+function carriagewayColor(l: Lane, s: number): RGB {
+  const av = Math.abs(l.v);
+  let c = C.highway;
+  if (l.part === Hw.Main) {
+    if (s <= 1 && !l.ramp && av >= HW_PAVED - HW_BARRIER) c = C.barrier;
+    else if (s <= 1 && av < HW_MEDIAN) c = av < 0.35 ? C.barrier : C.median;
+    else if (s <= 0.4) {
+      const along = ((l.u % l.dash) + l.dash) % l.dash;
+      if (av < HW_MEDIAN + 0.2) c = C.yellow;
+      else if (Math.abs(av - HW_LANES + 0.1) < 0.1 && (!l.ramp || along < l.dash * 0.5)) c = C.marking;
+      else {
+        const k = (av - HW_MEDIAN) / LANE_W;
+        const off = Math.abs(k - Math.round(k)) * LANE_W;
+        if (k > 0.5 && k < 2.5 && off < 0.08 && along < l.dash * 0.25) c = C.marking;
+      }
+    }
+  } else if (s <= 1 && l.rampIn < 0.35) {
+    c = C.curb;
+  } else if (s <= 0.4 && Math.abs(l.rampIn - 0.6) < 0.1) {
+    c = C.marking;
+  }
+  return l.shadow ? shade(c, 0.7) : c;
+}
+
+/**
+ * A service road outside a motorway's fence: kerbs, a dashed centre line and a pavement, which the side streets
+ * run into, carriageway and all.
+ */
+function serviceColor(l: Lane, x: number, y: number, s: number, zone: Zone): RGB {
+  const m = -l.fence;
+  const sw = streetHalfWidth(zone);
+  const mouth = gridDist(x, BLOCK) < sw || gridDist(y, BLOCK) < sw;
+  if (m >= SERVICE_ROAD) return mouth ? C.street : C.sidewalk;
+  if (s > 0.4) return C.street;
+  if (m < SERVICE_GRASS + 0.25 || (m > SERVICE_ROAD - 0.25 && !mouth)) return C.curb;
+  if (s <= 0.28 && l.fu === l.fu && Math.abs(m - (SERVICE_GRASS + SERVICE_ROAD) / 2) < 0.12 && ((l.fu % 9) + 9) % 9 < 3) {
+    return C.marking;
+  }
+  return C.street;
+}
+
+/** The parts of a motorway corridor, from the carriageway out to the fence and the service road beyond. */
+function corridorColor(l: Lane, x: number, y: number, s: number, zone: Zone, seed: number): RGB {
+  switch (l.part) {
+    case Hw.Main:
+    case Hw.Ramp:
+      return carriagewayColor(l, s);
+    case Hw.Deck:
+      if (s <= 1.5 && l.deckIn < 0.7) return C.parapet;
+      return roadColor(l.deckRoad === Road.Street ? Road.Street : Road.Arterial, x, y, s, zone, seed);
+    case Hw.Foot:
+      return s <= 1 && bigParkPathGap(x, y, seed) > -0.45 ? C.parapet : C.path;
+    case Hw.Service:
+      return serviceColor(l, x, y, s, zone);
+    case Hw.Fence:
+      return s <= 1 ? C.fence : mix(C.verge, C.fence, Math.min(1, 1 / s));
+    default: {
+      // The strip of grass between the fence and the service road.
+      if (l.fence <= 0) return C.mown;
+      if (vergeTreeAt(onCell(x, s), onCell(y, s), seed)) return C.canopy;
+      return s <= 3 && l.pave < 1.5 ? C.mown : C.verge;
+    }
+  }
+}
+
 /** What each `Part` of a building but its floor looks like in a floor plan. */
 export const PART_COLOR: readonly RGB[] = [-1, -1, C.wall, C.door, C.plaster];
 
@@ -1056,7 +1179,17 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
   const zone = blockZone(bx, by, seed);
   const isPark = zone !== Zone.Rural && blockBigPark(bx, by, seed);
   const skipCurved = s <= 6 && blockNoCurvedRoad(bx, by, seed);
-  const major = majorRoadAt(x, y, zone, s, seed, skipCurved);
+  let part: Hw = skipCurved ? Hw.None : corridorAt(x, y, seed, s);
+  // Close in, the fence and the trees on the verge are cover, decided a whole 1 m cell at a time like any other.
+  if (s < 1 && !skipCurved && !hwPaved(part) && hw.fence > -2 && hw.fence < 3) {
+    const cx = onCell(x, s);
+    const cy = onCell(y, s);
+    const centre = corridorAt(cx, cy, seed, s);
+    if (!hwPaved(centre)) part = centre;
+    else corridorAt(x, y, seed, s);
+  }
+  const lane = part === Hw.None ? null : laneOf(part);
+  const major = part === Hw.None ? otherRoadAt(x, y, zone, s, seed, skipCurved) : Road.None;
 
   // Buildings are sited on dry land; draw them before water/sand so the map never shows ground over a wall.
   let info: BlockInfo | null = null;
@@ -1075,8 +1208,8 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
   }
 
   const e = facts & DRY ? Infinity : facts & DEEP ? -Infinity : elevation(x, y, seed, s);
-  // Highways cross rivers and shallow bays/estuaries, stopping cleanly before deep open sea.
-  if (major === Road.Highway && e >= HIGHWAY_BRIDGE_MIN) return roadColor(major, x, y, s, zone, seed);
+  // Motorways bridge rivers but stop at the sea; their verges and fences are only ever on dry land.
+  if (lane && (!hwPaved(part) || e >= HIGHWAY_BRIDGE_MIN)) return corridorColor(lane, x, y, s, zone, seed);
   // Arterials bridge rivers, and outside the core stop before beach sand.
   if (major === Road.Arterial && e >= (zone === Zone.Core ? SEA_LEVEL : SEA_LEVEL + BEACH_MARGIN)) {
     return roadColor(major, x, y, s, zone, seed);
@@ -1092,6 +1225,7 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
     if (s <= 4 && e < SEA_LEVEL + 0.0014) return C.seawall;
   }
 
+  treeClipSeed = skipCurved ? NaN : seed;
   if (info?.style === 'hq') return urbanBlock(info, x, y, seed, s);
   if (zone === Zone.Rural) return rural(info, x, y, seed, s);
 
