@@ -127,7 +127,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   handful of hospitals, so a crew will go up to 4 km to steal tissue samples from one. Crews only go for the jobs they
   could pull (`canPull`): hacking security systems or stealing scientific research takes a Thinker or a Tinker, a
   Tinker's workshop or tissue samples takes a Tinker, and a rampage takes a Brute, Blaster, Shaker, Breaker or Changer
-  (training and kit don't count). The airport is for the big players: crews led by a superhuman of tier 6 or more
+  (training and kit don't count). Raiding a police evidence locker, kidnapping a city councillor or holding up the
+  ferry terminal takes a superhuman of tier 4 or more, and anyone stronger than tier 4 is past petty robbery and
+  shaking down corner shops (a crime's `minTier` and `maxTier`). The airport is for the big players: crews led by a superhuman of tier 6 or more
   (`AIRPORT_TIER`) come out to it from anywhere, for a fixed 3% of their jobs (`AIRPORT_SHARE`). There they steal parts
   round the hangars, or rob an airfreight shipment or smuggle supertech out on the apron among the parked airliners
   (and, 1% as often, import meat products, or enforce travel restrictions at the gates). Go after them and you catch them in the act: the crew starts inside the bank with the

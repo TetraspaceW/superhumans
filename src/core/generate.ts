@@ -298,8 +298,10 @@ export interface Crime {
   weight?: number;
   /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
   rivals?: boolean;
-  /** Only a crew led by a superhuman at least this strong goes for it: a big job. */
+  /** Only a crew with a superhuman at least this strong goes for it: a big job. */
   minTier?: number;
+  /** No crew with a superhuman stronger than this bothers with it: small-time. */
+  maxTier?: number;
   /** Only a crew with a superhuman who has one of these powers (training and kit don't count) goes for it. */
   needs?: PowerClass[];
 }
@@ -312,13 +314,15 @@ export const AIRPORT_TIER = 6;
 export const CRIMES: Crime[] = [
   crime('bank', { venue: 'tower', count: [3, 6], held: true }),
   crime('jeweller', { venue: 'tower', count: [2, 4], held: true }),
-  crime('councillor', { venue: 'tower', count: [2, 4], held: true }),
-  crime('evidence', { venue: 'tower', count: [2, 4], held: true }),
+  // Taking on the council or the police, or holding up a ferry terminal, is a statement: it takes some muscle.
+  crime('councillor', { venue: 'tower', count: [2, 4], held: true, minTier: 4 }),
+  crime('evidence', { venue: 'tower', count: [2, 4], held: true, minTier: 4 }),
   crime('nightclub', { venue: 'tower', count: [4, 7], held: true }),
   crime('workshop', { venue: 'building', count: [1, 3], held: true, needs: ['Tinker'] }),
-  crime('shakedown', { venue: 'house', count: [1, 3], held: true }),
+  // Small-time: beneath anyone stronger than a tier 4.
+  crime('shakedown', { venue: 'house', count: [1, 3], held: true, maxTier: 4 }),
   crime('family', { venue: 'house', count: [2, 4], held: true }),
-  crime('ferry', { venue: 'shore', count: [3, 6], held: true }),
+  crime('ferry', { venue: 'shore', count: [3, 6], held: true, minTier: 4 }),
   crime('docks', { venue: 'shore', count: [1, 3], held: false }),
   crime('armoured-car', { venue: 'open', count: [2, 2], held: true, vehicle: 'armoured-car' }),
   // It takes a superhuman who can do some damage to rampage through the streets.
@@ -328,7 +332,7 @@ export const CRIMES: Crime[] = [
   crime('tissue', { venue: 'hospital', count: [2, 5], held: true, needs: ['Tinker'] }),
   crime('research', { venue: 'tower', count: [2, 4], held: true, needs: ['Thinker', 'Tinker'] }),
   crime('hacking', { venue: 'tower', count: [1, 3], held: true, needs: ['Thinker', 'Tinker'] }),
-  crime('petty', { venue: 'open', count: [1, 3], held: false }),
+  crime('petty', { venue: 'open', count: [1, 3], held: false, maxTier: 4 }),
   crime('checkpoint', { venue: 'road', count: [2, 5], held: true }),
   crime('arms', { venue: 'warehouse', count: [1, 2], held: true }),
   crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
@@ -341,10 +345,11 @@ export const CRIMES: Crime[] = [
   crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01, minTier: AIRPORT_TIER }),
 ];
 
-/** Could `crew` pull `k`? Strong enough, and with the right kind of superhuman for it. */
+/** Could `crew` pull `k`? Strong enough (and not too strong to bother), with the right kind of superhuman for it. */
 export function canPull(k: Crime, crew: readonly Hero[]): boolean {
   const capes = crew.filter((h) => !h.mook);
   if (k.minTier && !capes.some((h) => heroTier(h) >= k.minTier!)) return false;
+  if (k.maxTier && capes.some((h) => heroTier(h) > k.maxTier!)) return false;
   if (k.needs && !capes.some((h) => h.powers.some((p) => !p.mundane && k.needs!.includes(p.cls)))) return false;
   return true;
 }

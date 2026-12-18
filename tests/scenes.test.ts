@@ -144,6 +144,24 @@ describe('crime scenes', () => {
     expect(airport(bruiser)).toBe(false);
     expect(bruiser.has('rampage')).toBe(true);
     expect(bruiser.has('bank')).toBe(true);
+    // Small-time jobs are theirs; taking on the council or the police isn't, yet. (There are no houses or shore near
+    // here, so whether they'd shake down a corner shop or hold up the ferry is down to the rules alone.)
+    const can = (id: string, crew: Hero[]) => canPull(CRIMES.find((k) => k.id === id)!, crew);
+    const tier = (t: number) => [person(`T${t}`, [['Brute', t, '山']]), generateMook(rng)];
+    expect(bruiser.has('petty')).toBe(true);
+    for (const id of ['councillor', 'evidence']) expect(bruiser.has(id)).toBe(false);
+    expect(can('shakedown', tier(3))).toBe(true);
+    expect(can('ferry', tier(3))).toBe(false);
+    // A tier 4 does either; a tier 5 is past mugging people.
+    const enforcer = jobs(tier(4));
+    for (const id of ['petty', 'councillor', 'evidence']) expect(enforcer.has(id)).toBe(true);
+    for (const id of ['shakedown', 'ferry']) expect(can(id, tier(4))).toBe(true);
+    const heavy = jobs(tier(5));
+    expect(heavy.has('petty')).toBe(false);
+    expect(heavy.has('councillor')).toBe(true);
+    expect(can('shakedown', tier(5))).toBe(false);
+    // It's the strongest of them that counts: a tier 3 tagging along doesn't drag a tier 5 down to muggings.
+    expect(can('petty', [...tier(5), person('Tag', [['Mover', 3, '風']])])).toBe(false);
     // Someone quick and quiet doesn't go on a rampage.
     expect(jobs([person('Dash', [['Mover', 4, '風'], ['Stranger', 3, '地']])]).has('rampage')).toBe(false);
     // A Thinker can get past security and knows what research is worth, but not what to do with a workshop.
