@@ -1978,7 +1978,7 @@ function hitWall(b: Battle, u: Unit, a: ActionDef, x: number, y: number, ev: Bat
   structural(b, ev, { x: x + 0.5, y: y + 0.5, r, square: false, dmg });
 }
 
-/** `landed` is how much of `dmg` the target actually had left to take. */
+/** `landed` is how much of `dmg` the target actually had left to take: Drain only gets a share of that. */
 function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number, landed: number, ev: BattleEvent[]): void {
   const el = a.element!;
   const info = ELEMENT_INFO[el];
@@ -2009,8 +2009,8 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
       if (!tgt.down) knockBack(b, tgt, tgt.x - att.x, tgt.y - att.y, S.knockbackDist(a.rating), S.damageFor(a.rating), info.color, ev);
       break;
     case 'drain': {
-      // Never more back than the hit actually took out of them: overkill drains nothing.
-      const heal = Math.min(dmg * 0.3, landed);
+      // A share of what the hit actually took out of them: overkill drains nothing.
+      const heal = landed * 0.3;
       const sa = unitStats(att);
       att.health = Math.min(1, att.health + heal / sa.maxHp);
       ev.push({ t: 'heal', id: att.id, amount: heal, health: att.health });

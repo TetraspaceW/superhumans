@@ -129,10 +129,10 @@ function elementBonus(
       // Bulwark grants a 40% damage shield to the attacker.
       return ep * Math.min(1, (exp * 0.4) / Math.max(1, hpOf(u))) * 2.0;
     case '水': {
-      // Drain heals the attacker for 30% of damage dealt, but never more than the target had left to lose.
+      // Drain heals the attacker for 30% of damage dealt, and overkill isn't dealt.
       const missing = Math.max(0, 1 - u.health);
       if (missing < 0.05) return 0;
-      const healFrac = Math.min(missing, Math.min(exp * 0.3, hp) / Math.max(1, unitStats(u).maxHp));
+      const healFrac = Math.min(missing, (Math.min(exp, hp) * 0.3) / Math.max(1, unitStats(u).maxHp));
       return ep * healFrac * 3.5;
     }
     case '風':
