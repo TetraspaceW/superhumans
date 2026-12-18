@@ -2638,6 +2638,8 @@ export interface SceneSetup {
   held: boolean;
   /** The opening line of the battle log. */
   brief: string;
+  /** They were expecting the heroes: already alert when the fight starts. */
+  alerted?: boolean;
   /** The vehicle they're breaking into, with the civilians locked inside it. */
   vehicle?: VehicleModel;
   /** At a turf war, what each crew is called, by their `crew`. */
@@ -2808,7 +2810,7 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
   const rng = b.rng;
   const cell = b.city.cell(at.x, at.y);
   const bd = setup.indoors && cell.kind === 'floor' ? cell.building : null;
-  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: false, ...(setup.crews && { crews: setup.crews }) };
+  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: !!setup.alerted, ...(setup.crews && { crews: setup.crews }) };
   b.log.push(setup.brief);
   const civilians = setup.civilians.map((name) => newUnit(b, { name, team: NEUTRAL, kind: 'civilian', x: 0, y: 0, powers: [] }));
   // The vehicle they're after, stopped in the street and already dented, with whoever was in it locked inside.

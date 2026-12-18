@@ -248,7 +248,7 @@ export const crimes: Record<CrimeId, { text: string; place: string; civilians: s
   // Missions: what you find when you follow a lead there.
   stash: { text: 'guarding a stash of stolen goods', place: 'the stash', civilians: ['Night watchman', 'Warehouse worker'] },
   handover: { text: 'handing over a package', place: 'the handover', civilians: ['Passer-by', 'Dockworker', 'Jogger'] },
-  ambush: { text: 'lying in wait for you', place: 'the ambush', civilians: ['Passer-by', 'Passer-by', 'Dog walker'] },
+  ambush: { text: 'lying in wait', place: 'the ambush', civilians: ['Passer-by', 'Passer-by', 'Dog walker'] },
   meet: { text: 'meeting a go-between', place: 'the meet', civilians: ['Passer-by', 'Passer-by', 'Parking attendant'] },
   shipment: { text: 'moving a shipment for their backers', place: 'the shipment', civilians: ['Delivery driver', 'Warehouse worker'] },
   stronghold: { text: 'running things from their stronghold', place: 'the stronghold', civilians: ['Captive'] },

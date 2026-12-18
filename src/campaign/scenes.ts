@@ -252,7 +252,8 @@ export function battleScene(s: ThreatSighting, crews?: string[]): SceneSetup | u
     label: crime.place,
     civilians,
     held: crime.held,
-    brief: strings.scenes.brief(named ? crews! : null, crime.text, civilianNote(crime, n), locked),
+    brief: strings.scenes.brief(named ? crews! : null, crime.text, civilianNote(crime, n), locked, crime.alert),
+    alerted: crime.alert,
     vehicle: crime.vehicle,
     crews,
   };

@@ -304,6 +304,8 @@ export interface Crime {
   rivals?: boolean;
   /** The scene of a mission a lead turned up: never picked at random, only staged by name. */
   mission?: boolean;
+  /** They're expecting you: the fight starts with them already alert, rather than busy with the job. */
+  alert?: boolean;
   /** Only a crew with a superhuman at least this strong goes for it: a big job. */
   minTier?: number;
   /** No crew with a superhuman stronger than this bothers with it: small-time. */
@@ -351,8 +353,9 @@ export const CRIMES: Crime[] = [
   crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01, minTier: AIRPORT_TIER }),
   // Where the missions a Thinker's leads turn up are fought.
   crime('stash', { venue: 'warehouse', or: 'tower', count: [1, 3], held: true, mission: true }),
-  crime('handover', { venue: 'shore', or: 'open', count: [1, 3], held: false, mission: true }),
-  crime('ambush', { venue: 'open', count: [1, 3], held: false, mission: true }),
+  // The courier drop is the same trap as the ambush, only nobody spotted it.
+  crime('handover', { venue: 'shore', or: 'open', count: [1, 3], held: false, mission: true, alert: true }),
+  crime('ambush', { venue: 'open', count: [1, 3], held: false, mission: true, alert: true }),
   crime('meet', { venue: 'road', or: 'open', count: [1, 3], held: false, mission: true }),
   crime('shipment', { venue: 'road', or: 'open', count: [1, 2], held: true, mission: true }),
   crime('stronghold', { venue: 'warehouse', or: 'tower', count: [1, 3], held: true, mission: true }),

@@ -114,7 +114,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Each kind of mission is fought in a
   scene of its own, which no crew ever picks for an ordinary job: a stash or a stronghold in a warehouse, a courier's
   handover at the water's edge, a cut-out's meet or a shipment out on the road, an ambush or a hired rogue's diversion
-  in the street, and the Mastermind holding court in an office block. Toppling an organisation triggers a power
+  in the street, and the Mastermind holding court in an office block. Ambushers are expecting you, so that fight starts
+  with them already alert rather than busy with the job, and so does a courier drop, which is the same trap unspotted. Toppling an organisation triggers a power
   vacuum and shifts the balance of power, escalating across the city's scale while keeping lower-tier street jobs and
   recruits alive.
 - **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone

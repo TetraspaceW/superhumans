@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { aiTurn, alliesTurn } from '../src/battle/ai';
 import {
-  GUARD_RANGE, actionsFor, beginTurn, checkWinner, createBattle, dist, doAction, endTurn, findStandable, guarded, isFoe, startSeparation,
+  GUARD_RANGE, actionsFor, beginTurn, checkWinner, createBattle, dist, doAction, endTurn, findStandable, guarded, isFoe, onTheJob, startSeparation,
   targetError, unitStats, updateSightings, wouldTopple, yours,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
@@ -239,6 +239,26 @@ describe('crime scenes', () => {
     expect(scene.indoors).toBe(true);
     expect(scene.brief).toContain('running things from their stronghold (2 hostages)');
     expect(scene.civilians).toEqual(['Captive', 'Captive']);
+  });
+
+  it('ambushers are waiting for you: the fight starts with them alert, even if you took it for a courier drop', () => {
+    const c = campaign(21);
+    const seed = c.worldSeed;
+    const near = landPoint(seed, makeRng(2), 6_000);
+    for (const act of ['ambush', 'handover']) {
+      const s = bankJob(c, 2);
+      const p = planCrime(seed, makeRng(4), near, act);
+      Object.assign(s, { x: p.at.x, y: p.at.y, act, crime: p.crime.text, civilians: 2 });
+      const b = heist(c, s);
+      expect(b.scene!.alerted).toBe(true);
+      expect(b.log[0]).toMatch(/They're ready for you\.$/);
+      for (const u of team(b, 1)) expect(onTheJob(b, u)).toBe(false);
+    }
+    // An ordinary job, by contrast, is caught in the act.
+    const b = heist(c, bankJob(c, 2));
+    expect(b.scene!.alerted).toBe(false);
+    expect(b.log[0]).toMatch(/They haven't seen you yet\.$/);
+    for (const u of team(b, 1)) expect(onTheJob(b, u)).toBe(true);
   });
 
   it('truffle thefts turn up about 1% as often as any other job, inside a restaurant', () => {
