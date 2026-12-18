@@ -5,7 +5,7 @@ import { STOPPED } from '../battle/drive';
 import { FIELD_INFO, FIELD_OF } from '../battle/fields';
 import {
   EXIT_STEP, airborne, awarenessOf, canBreakWalls, capital, classSymbol, kmh, layoutRange, moveBudget, moveProfile, primaryPower, riders, speedOf, teamAwareness, unitById, unknownRuns,
-  vehicleKind, vehicleOf,
+  vehicleKind, vehicleOf, yours,
 } from '../battle/rules';
 import type { Blip } from '../battle/rules';
 import type { ActionDef, Battle, P, Status, Unit } from '../battle/types';
@@ -190,8 +190,8 @@ export class Board {
         selected: u === sel.selected,
         hp: d.health,
         label: zoomedIn || u === sel.selected || hovered === u ? u.name : undefined,
-        badge: u.team === 0 && this.b.active === 0 && !u.acted ? '●' : undefined,
-        dim: u.team === 0 && u.acted && u.moveLeft < 1,
+        badge: yours(u) && this.b.active === 0 && !u.acted ? '●' : undefined,
+        dim: yours(u) && u.acted && u.moveLeft < 1,
         inside: !!this.b.city.inside(Math.round(d.x), Math.round(d.y)),
         now,
       });

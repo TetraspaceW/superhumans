@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { aiTurn } from '../src/battle/ai';
+import { aiTurn, alliesTurn } from '../src/battle/ai';
 import {
-  GUARD_RANGE, actionsFor, beginTurn, checkWinner, createBattle, dist, doAction, endTurn, findStandable, guarded, startSeparation,
-  targetError, updateSightings, wouldTopple,
+  GUARD_RANGE, actionsFor, beginTurn, checkWinner, createBattle, dist, doAction, endTurn, findStandable, guarded, isFoe, startSeparation,
+  targetError, unitStats, updateSightings, wouldTopple, yours,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
 import { CRIMES, TOWN_CRIMES, generateMook, generatePower, type Hero } from '../src/core/generate';
@@ -220,12 +220,82 @@ describe('crime scenes', () => {
     const dy = Math.sign(away.y - b.scene!.y) * 300;
     Object.assign(last, findStandable(b, last, b.scene!.x + dx, b.scene!.y + dy, 60)!);
     for (const u of civilians) expect(dist(u, last)).toBeGreaterThan(GUARD_RANGE);
-    for (let i = 0; i < 15 && civilians.some((u) => !u.down); i++) beginTurn(b, 0);
+    // A security guard who gets clear stays to help (see below); everyone else goes home.
+    const guards = civilians.filter((u) => u.name === 'Security guard');
+    for (let i = 0; i < 15 && civilians.some((u) => !u.down && !u.ally); i++) beginTurn(b, 0);
     for (const u of civilians) {
-      expect(u.safe).toBe(true);
       expect(u.health).toBe(1);
+      if (guards.includes(u)) expect(u.ally).toBe(true);
+      else expect(u.safe).toBe(true);
     }
-    expect(b.log.filter((l) => l.endsWith('gets clear.')).length).toBe(5);
+    expect(b.log.filter((l) => l.endsWith('gets clear.')).length).toBe(5 - guards.length);
+    expect(b.log.filter((l) => l.endsWith('turns back to help.')).length).toBe(guards.length);
+  });
+
+  it("a security guard who gets clear comes back armed to help, on their own account and at their own risk", () => {
+    const c = campaign(7);
+    const s = bankJob(c, 4);
+    const b = heist(c, s);
+    const civilians = team(b, NEUTRAL);
+    // However the hostages were drawn, make one of them the guard.
+    const guard = civilians[civilians.length - 1];
+    guard.name = 'Security guard';
+    const others = civilians.filter((u) => u !== guard);
+    const [last, ...rest] = team(b, 1);
+    for (const u of rest) u.down = true;
+    const away = { x: 2 * b.scene!.x - b.scene!.safe.x, y: 2 * b.scene!.y - b.scene!.safe.y };
+    const dx = Math.sign(away.x - b.scene!.x) * 300;
+    const dy = Math.sign(away.y - b.scene!.y) * 300;
+    Object.assign(last, findStandable(b, last, b.scene!.x + dx, b.scene!.y + dy, 60)!);
+    for (let i = 0; i < 15 && !guard.ally; i++) beginTurn(b, 0);
+
+    // Off the civilians' books and onto your side, with a gun and the training that came with the job.
+    expect(guard.ally).toBe(true);
+    expect(guard.down).toBe(false);
+    expect(guard.team).toBe(0);
+    expect(guard.kind).toBe('mook');
+    expect(guard.safe).toBeUndefined();
+    const gun = guard.powers.find((p) => p.gear);
+    const training = guard.powers.find((p) => !p.gear);
+    expect(gun).toMatchObject({ cls: 'Blaster', rating: 2, mundane: true });
+    expect(training).toMatchObject({ cls: 'Striker', rating: 2, mundane: true });
+    expect(guard.powers.length).toBe(2);
+    expect(b.log.some((l) => l === 'Security guard gets clear, draws their gun and turns back to help.')).toBe(true);
+    // Yours to fight beside, but not to command.
+    expect(yours(guard)).toBe(false);
+    expect(team(b, 0).filter(yours).length).toBe(2);
+
+    // They take their turn once you've had yours, and go after the villain still standing.
+    guard.acted = false;
+    guard.moveLeft = unitStats(guard).move;
+    const before = { x: guard.x, y: guard.y };
+    const steps = [...alliesTurn(b)];
+    expect(steps.length).toBe(1);
+    expect(steps[0].some((e) => 'id' in e && e.id === guard.id)).toBe(true);
+    expect(dist(guard, last)).toBeLessThan(dist(before, last));
+    // Nobody else on your side moves on their own.
+    for (const u of team(b, 0)) if (u !== guard) expect(steps.flat().some((e) => e.t === 'move' && e.id === u.id)).toBe(false);
+
+    // The villains treat them like anyone else on your side.
+    expect(isFoe(last, guard)).toBe(true);
+
+    // An ally can't hold the fight for you: with the squad down, it's lost.
+    const squad = team(b, 0).filter(yours);
+    for (const u of squad) u.down = true;
+    expect(checkWinner(b)).toBe(1);
+    for (const u of squad) u.down = false;
+    b.winner = null;
+
+    // Hurt, even by your own side, they still count as brought out safe, and nobody holds it against you.
+    Object.assign(guard, { down: true, health: 0 });
+    for (const u of others) Object.assign(u, { down: true, safe: true });
+    last.down = true;
+    b.winner = 0;
+    const a = resolveBattle(c, s, b, false, { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length });
+    expect(a.freed).toBe(4);
+    expect(a.harmed).toBe(0);
+    expect(a.harmedByOthers).toBe(0);
+    expect(a.civilianRenown).toBe(Math.round(s.threat.reward * 0.1 * 4));
   });
 
   it('bystanders in the street run for it straight away', () => {

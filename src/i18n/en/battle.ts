@@ -127,6 +127,7 @@ export const statuses = {
   breach: 'Breach!',
   crater: (size: string) => `${size} crater`,
   safe: 'SAFE',
+  joins: 'JOINS IN',
   destroyed: 'DESTROYED',
   wrecked: 'WRECKED',
   hurt: 'HURT',
@@ -257,6 +258,8 @@ export const battle = {
   burns: (name: string, damage: string) => `${name} burns for ${damage}.`,
   stunned: (name: string) => `${name} is stunned.`,
   getsClear: (name: string) => `${name} gets clear.`,
+  /** A security guard who got clear, now fighting on your side. */
+  joinsFight: (name: string) => `${name} gets clear, draws their gun and turns back to help.`,
   getsClearWith: (vehicle: string, names: string[]) => `${cap(vehicle)} gets clear with ${names.map((n) => n.toLowerCase()).join(' and ')} inside.`,
   teamFallen: 'Your team has fallen.',
   victory: 'Victory! The enemy is defeated.',

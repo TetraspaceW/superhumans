@@ -46,6 +46,8 @@ export const hud = {
   selectUnit: 'Select a unit. Click ground to move, click an enemy to attack. Scroll to zoom through scales; 1–6 jump to a grid level.',
   /** Whose side someone's on, by team. */
   sides: ['yours', 'enemy', 'civilian'],
+  /** The side of someone fighting with you who isn't yours to command. */
+  allySide: 'ally',
   hp: (hp: string, max: string) => `${hp} / ${max} HP`,
   statuses: {
     burn: 'Burning', mire: 'Mired', stun: 'Stunned', shield: 'Shield', suppress: 'Suppressed', empower: 'Empowered', exposed: 'Exposed',
@@ -164,6 +166,10 @@ export const hud = {
   inField: (field: string) => `In the ${field.toLowerCase()}.`,
   hostage: 'Hostage',
   fleeing: 'Fleeing',
+  /** A security guard who got clear and came back to help. */
+  ally: "Got clear and came back to help. Fights alongside you on their own account, once you've had your turn; if they get hurt, nobody holds it against you.",
+  /** In the squad list, in place of what an ally can still do. */
+  allyFlag: 'ally',
   /** What someone is, by kind, under their name. A vehicle goes by what kind of vehicle it is. */
   kinds: { hero: 'superhuman', mook: 'unpowered human', minion: 'minion', turret: 'turret', civilian: 'civilian' } satisfies Record<Exclude<Unit['kind'], 'vehicle'>, string>,
   breakerState: 'breaker state',

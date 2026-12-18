@@ -3,7 +3,7 @@ import { STOPPED } from '../battle/drive';
 import { flood, type PathResult } from '../battle/nav';
 import {
   airborne, attacksOn, awarenessOf, boardError, boardingSpot, canBreakWalls, driveOptions, knowsCell, moveBudget, moveProfile, riders, routeTo,
-  standError, turretSpotError, turretSpotNear, wouldTopple,
+  standError, turretSpotError, turretSpotNear, wouldTopple, yours,
 } from '../battle/rules';
 import type { Arrival, DriveRoute } from '../battle/rules';
 import type { ActionDef, Battle, P, Unit } from '../battle/types';
@@ -133,7 +133,7 @@ export class Previews {
 
   /** Can your unit `u` get into `v` this turn? */
   canBoard(u: Unit, v: Unit): boolean {
-    if (u.team !== 0 || u.kind === 'vehicle' || boardError(this.b, u, v)) return false;
+    if (!yours(u) || u.kind === 'vehicle' || boardError(this.b, u, v)) return false;
     const key = `${u.id}:${v.id}:${this.b.version}:${u.moveLeft}`;
     let ok = this.boardCache.get(key);
     if (ok === undefined) {

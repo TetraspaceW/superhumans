@@ -1,7 +1,7 @@
 // The tutorial's coach: a panel beside whatever is on screen that says what to do next and why, makes the button to
 // press glow, and ticks off what's been done. The first fight is found by playing it out on workers.
 
-import { LAYOUT, PINPOINT } from '../battle/rules';
+import { LAYOUT, PINPOINT, yours } from '../battle/rules';
 import type { Battle } from '../battle/types';
 import { isInvestigating, leadWorkPerDay } from '../campaign/arcs';
 import { placeName } from '../campaign/places';
@@ -606,7 +606,7 @@ export class Tutorial {
 
   /** Move the coaching on as the squad gets there and gets stuck in. */
   private advance(b: Battle): void {
-    const squad = b.units.filter((u) => u.team === 0 && (u.kind === 'hero' || u.kind === 'mook'));
+    const squad = b.units.filter((u) => yours(u) && (u.kind === 'hero' || u.kind === 'mook'));
     const car = b.units.find((u) => u.team === 0 && u.kind === 'vehicle' && !u.down);
     if (this.phase === 'drive' && (!car || car.moveLeft < 1 || squad.some((u) => !u.aboard))) this.phase = 'attack';
     if (this.phase !== 'attack') return;
@@ -617,7 +617,7 @@ export class Tutorial {
   private battleCard(b: Battle): Card {
     const c = this.c;
     const crew = this.firstFight()?.threat.name ?? tutorial.theCrew;
-    const squad = b.units.filter((u) => u.team === 0 && (u.kind === 'hero' || u.kind === 'mook'));
+    const squad = b.units.filter((u) => yours(u) && (u.kind === 'hero' || u.kind === 'mook'));
     if (this.phase === 'drive') {
       const superhuman = firstSuperhuman(c);
       const via = superhuman && frontline(superhuman)?.via;

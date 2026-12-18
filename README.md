@@ -130,8 +130,12 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   hostages huddled round a guard and goons on the doors, and your squad arrives from down the street. They get on with
   the job until they see you or hear a fight. Civilians are a third side: they can be targeted like any other NPC, and blasts, quakes,
   fire and collapsing buildings hurt them. Hostages stay put while a villain is within 12 m; bystanders, and hostages
-  nobody is guarding, run for it and are safe once they're outside and clear of the villains. Each civilian brought out
-  safe earns 10% of the job's reward, each one your side hurts costs 20%, and the ones the villains hurt make the news.
+  nobody is guarding, run for it and are safe once they're outside and clear of the villains. A security guard who gets
+  clear doesn't go home: they draw their gun and come back to help, an ally with a Blaster 2 sidearm and Striker 2
+  training who isn't yours to command. The AI moves your allies once you've had your turn, the villains fight them like
+  anyone else on your side, and they can't win the fight for you once your squad is down. Each civilian brought out
+  safe earns 10% of the job's reward, each one your side hurts costs 50%, and the ones the villains hurt make the news.
+  A guard counts as brought out safe the moment they get clear, whatever happens to them after that.
   A turf war takes two gangs: it's only ever a job for a gang with a neighbour to fight, and a crew from each is there,
   squared up at either end of the street. The crews share the villains' turn but are each other's enemies (a unit's
   `crew`): until they notice you they fight each other, and once one of your squad is close enough for them to hit by

@@ -100,10 +100,11 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
     c.renown += out.reward;
   }
 
-  // Whoever got out is safe; win, and so is everyone the crew was still holding.
-  const civilians = b.units.filter((u) => u.kind === 'civilian');
-  const hurt = civilians.filter((u) => u.down && !u.safe);
-  out.freed = civilians.filter((u) => u.safe || (won && !u.down)).length;
+  // Whoever got out is safe; win, and so is everyone the crew was still holding. A guard who got out and came back
+  // to help (an ally) was safe the moment they got clear: whatever happened to them after that was their own call.
+  const civilians = b.units.filter((u) => u.kind === 'civilian' || u.ally);
+  const hurt = civilians.filter((u) => u.down && !u.safe && !u.ally);
+  out.freed = civilians.filter((u) => u.safe || u.ally || (won && !u.down)).length;
   out.harmed = hurt.filter((u) => u.harmedBy === 0).length;
   out.harmedByOthers = hurt.length - out.harmed;
   const delta = Math.round(s.threat.reward * (FREED_SHARE * out.freed - HARMED_SHARE * out.harmed));
