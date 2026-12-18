@@ -1813,7 +1813,8 @@ function fling(b: Battle, u: Unit, v: Unit, ev: BattleEvent[]): void {
   applyDamage(b, u, hurt, ev);
 }
 
-function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extra: Partial<Extract<BattleEvent, { t: 'damage' }>> = {}): void {
+/** Returns how much of `amount` landed: all of it, less whatever went past what `u` had left to lose. */
+function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extra: Partial<Extract<BattleEvent, { t: 'damage' }>> = {}): number {
   const shield = hasStatus(u, 'shield');
   let absorbed = 0;
   if (shield) {
@@ -1822,6 +1823,7 @@ function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extr
     amount -= absorbed;
     if (shield.value <= 0) u.statuses = u.statuses.filter((s) => s !== shield);
   }
+  const through = amount;
   // A hit mostly shoots a vehicle up, rather than wrecking it.
   const was = running(u);
   if (u.kind === 'vehicle' && amount > 0) {
@@ -1829,6 +1831,8 @@ function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extr
     u.wear = Math.min(WEAR_MAX, (u.wear ?? 0) + hit.wear);
     amount = hit.structure;
   }
+  const left = Math.max(0, u.health) * unitStats(u).maxHp;
+  const landed = absorbed + (amount > left ? (through * left) / amount : through);
   u.health -= amount / unitStats(u).maxHp;
   ev.push({ t: 'damage', id: u.id, amount, health: Math.max(0, u.health), absorbed: absorbed || undefined, ...extra });
   if (u.health <= 1e-9) knockDown(b, u, ev);
@@ -1838,6 +1842,7 @@ function applyDamage(b: Battle, u: Unit, amount: number, ev: BattleEvent[], extr
     ev.push({ t: 'status', id: u.id, text: strings.statuses.runningAt(pct), color: '#ffb27f' });
     log(b, ev, strings.battle.slowed(theVehicle(u), pct), u.id);
   }
+  return landed;
 }
 
 function addStatus(u: Unit, s: Status): void {
@@ -1906,9 +1911,9 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   if (proc && el === '天') dmg *= 1.5;
   const note = soaked ? coverNote(soaked) : '';
   if (!splash) log(b, ev, strings.battle.hits(att.name, ambush, crit, tgt.name, a.label, formatNum(dmg), note), att.id, tgt.id);
-  applyDamage(b, tgt, dmg, ev, { crit, ambush, element: el, proc, cover: note ? soaked!.took : undefined });
+  const landed = applyDamage(b, tgt, dmg, ev, { crit, ambush, element: el, proc, cover: note ? soaked!.took : undefined });
 
-  if (proc && el) applyElement(b, att, tgt, a, dmg, ev);
+  if (proc && el) applyElement(b, att, tgt, a, dmg, landed, ev);
 
   if (!splash && a.kind !== 'aoe') {
     const r = S.craterRadius(a.rating);
@@ -1973,7 +1978,8 @@ function hitWall(b: Battle, u: Unit, a: ActionDef, x: number, y: number, ev: Bat
   structural(b, ev, { x: x + 0.5, y: y + 0.5, r, square: false, dmg });
 }
 
-function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number, ev: BattleEvent[]): void {
+/** `landed` is how much of `dmg` the target actually had left to take: Drain only gets a share of that. */
+function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number, landed: number, ev: BattleEvent[]): void {
   const el = a.element!;
   const info = ELEMENT_INFO[el];
   const say = (u: Unit, text: string) => ev.push({ t: 'status', id: u.id, text, color: info.color });
@@ -2003,7 +2009,8 @@ function applyElement(b: Battle, att: Unit, tgt: Unit, a: ActionDef, dmg: number
       if (!tgt.down) knockBack(b, tgt, tgt.x - att.x, tgt.y - att.y, S.knockbackDist(a.rating), S.damageFor(a.rating), info.color, ev);
       break;
     case 'drain': {
-      const heal = dmg * 0.3;
+      // A share of what the hit actually took out of them: overkill drains nothing.
+      const heal = landed * 0.3;
       const sa = unitStats(att);
       att.health = Math.min(1, att.health + heal / sa.maxHp);
       ev.push({ t: 'heal', id: att.id, amount: heal, health: att.health });
