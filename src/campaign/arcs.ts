@@ -774,7 +774,7 @@ function makeDistinguishedSighting(
     act?: string;
   },
 ): ThreatSighting {
-  const { crime, at, civilians } = planCrime(c.worldSeed, rng, opts.at, opts.act);
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, opts.at, opts.act, opts.members);
   const reward = Math.round(threatReward(rng, opts.tier, 3) * (opts.rewardMult ?? 1.25));
   const threat: Threat = {
     name: opts.name,

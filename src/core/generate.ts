@@ -267,16 +267,17 @@ export function generateHuman(rng: Rng): { hero: Hero; kit: Power[] } {
  * building, out on the street, on the waterfront, or out on the airport's apron: at the gates, round the hangars, or
  * either.
  */
-export type Venue = 'tower' | 'house' | 'building' | 'open' | 'shore' | 'apron' | 'gates' | 'hangars';
+export type Venue = 'tower' | 'house' | 'building' | 'warehouse' | 'hospital' | 'open' | 'road' | 'shore' | 'apron' | 'gates' | 'hangars';
 
 /** The venues out at the airport. */
 export const AIRSIDE: ReadonlySet<Venue> = new Set<Venue>(['apron', 'gates', 'hangars']);
 /** The venues out in the open air, rather than inside a building. */
-export const OUTDOORS: ReadonlySet<Venue> = new Set<Venue>(['open', 'shore', ...AIRSIDE]);
+export const OUTDOORS: ReadonlySet<Venue> = new Set<Venue>(['open', 'road', 'shore', ...AIRSIDE]);
 
 export type CrimeId =
   | 'bank' | 'jeweller' | 'councillor' | 'evidence' | 'nightclub' | 'workshop' | 'shakedown' | 'family' | 'ferry' | 'docks'
-  | 'armoured-car' | 'rampage' | 'turf-war' | 'truffle' | 'smuggling' | 'parts' | 'freight' | 'meat' | 'travel';
+  | 'armoured-car' | 'rampage' | 'turf-war' | 'tissue' | 'research' | 'hacking' | 'petty' | 'checkpoint' | 'arms' | 'truffle'
+  | 'smuggling' | 'parts' | 'freight' | 'meat' | 'travel';
 
 export interface Crime {
   id: CrimeId;
@@ -297,9 +298,16 @@ export interface Crime {
   weight?: number;
   /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
   rivals?: boolean;
+  /** Only a crew led by a superhuman at least this strong goes for it: a big job. */
+  minTier?: number;
+  /** Only a crew with a superhuman who has one of these powers (training and kit don't count) goes for it. */
+  needs?: PowerClass[];
 }
 
 const crime = (id: CrimeId, c: Omit<Crime, 'id' | 'text' | 'place' | 'civilians'>): Crime => ({ id, ...strings.crimes[id], ...c });
+
+/** How strong a crew's lead has to be to take on a job at the airport. */
+export const AIRPORT_TIER = 6;
 
 export const CRIMES: Crime[] = [
   crime('bank', { venue: 'tower', count: [3, 6], held: true }),
@@ -307,22 +315,39 @@ export const CRIMES: Crime[] = [
   crime('councillor', { venue: 'tower', count: [2, 4], held: true }),
   crime('evidence', { venue: 'tower', count: [2, 4], held: true }),
   crime('nightclub', { venue: 'tower', count: [4, 7], held: true }),
-  crime('workshop', { venue: 'building', count: [1, 3], held: true }),
+  crime('workshop', { venue: 'building', count: [1, 3], held: true, needs: ['Tinker'] }),
   crime('shakedown', { venue: 'house', count: [1, 3], held: true }),
   crime('family', { venue: 'house', count: [2, 4], held: true }),
   crime('ferry', { venue: 'shore', count: [3, 6], held: true }),
   crime('docks', { venue: 'shore', count: [1, 3], held: false }),
   crime('armoured-car', { venue: 'open', count: [2, 2], held: true, vehicle: 'armoured-car' }),
-  crime('rampage', { venue: 'open', count: [2, 5], held: false }),
+  // It takes a superhuman who can do some damage to rampage through the streets.
+  crime('rampage', { venue: 'open', count: [2, 5], held: false, needs: ['Brute', 'Blaster', 'Shaker', 'Breaker', 'Changer'] }),
   crime('turf-war', { venue: 'open', count: [0, 2], held: false, rivals: true }),
+  // Jobs for someone who'd know what to do with what they took, or how to get past the locks.
+  crime('tissue', { venue: 'hospital', count: [2, 5], held: true, needs: ['Tinker'] }),
+  crime('research', { venue: 'tower', count: [2, 4], held: true, needs: ['Thinker', 'Tinker'] }),
+  crime('hacking', { venue: 'tower', count: [1, 3], held: true, needs: ['Thinker', 'Tinker'] }),
+  crime('petty', { venue: 'open', count: [1, 3], held: false }),
+  crime('checkpoint', { venue: 'road', count: [2, 5], held: true }),
+  crime('arms', { venue: 'warehouse', count: [1, 2], held: true }),
   crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
-  // There's only the one airport, so crews come out to it from all over the region: it gets AIRPORT_SHARE of the jobs.
-  crime('smuggling', { venue: 'apron', count: [1, 3], held: false }),
-  crime('parts', { venue: 'hangars', count: [1, 3], held: false }),
-  crime('freight', { venue: 'apron', count: [1, 3], held: true }),
-  crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01 }),
-  crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01 }),
+  // There's only the one airport, so crews come out to it from all over the region: it gets AIRPORT_SHARE of the jobs
+  // of the crews big enough to take it on (AIRPORT_TIER).
+  crime('smuggling', { venue: 'apron', count: [1, 3], held: false, minTier: AIRPORT_TIER }),
+  crime('parts', { venue: 'hangars', count: [1, 3], held: false, minTier: AIRPORT_TIER }),
+  crime('freight', { venue: 'apron', count: [1, 3], held: true, minTier: AIRPORT_TIER }),
+  crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01, minTier: AIRPORT_TIER }),
+  crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01, minTier: AIRPORT_TIER }),
 ];
+
+/** Could `crew` pull `k`? Strong enough, and with the right kind of superhuman for it. */
+export function canPull(k: Crime, crew: readonly Hero[]): boolean {
+  const capes = crew.filter((h) => !h.mook);
+  if (k.minTier && !capes.some((h) => heroTier(h) >= k.minTier!)) return false;
+  if (k.needs && !capes.some((h) => h.powers.some((p) => !p.mundane && k.needs!.includes(p.cls)))) return false;
+  return true;
+}
 
 /** The share of the jobs crews pull alone that are out at the airport, split between its crimes by their weights. */
 export const AIRPORT_SHARE = 0.03;
@@ -330,16 +355,24 @@ export const AIRPORT_SHARE = 0.03;
 export const AIRPORT_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && AIRSIDE.has(k.venue));
 export const TOWN_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !AIRSIDE.has(k.venue));
 
-/** How likely each crime one crew can pull alone is, all told: the airport's share split by weight, then the rest. */
-export const CRIME_ODDS: readonly (readonly [Crime, number])[] = (() => {
+/**
+ * How likely each crime one crew can pull alone is, all told: the airport's share split by weight, then the rest. With
+ * `crew`, only what they could pull (canPull); a crew that can't take on the airport does the rest all the more.
+ */
+export function crimeOdds(crew?: readonly Hero[]): (readonly [Crime, number])[] {
+  const can = (k: Crime) => !crew || canPull(k, crew);
+  const air = AIRPORT_CRIMES.filter(can);
+  const town = TOWN_CRIMES.filter(can);
   const total = (pool: readonly Crime[]) => pool.reduce((s, k) => s + (k.weight ?? 1), 0);
-  const air = total(AIRPORT_CRIMES);
-  const town = total(TOWN_CRIMES);
+  const share = air.length ? AIRPORT_SHARE : 0;
   return [
-    ...AIRPORT_CRIMES.map((k) => [k, (AIRPORT_SHARE * (k.weight ?? 1)) / air] as const),
-    ...TOWN_CRIMES.map((k) => [k, ((1 - AIRPORT_SHARE) * (k.weight ?? 1)) / town] as const),
+    ...air.map((k) => [k, (share * (k.weight ?? 1)) / total(air)] as const),
+    ...town.map((k) => [k, ((1 - share) * (k.weight ?? 1)) / total(town)] as const),
   ];
-})();
+}
+
+/** The odds of each crime for a crew nobody knows anything about. */
+export const CRIME_ODDS: readonly (readonly [Crime, number])[] = crimeOdds();
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
 export function gangName(rng: Rng, element?: Element): string {
@@ -348,7 +381,8 @@ export function gangName(rng: Rng, element?: Element): string {
   return gangs.name(first, rng.pick(gangs.second));
 }
 
-export const crimeReport = (rng: Rng): string => rng.weighted(CRIME_ODDS.map(([k, p]) => [k.text, p] as const));
+/** What the news says a crew is up to: with `crew`, only what they could pull. */
+export const crimeReport = (rng: Rng, crew?: readonly Hero[]): string => rng.weighted(crimeOdds(crew).map(([k, p]) => [k.text, p] as const));
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>
@@ -391,7 +425,7 @@ export function generateThreat(rng: Rng, tier: number): Threat {
     tier,
     members,
     reward: threatReward(rng, tier),
-    desc: crews.reported(crimeReport(rng)),
+    desc: crews.reported(crimeReport(rng, members)),
   };
 }
 

@@ -7,7 +7,7 @@ import { placeName } from '../src/campaign/places';
 import { battleScene, crimeOrder, planCrime } from '../src/campaign/scenes';
 import type { ThreatSighting } from '../src/campaign/state';
 import { NEUTRAL } from '../src/battle/types';
-import { AIRPORT_SHARE, AIRSIDE, CRIMES } from '../src/core/generate';
+import { AIRPORT_SHARE, AIRPORT_TIER, AIRSIDE, CRIMES } from '../src/core/generate';
 import { makeRng } from '../src/core/rng';
 import {
   AIRPORT_L, AIRPORT_W, Ground, HANGAR_A0, HANGAR_A1, HANGAR_C0, PlanePart, RWY_A0, RWY_A1, RWY_C, STANDS, STAND_A0,
@@ -347,14 +347,19 @@ describe('the airport', () => {
       expect(first.get(id) ?? 0).toBeGreaterThan(10);
       expect((first.get(id) ?? 0) / airport).toBeLessThan(0.01);
     }
-    // And they do happen there, from a crew working in town.
+    // And they do happen there, from a crew working in town, if it's big enough to take the airport on.
     const seed = SEEDS[0];
     const rng = makeRng(3);
-    let there = 0;
     const N = 10_000;
-    for (let i = 0; i < N; i++) if (AIRSIDE.has(planCrime(seed, rng, { x: 2_000, y: -1_500 }).crime.venue)) there++;
-    expect(there / N).toBeGreaterThan(AIRPORT_SHARE * 0.75);
-    expect(there / N).toBeLessThan(AIRPORT_SHARE * 1.25);
+    const share = (crew: Hero[]) => {
+      let there = 0;
+      for (let i = 0; i < N; i++) if (AIRSIDE.has(planCrime(seed, rng, { x: 2_000, y: -1_500 }, undefined, crew).crime.venue)) there++;
+      return there / N;
+    };
+    const big = share([H('Titan', P('Brute', AIRPORT_TIER))]);
+    expect(big).toBeGreaterThan(AIRPORT_SHARE * 0.75);
+    expect(big).toBeLessThan(AIRPORT_SHARE * 1.25);
+    expect(share([H('Bruiser', P('Brute', AIRPORT_TIER - 1))])).toBe(0);
     // The fight is out on the apron, with a customs officer caught up in it who runs for it rather than being held.
     const p = planCrime(seed, makeRng(9), { x: 0, y: 0 }, 'smuggling');
     const s = { id: 'smug', kind: 'threat', x: p.at.x, y: p.at.y, act: 'smuggling', crime: p.crime.text, civilians: 2 } as unknown as ThreatSighting;

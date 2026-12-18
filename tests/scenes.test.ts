@@ -5,7 +5,7 @@ import {
   targetError, unitStats, updateSightings, wouldTopple, yours,
 } from '../src/battle/rules';
 import { NEUTRAL, type Battle, type Unit } from '../src/battle/types';
-import { CRIMES, TOWN_CRIMES, generateMook, generatePower, type Hero } from '../src/core/generate';
+import { AIRPORT_TIER, AIRSIDE, CRIMES, TOWN_CRIMES, canPull, crimeReport, generateMook, generatePower, type Hero } from '../src/core/generate';
 import type { Element } from '../src/core/elements';
 import type { PowerClass } from '../src/core/powers';
 import { makeRng } from '../src/core/rng';
@@ -13,7 +13,7 @@ import { buildingWeight, resolveBattle } from '../src/campaign/aftermath';
 import { landPoint } from '../src/campaign/places';
 import { battleScene, planCrime } from '../src/campaign/scenes';
 import { advanceDay, newCampaign, populateCity, starterChoices, type Campaign, type ThreatSighting } from '../src/campaign/state';
-import { buildingAt, buildingsInRect, isWater, roomAt } from '../src/world/city';
+import { BLOCK, buildingAt, buildingsInRect, hospitalSpot, hospitals, hqBlock, hqSpot, isWater, onStreet, roomAt } from '../src/world/city';
 
 function campaign(seed: number): Campaign {
   const c = newCampaign(seed);
@@ -63,7 +63,11 @@ describe('crime scenes', () => {
         if (crime.venue === 'tower') expect(bd?.house).toBe(false);
         else if (crime.venue === 'house') expect(bd?.house).toBe(true);
         else if (crime.venue === 'building') expect(bd).not.toBeNull();
+        else if (crime.venue === 'hospital' || crime.venue === 'warehouse') expect(bd?.kind).toBe(crime.venue);
         else expect(bd).toBeNull();
+        if (crime.venue === 'road') expect(onStreet(s.x, s.y, c.worldSeed)).toBe(true);
+        // Whoever's pulling it could: missions are staged on purpose, whoever's there.
+        if (!s.missionKind) expect(canPull(crime, s.threat.members)).toBe(true);
         if (crime.venue === 'shore') {
           const wet = [2, 4, 6, 8].some((r) => Array.from({ length: 16 }, (_, k) => k).some((k) => isWater(s.x + r * Math.cos(k / 2.5), s.y + r * Math.sin(k / 2.5), c.worldSeed)));
           expect(wet).toBe(true);
@@ -75,6 +79,100 @@ describe('crime scenes', () => {
     }
     expect(venues.has('tower') || venues.has('house') || venues.has('building')).toBe(true);
     expect(venues.has('open') || venues.has('shore')).toBe(true);
+  });
+
+  it('tissue samples go missing from hospitals, research and security systems from offices, arms change hands in warehouses', () => {
+    const c = campaign(21);
+    const seed = c.worldSeed;
+    const plan = (id: string, near: { x: number; y: number }) => planCrime(seed, makeRng(4), near, id);
+    // Crews come a long way for a hospital: there are only a handful.
+    const h = hospitalSpot(hospitals(seed)[0]);
+    const tissue = plan('tissue', { x: h.x + 2_500, y: h.y });
+    expect(buildingAt(tissue.at.x, tissue.at.y, seed)?.kind).toBe('hospital');
+    for (const id of ['research', 'hacking']) {
+      const bd = buildingAt(plan(id, h).at.x, plan(id, h).at.y, seed);
+      expect(bd?.house).toBe(false);
+      expect(['hospital', 'terminal', 'hangar', 'control', 'hq']).not.toContain(bd!.kind);
+    }
+    // A warehouse a few blocks off is where the deal goes down.
+    const wh = buildingsInRect(h.x - 3_000, h.y - 3_000, h.x + 3_000, h.y + 3_000, seed).find((b) => b.kind === 'warehouse')!;
+    expect(wh).toBeDefined();
+    const arms = plan('arms', { x: wh.x0 - 300, y: wh.y0 });
+    expect(buildingAt(arms.at.x, arms.at.y, seed)?.kind).toBe('warehouse');
+    // Checkpoints go on a road; muggings anywhere out in the street.
+    const checkpoint = plan('checkpoint', { x: h.x + 1_000, y: h.y + 1_000 });
+    expect(buildingAt(checkpoint.at.x, checkpoint.at.y, seed)).toBeNull();
+    expect(onStreet(checkpoint.at.x, checkpoint.at.y, seed)).toBe(true);
+    const petty = plan('petty', h);
+    expect(buildingAt(petty.at.x, petty.at.y, seed)).toBeNull();
+    expect(petty.crime.held).toBe(false);
+    // Nobody robs a bank in your HQ, even one right on the doorstep.
+    const hq = hqBlock(seed);
+    const bank = plan('bank', hqSpot(seed)).at;
+    expect([Math.floor(bank.x / BLOCK), Math.floor(bank.y / BLOCK)]).not.toEqual([hq.bx, hq.by]);
+
+    // The tissue-sample job: the crew's inside the hospital with the staff they're holding.
+    const s = bankJob(c, 4);
+    Object.assign(s, { x: tissue.at.x, y: tissue.at.y, act: 'tissue', crime: tissue.crime.text, civilians: 4 });
+    const b = heist(c, s);
+    expect(b.scene?.building?.kind).toBe('hospital');
+    expect(b.scene?.label).toBe('the hospital');
+    expect(b.log[0]).toContain('stealing tissue samples (4 hostages)');
+    for (const u of team(b, 1)) expect(b.city.inside(u.x, u.y)?.kind).toBe('hospital');
+    const civilians = team(b, NEUTRAL);
+    expect(civilians[0].name).toBe('Pathologist');
+    for (const u of civilians) expect(guarded(b, u)).toBe(true);
+  });
+
+  it('crews only go for the jobs they could pull', () => {
+    const c = campaign(21);
+    const seed = c.worldSeed;
+    const h = hospitalSpot(hospitals(seed)[0]);
+    const near = { x: h.x + 600, y: h.y - 400 };
+    const rng = makeRng(8);
+    const jobs = (crew: Hero[], n = 1_500) => {
+      const ids = new Set<string>();
+      for (let i = 0; i < n; i++) ids.add(planCrime(seed, rng, near, undefined, crew).crime.id);
+      return ids;
+    };
+    const airport = (ids: Set<string>) => [...ids].some((id) => AIRSIDE.has(CRIMES.find((k) => k.id === id)!.venue));
+    const goons = () => [generateMook(rng), generateMook(rng)];
+
+    // A street-level bruiser: muscle, but no brains for hacking or research and nowhere near big enough for the airport.
+    const bruiser = jobs([person('Bruiser', [['Brute', 3, '山']]), ...goons()]);
+    for (const id of ['hacking', 'research', 'workshop', 'tissue']) expect(bruiser.has(id)).toBe(false);
+    expect(airport(bruiser)).toBe(false);
+    expect(bruiser.has('rampage')).toBe(true);
+    expect(bruiser.has('bank')).toBe(true);
+    // Someone quick and quiet doesn't go on a rampage.
+    expect(jobs([person('Dash', [['Mover', 4, '風'], ['Stranger', 3, '地']])]).has('rampage')).toBe(false);
+    // A Thinker can get past security and knows what research is worth, but not what to do with a workshop.
+    const cipher = jobs([person('Cipher', [['Thinker', 4, '天']]), ...goons()]);
+    expect(cipher.has('hacking')).toBe(true);
+    expect(cipher.has('research')).toBe(true);
+    expect(cipher.has('workshop')).toBe(false);
+    expect(cipher.has('tissue')).toBe(false);
+    // A Tinker wants the lot.
+    const gizmo = jobs([person('Gizmo', [['Tinker', 4, '火']])]);
+    for (const id of ['hacking', 'research', 'workshop', 'tissue']) expect(gizmo.has(id)).toBe(true);
+    // The airport is for the big players only: a lead of tier 6 or more.
+    expect(AIRPORT_TIER).toBe(6);
+    expect(airport(jobs([person('Almost', [['Brute', 5, '山']]), ...goons()], 2_000))).toBe(false);
+    expect(airport(jobs([person('Titan', [['Brute', 6, '山']])], 2_000))).toBe(true);
+
+    // Training and kit don't count: an unpowered hacker is still unpowered.
+    const crimes = (id: string) => CRIMES.find((k) => k.id === id)!;
+    const nerd: Hero = { id: 'nerd', name: 'Nerd', bio: '', mook: true, powers: [{ id: 'nt', cls: 'Thinker', rating: 4, element: '天', desc: '', mundane: true }] };
+    expect(canPull(crimes('hacking'), [nerd])).toBe(false);
+    const goggled = person('Goggles', [['Brute', 4, '山']]);
+    goggled.powers.push({ id: 'gg', cls: 'Thinker', rating: 2, element: '天', desc: '', mundane: true, gear: 'Thermal goggles' });
+    expect(canPull(crimes('hacking'), [goggled])).toBe(false);
+    // The news only says they're up to what they could be up to.
+    const r = makeRng(3);
+    const crew = [person('Bruiser', [['Brute', 3, '山']])];
+    const could = new Set(CRIMES.filter((k) => canPull(k, crew)).map((k) => k.text));
+    expect(could.has('hacking security systems')).toBe(false);
+    for (let i = 0; i < 2_000; i++) expect(could.has(crimeReport(r, crew))).toBe(true);
   });
 
   it('truffle thefts turn up about 1% as often as any other job, inside a restaurant', () => {
