@@ -140,6 +140,19 @@ export class Playback {
     this.view.finishFlight();
   }
 
+  /** Re-sync playback counters and clear transient animations after rolling back the battle state. */
+  reset(): void {
+    this.display = null;
+    this.skipping = false;
+    this.craterCount = this.b.craters.length;
+    this.craterBorn.clear();
+    this.structShown = this.b.city.hits.length;
+    this.fieldsShown = this.b.city.fields.length;
+    this.fieldBorn.clear();
+    this.visCache = { v: -1, map: new Map() };
+    this.blipCache = { v: -1, list: [] };
+  }
+
   /** Can the player see this unit right now? Cached until the battle state changes. */
   private visible(u: Unit): boolean {
     if (this.visCache.v !== this.b.version) this.visCache = { v: this.b.version, map: new Map() };

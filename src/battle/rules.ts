@@ -15,7 +15,7 @@ import {
 } from './nav';
 import { CityState, covers as hitCovers, touchesRect, type StructHit } from './structures';
 import {
-  NEUTRAL, type ActionDef, type ActionKind, type Battle, type BattleEvent, type Crater, type P, type Side, type Status, type Target, type Team, type Unit,
+  NEUTRAL, type ActionDef, type ActionKind, type Battle, type BattleEvent, type Crater, type P, type Side, type Sighting, type Status, type Target, type Team, type Unit,
 } from './types';
 
 // ------------------------------------------------------------------ powers & stats
@@ -850,6 +850,8 @@ export type Awareness = 'none' | 'heard' | 'seen';
 export const SHOUT_RANGE = 20;
 /** Miss chance for single-target non-Heaven attacks against a target you only hear. */
 export const BLIND_MISS = 0.6;
+/** Maximum combined blind-fire miss and dodge chance (vehicle speed evasion is separate). */
+export const MAX_DODGE = 0.6;
 
 /** Does `o` have a direct visual line of sight on `t` from `from` (no walls, partitions, doorways, cover or mist)? */
 export function hasVisual(b: Battle, o: Unit, t: Unit, from: P = o): boolean {
@@ -1151,13 +1153,17 @@ const LOOK_IN = 100;
 const LOOKS = 48;
 
 /** By city, the holes knocked in each building's walls, doorways and partitions, and the damage on it when they were found. */
-const breachCache = new WeakMap<CityState, Map<string, { dmg: number; holes: P[] }>>();
+const breachCache = new WeakMap<CityState, { rev: number; map: Map<string, { dmg: number; holes: P[] }> }>();
 
 function holesIn(city: CityState, bd: Building): P[] {
   const dmg = city.hits.length ? city.damageOn(bd) : 0;
   if (!dmg) return [];
-  let cache = breachCache.get(city);
-  if (!cache) breachCache.set(city, (cache = new Map()));
+  let entry = breachCache.get(city);
+  if (!entry || entry.rev !== city.rev) {
+    entry = { rev: city.rev, map: new Map() };
+    breachCache.set(city, entry);
+  }
+  const cache = entry.map;
   const c = cache.get(bd.id);
   if (c && c.dmg === dmg) return c.holes;
   const holes: P[] = [];
@@ -1856,7 +1862,7 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   const st = unitStats(tgt);
   const el = a.element;
   const splash = opts.splash ?? false;
-  let dodge = clamp(st.dodge - 0.03 * sa.best.Thinker, 0, 0.6);
+  let dodge = clamp(st.dodge - 0.03 * sa.best.Thinker, 0, MAX_DODGE);
   if (a.kind === 'aoe') dodge *= 0.5;
   // The closer in, the sooner the shot gets there.
   const frac = a.kind === 'ranged' ? reachDist(att, tgt) / a.range : 0.5;
@@ -1866,6 +1872,9 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
   const evade = el === '天' || splash ? 0 : evasion(tgt, a.kind, sa.best.Thinker, frac);
   // Firing blind at someone you only hear (no visual or Thinker link) misses most of the time; Heaven still never misses.
   const blind = el === '天' || splash || a.kind === 'aoe' || awarenessOf(b, att, tgt) === 'seen' ? 0 : BLIND_MISS;
+  // Blind-fire miss and dodging never stack past MAX_DODGE.
+  const miss = Math.min(Math.max(MAX_DODGE, blind), 1 - (1 - blind) * (1 - dodge));
+  const remDodge = blind < 1 ? Math.max(0, (miss - blind) / (1 - blind)) : 0;
   // A blow or a shot goes through whatever's in the way first, hit or miss; an area attack bursts where it lands.
   const through = !splash && a.kind !== 'aoe';
   const base = S.damageFor(a.rating) * (opts.mult ?? a.mult ?? 1);
@@ -1875,7 +1884,7 @@ function strike(b: Battle, att: Unit, tgt: Unit, a: ActionDef, ev: BattleEvent[]
     log(b, ev, strings.battle.missesBlind(att.name, a.label, tgt.kind === 'vehicle' ? theVehicle(tgt) : tgt.name, note), att.id, tgt.id);
     return;
   }
-  if (rng.chance(evade ? 1 - (1 - dodge) * (1 - evade) : dodge)) {
+  if (rng.chance(evade ? 1 - (1 - remDodge) * (1 - evade) : remDodge)) {
     const note = through ? coverNote(throughCover(b, att, tgt, base, ev)) : '';
     ev.push({ t: 'damage', id: tgt.id, amount: 0, health: tgt.health, dodged: true });
     if (evade) log(b, ev, strings.battle.misses(att.name, a.label, theVehicle(tgt), kmh(speedOf(tgt)), note), att.id, tgt.id);
@@ -2848,3 +2857,98 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
 
 export const classSymbol = (u: Unit): string =>
   u.kind === 'vehicle' ? vehicleKind(u).icon : u.kind === 'turret' ? '⌖' : u.kind === 'civilian' ? '☺' : CLASS_INFO[primaryPower(u).cls].symbol;
+
+// ------------------------------------------------------------------ snapshots (undo)
+
+/** A point-in-time snapshot of a battle's mutable state, for undoing orders within a turn. */
+export interface BattleSnapshot {
+  rng: number;
+  units: Unit[];
+  turn: number;
+  active: Team;
+  cratersLen: number;
+  logLen: number;
+  winner: Team | null;
+  lastSeen: [Map<string, Sighting>, Map<string, Sighting>];
+  located: [Map<string, Set<string>>, Map<string, Set<string>>];
+  mapped: [Set<string>, Set<string>];
+  rooms: [Map<string, Set<number>>, Map<string, Set<number>>];
+  nextId: number;
+  hitsLen: number;
+  fieldsLen: number;
+  fieldsEnded: boolean[];
+  toppled: number;
+  razedLens: [number, number];
+  sceneAlerted?: boolean;
+}
+
+function cloneUnit(u: Unit): Unit {
+  return {
+    ...u,
+    powers: [...u.powers],
+    statuses: u.statuses.map((s) => ({ ...s })),
+    known: new Set(u.known),
+  };
+}
+
+function cloneSightings(m: Map<string, Sighting>): Map<string, Sighting> {
+  const out = new Map<string, Sighting>();
+  for (const [k, v] of m) out.set(k, { ...v });
+  return out;
+}
+
+function cloneSetMap<V>(m: Map<string, Set<V>>): Map<string, Set<V>> {
+  const out = new Map<string, Set<V>>();
+  for (const [k, v] of m) out.set(k, new Set(v));
+  return out;
+}
+
+/** Capture a lossless snapshot of `b` before a player order. */
+export function snapshotBattle(b: Battle): BattleSnapshot {
+  return {
+    rng: b.rng.state(),
+    units: b.units.map(cloneUnit),
+    turn: b.turn,
+    active: b.active,
+    cratersLen: b.craters.length,
+    logLen: b.log.length,
+    winner: b.winner,
+    lastSeen: [cloneSightings(b.lastSeen[0]), cloneSightings(b.lastSeen[1])],
+    located: [cloneSetMap(b.located[0]), cloneSetMap(b.located[1])],
+    mapped: [new Set(b.mapped[0]), new Set(b.mapped[1])],
+    rooms: [cloneSetMap(b.rooms[0]), cloneSetMap(b.rooms[1])],
+    nextId: b.nextId,
+    hitsLen: b.city.hits.length,
+    fieldsLen: b.city.fields.length,
+    fieldsEnded: b.city.fields.map((f) => !!f.ended),
+    toppled: b.toppled,
+    razedLens: [b.razed[0].length, b.razed[1].length],
+    sceneAlerted: b.scene?.alerted,
+  };
+}
+
+/**
+ * Restore `b` in place to an earlier snapshot, preserving the `Battle` and `CityState` object identities while
+ * bumping `b.version` monotonically so every derived cache invalidates.
+ */
+export function restoreBattle(b: Battle, snap: BattleSnapshot): void {
+  b.rng.restore(snap.rng);
+  b.units = snap.units.map(cloneUnit);
+  b.turn = snap.turn;
+  b.active = snap.active;
+  b.craters.length = snap.cratersLen;
+  b.log.length = snap.logLen;
+  b.winner = snap.winner;
+  b.lastSeen = [cloneSightings(snap.lastSeen[0]), cloneSightings(snap.lastSeen[1])];
+  b.located = [cloneSetMap(snap.located[0]), cloneSetMap(snap.located[1])];
+  b.mapped = [new Set(snap.mapped[0]), new Set(snap.mapped[1])];
+  b.rooms = [cloneSetMap(snap.rooms[0]), cloneSetMap(snap.rooms[1])];
+  b.nextId = snap.nextId;
+  b.city.rollback(snap.hitsLen, snap.fieldsLen, snap.fieldsEnded);
+  b.toppled = snap.toppled;
+  b.razed[0].length = snap.razedLens[0];
+  b.razed[1].length = snap.razedLens[1];
+  if (b.scene && snap.sceneAlerted !== undefined) b.scene.alerted = snap.sceneAlerted;
+  b.actor = undefined;
+  b.version++;
+}

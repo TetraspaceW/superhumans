@@ -93,6 +93,8 @@ export class CityState {
   readonly fields: Field[] = [];
   /** The fields still shaping the ground. */
   ground: Field[] = [];
+  /** Bumped whenever hits or fields are rolled back, so caches keyed on hit/field counts invalidate. */
+  rev = 0;
   private buckets = new Map<number, StructHit[]>();
   private big: StructHit[] = [];
   private water = new Map<number, Uint8Array>();
@@ -163,6 +165,48 @@ export class CityState {
   endField(f: Field): void {
     f.ended = true;
     this.ground = this.ground.filter((g) => g !== f);
+  }
+
+  /** Roll back structural hits and fields added after a snapshot, invalidating derived damage caches. */
+  rollback(hitsLen: number, fieldsLen: number, fieldsEnded: readonly boolean[]): void {
+    let changed = false;
+    if (this.hits.length > hitsLen) {
+      changed = true;
+      for (let i = hitsLen; i < this.hits.length; i++) {
+        const h = this.hits[i];
+        if (h.r > BIG) continue;
+        for (let bx = Math.floor((h.x - h.r) / BUCKET); bx <= Math.floor((h.x + h.r) / BUCKET); bx++) {
+          for (let by = Math.floor((h.y - h.r) / BUCKET); by <= Math.floor((h.y + h.r) / BUCKET); by++) {
+            const k = bx * 100_003 + by;
+            const list = this.buckets.get(k);
+            if (!list) continue;
+            while (list.length && list[list.length - 1].i! >= hitsLen) list.pop();
+            if (!list.length) this.buckets.delete(k);
+          }
+        }
+      }
+      while (this.big.length && this.big[this.big.length - 1].i! >= hitsLen) this.big.pop();
+      this.hits.length = hitsLen;
+      this.collapseCache.clear();
+    }
+    if (this.fields.length > fieldsLen) {
+      changed = true;
+      this.fields.length = fieldsLen;
+    }
+    let endedChanged = false;
+    for (let i = 0; i < this.fields.length; i++) {
+      const want = !!fieldsEnded[i];
+      const has = !!this.fields[i].ended;
+      if (want !== has) {
+        endedChanged = true;
+        if (want) this.fields[i].ended = true;
+        else delete this.fields[i].ended;
+      }
+    }
+    if (changed || endedChanged) {
+      this.ground = this.fields.filter((f) => !f.ended);
+      this.rev++;
+    }
   }
 
   /** Total structural damage delivered to a building. */

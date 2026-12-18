@@ -3,7 +3,7 @@ import * as S from '../core/scale';
 import { FIELD_INFO, FIELD_OF } from './fields';
 import { findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type PathOpts } from './nav';
 import {
-  BLIND_MISS, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, doAction, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut, hardest,
+  BLIND_MISS, MAX_DODGE, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, doAction, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut, hardest,
   hasVisual, inGlare, linkedToThinker, mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
   reachDist, riders, speedOf, standError, suppressAmount, trumpAffected, turretSpotError, unitById, unitStats, vehicleOf, visibleTo, type Approach, type Blip,
 } from './rules';
@@ -83,13 +83,14 @@ function hitChance(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false
   const el = a.element;
   // The closer in a shot is, the less chance there is of dodging it; and a moving vehicle is hard to hit.
   const frac = a.kind === 'ranged' ? gap(u, t) / a.range : 0.5;
-  let dodge = Math.max(0, Math.min(0.6, defDodge - 0.03 * atkThinker));
+  let dodge = Math.max(0, Math.min(MAX_DODGE, defDodge - 0.03 * atkThinker));
   if (a.kind === 'aoe') dodge *= 0.5;
   if (a.kind === 'ranged') dodge *= dodgeAt(frac);
   if (el === '天' || hasStatus(t, 'stun') || inGlare(b, t.x, t.y)) dodge = 0;
   const evade = el === '天' ? 0 : evasion(t, a.kind, atkThinker, frac);
   const blind = assumeSeen || el === '天' || a.kind === 'aoe' || awarenessOf(b, u, t) === 'seen' ? 0 : BLIND_MISS;
-  return (1 - dodge) * (1 - evade) * (1 - blind);
+  const miss = Math.min(Math.max(MAX_DODGE, blind), 1 - (1 - blind) * (1 - dodge));
+  return (1 - miss) * (1 - evade);
 }
 
 function expectedDamage(b: Battle, u: Unit, t: Unit, a: ActionDef, assumeSeen = false, obs: Unit = u): number {
@@ -930,7 +931,7 @@ interface Menace {
 /** Everyone in sight who could hurt `u` in their coming turn (using only intel legally known to `u`). */
 function menaces(b: Battle, u: Unit): Menace[] {
   const hp = Math.max(1, hpOf(u));
-  const ownDodge = Math.min(0.6, unitStats(u).dodge);
+  const ownDodge = Math.min(MAX_DODGE, unitStats(u).dodge);
   const out: Menace[] = [];
   for (const e of alive(b)) {
     if (!goesAfter(b, e, u) || hasStatus(e, 'stun') || !visibleTo(b, u.team, e)) continue;
