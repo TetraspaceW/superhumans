@@ -165,7 +165,8 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   throws everyone out, hurt, and is gone for good; damage is patched up a quarter a day.
 - **Momentum** (`src/battle/drive.ts`): vehicles keep their speed and heading from one round to the next, and in a
   4 s round they can only speed up, brake and turn so much: a car covers about 32 m in its first round from a
-  standstill, 90 m in the next, then 100; a jet takes five rounds to reach 900 km/h and two kilometres to stop.
+  standstill, 90 m in the next, then 100; a helicopter flares to a stop from full speed within two rounds; a jet takes
+  five rounds to reach 900 km/h and two kilometres to stop.
   Where a vehicle can be when the round ends is simulated: every combination of brake, hold or accelerate and
   steer left, straight or right is followed in half-second steps, limited by its acceleration, braking, grip and
   steering lock, merging those that end up in the same place, heading and speed, and dropping any that hit a
