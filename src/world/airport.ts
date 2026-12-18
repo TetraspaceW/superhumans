@@ -671,6 +671,26 @@ export function planeCover(x: number, y: number, seed: number): boolean {
   return part === PlanePart.Body || part === PlanePart.Fin || part === PlanePart.Glass || part === PlanePart.Engine;
 }
 
+/** World point (a, c) of the site, if it's clear of the aircraft parked there. */
+function clearSpot(s: AirportSite, a: number, c: number): { x: number; y: number }[] {
+  const [x, y] = toWorld(s, a, c, a + 1, c + 1);
+  return planeCover(x + 0.5, y + 0.5, s.seed) ? [] : [{ x, y }];
+}
+
+/** Where a crew might be caught at the gates, in world coordinates: between the airliners at each pair of neighbouring stands. */
+export function gateScenes(s: AirportSite): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (let k = 0; k + 1 < STANDS; k++) out.push(...clearSpot(s, STAND_A0 + (k + 0.5) * STAND_STEP, STAND_STOP - 20));
+  return out;
+}
+
+/** Where a crew might be caught round the hangars, in world coordinates: beside each one's door, clear of whatever's parked outside. */
+export function hangarScenes(s: AirportSite): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (let a = HANGAR_A0; a < HANGAR_A1; a += BLOCK) out.push(...clearSpot(s, a + BLOCK / 2 + 25, HANGAR_C0 - 22));
+  return out;
+}
+
 let builtFor: AirportSite | null = null;
 let built: AirportBuilding[] = [];
 

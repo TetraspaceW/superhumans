@@ -264,13 +264,19 @@ export function generateHuman(rng: Rng): { hero: Hero; kit: Power[] } {
 
 /**
  * Where a job is pulled: inside an office block or a shop downtown, inside a suburban house or shop, inside any
- * building, out on the street, or on the waterfront.
+ * building, out on the street, on the waterfront, or out on the airport's apron: at the gates, round the hangars, or
+ * either.
  */
-export type Venue = 'tower' | 'house' | 'building' | 'open' | 'shore';
+export type Venue = 'tower' | 'house' | 'building' | 'open' | 'shore' | 'apron' | 'gates' | 'hangars';
+
+/** The venues out at the airport. */
+export const AIRSIDE: ReadonlySet<Venue> = new Set<Venue>(['apron', 'gates', 'hangars']);
+/** The venues out in the open air, rather than inside a building. */
+export const OUTDOORS: ReadonlySet<Venue> = new Set<Venue>(['open', 'shore', ...AIRSIDE]);
 
 export type CrimeId =
   | 'bank' | 'jeweller' | 'councillor' | 'evidence' | 'nightclub' | 'workshop' | 'shakedown' | 'family' | 'ferry' | 'docks'
-  | 'armoured-car' | 'rampage' | 'turf-war' | 'truffle';
+  | 'armoured-car' | 'rampage' | 'turf-war' | 'truffle' | 'smuggling' | 'parts' | 'freight' | 'meat' | 'travel';
 
 export interface Crime {
   id: CrimeId;
@@ -310,6 +316,12 @@ export const CRIMES: Crime[] = [
   crime('rampage', { venue: 'open', count: [2, 5], held: false }),
   crime('turf-war', { venue: 'open', count: [0, 2], held: false, rivals: true }),
   crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
+  // There's only the one airport, so crews come out to it from all over the region.
+  crime('smuggling', { venue: 'apron', count: [1, 3], held: false, weight: 0.5 }),
+  crime('parts', { venue: 'hangars', count: [1, 3], held: false }),
+  crime('freight', { venue: 'apron', count: [1, 3], held: true }),
+  crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01 }),
+  crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01 }),
 ];
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */

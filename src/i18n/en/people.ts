@@ -225,4 +225,9 @@ export const crimes: Record<CrimeId, { text: string; place: string; civilians: s
   rampage: { text: 'rampaging through the streets', place: 'the rampage', civilians: ['Bystander', 'Commuter'] },
   'turf-war': { text: 'fighting a turf war', place: 'the turf war', civilians: ['Bystander'] },
   truffle: { text: 'stealing the truffle from a restaurant', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'] },
+  smuggling: { text: 'smuggling supertech', place: 'the apron', civilians: ['Customs officer', 'Baggage handler', 'Baggage handler', 'Ground crew', 'Pilot'] },
+  parts: { text: 'stealing parts', place: 'the hangars', civilians: ['Aircraft engineer', 'Ground crew', 'Ground crew', 'Security guard'] },
+  freight: { text: 'robbing an airfreight shipment', place: 'the apron', civilians: ['Cargo handler', 'Cargo handler', 'Forklift driver', 'Customs officer'] },
+  meat: { text: 'importing meat products', place: 'the apron', civilians: ['Customs officer', 'Customs officer', 'Sniffer dog handler', 'Baggage handler'] },
+  travel: { text: 'enforcing travel restrictions', place: 'the gates', civilians: ['Passenger', 'Passenger', 'Passenger', 'Pilot', 'Flight attendant'] },
 };

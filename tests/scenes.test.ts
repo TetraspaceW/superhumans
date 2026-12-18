@@ -87,7 +87,8 @@ describe('crime scenes', () => {
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     const truffles = counts.get('truffle') ?? 0;
-    const others = [...counts].filter(([id]) => id !== 'truffle').map(([, n]) => n);
+    // Against the ordinary jobs: the other rare ones turn up about as seldom as truffle thefts do.
+    const others = [...counts].filter(([id]) => (CRIMES.find((k) => k.id === id)!.weight ?? 1) >= 1).map(([, n]) => n);
     expect(truffles).toBeGreaterThan(0);
     expect(truffles).toBeLessThan(0.03 * Math.min(...others));
 

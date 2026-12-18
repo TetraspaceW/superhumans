@@ -2,9 +2,10 @@
 // waterfront. When you turn up the crew is there in the middle of it, along with whoever they've caught up in it.
 
 import type { SceneSetup } from '../battle/rules';
-import { CRIMES, type Crime, type Hero, type Venue } from '../core/generate';
+import { CRIMES, OUTDOORS, type Crime, type Hero, type Venue } from '../core/generate';
 import { hashStr, makeRng, type Rng } from '../core/rng';
 import { strings } from '../i18n';
+import { airportSite, gateScenes, hangarScenes, type AirportSite } from '../world/airport';
 import { BLOCK, buildingAt, buildingsInBlock, isWater, type Building } from '../world/city';
 import type { Spot } from './places';
 import type { ThreatSighting } from './state';
@@ -12,10 +13,10 @@ import type { ThreatSighting } from './state';
 /** How far a crew will go from where it works to find the right kind of place. */
 const SEARCH = 1_500;
 
-/** None of the crimes suits a hospital or the airport's buildings: no bank jobs in a hangar. */
+/** None of the crimes suits a hospital or the airport's buildings: no bank jobs in a hangar. Smugglers keep to the apron. */
 const LANDMARK = new Set<Building['kind']>(['hospital', 'terminal', 'hangar', 'control']);
 
-const FITS: Record<Exclude<Venue, 'open' | 'shore'>, (b: Building) => boolean> = {
+const FITS: Record<Exclude<Venue, 'open' | 'shore' | 'apron' | 'gates' | 'hangars'>, (b: Building) => boolean> = {
   tower: (b) => !b.house && !LANDMARK.has(b.kind),
   house: (b) => b.house,
   building: (b) => !LANDMARK.has(b.kind),
@@ -94,9 +95,28 @@ function openNear(seed: number, near: Spot): Spot {
   return near;
 }
 
-function venueNear(seed: number, venue: Venue, near: Spot): Spot | null {
+/** The spots out at the airport for each of its venues. */
+const AIRSIDE_SPOTS: Record<'apron' | 'gates' | 'hangars', (s: AirportSite) => Spot[]> = {
+  gates: gateScenes,
+  hangars: hangarScenes,
+  apron: (s) => [...gateScenes(s), ...hangarScenes(s)],
+};
+
+/**
+ * Out on the airport's apron, between the airliners at the gates or beside a hangar, wherever the crew works from:
+ * there's only the one airport. Null if the region hasn't got one.
+ */
+function airsideNear(seed: number, rng: Rng, venue: 'apron' | 'gates' | 'hangars'): Spot | null {
+  const ap = airportSite(seed);
+  if (!ap) return null;
+  const spots = AIRSIDE_SPOTS[venue](ap).filter((p) => !buildingAt(p.x, p.y, seed) && !isWater(p.x, p.y, seed));
+  return spots.length ? rng.pick(spots) : null;
+}
+
+function venueNear(seed: number, rng: Rng, venue: Venue, near: Spot): Spot | null {
   if (venue === 'open') return openNear(seed, near);
   if (venue === 'shore') return shoreNear(seed, near);
+  if (venue === 'apron' || venue === 'gates' || venue === 'hangars') return airsideNear(seed, rng, venue);
   return buildingNear(seed, near, FITS[venue]);
 }
 
@@ -123,7 +143,7 @@ const byOdds = (rng: Rng): Crime[] =>
 export function planCrime(seed: number, rng: Rng, near: Spot, only?: string): CrimePlan {
   const options = only ? CRIMES.filter((k) => k.id === only) : byOdds(rng);
   for (const crime of options) {
-    const at = venueNear(seed, crime.venue, near);
+    const at = venueNear(seed, rng, crime.venue, near);
     if (at) return { crime, at, civilians: rng.int(...crime.count) };
   }
   // Only when a crime was asked for by name and there's nowhere for it: pull it off in the street.
@@ -154,7 +174,7 @@ export function battleScene(s: ThreatSighting, crews?: string[]): SceneSetup | u
   const named = crews?.length === 2 && crews.every(Boolean);
   const locked = crime.vehicle && n ? strings.scenes.locked(civilians, n, crime.place) : '';
   return {
-    indoors: crime.venue !== 'open' && crime.venue !== 'shore',
+    indoors: !OUTDOORS.has(crime.venue),
     label: crime.place,
     civilians,
     held: crime.held,

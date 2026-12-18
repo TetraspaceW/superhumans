@@ -16,7 +16,7 @@ import {
 } from './campaign/state';
 import { tutorialHires, tutorialStarters } from './campaign/tutorial';
 import { turfCrews, villainById } from './campaign/underworld';
-import { generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
+import { OUTDOORS, generateHero, generateHuman, generateThreat, type Hero } from './core/generate';
 import { strings } from './i18n';
 import { MapView } from './render/mapview';
 import { buildingAt, buildingsInBlock } from './world/city';
@@ -340,10 +340,10 @@ if (import.meta.env.DEV) {
     hero: (tier: number, cls?: PowerClass) => generateHero(rng, tier, { cls }),
     human: () => generateHuman(rng),
     threat: (tier: number) => generateThreat(rng, tier),
-    /** Move a job to a place for a given crime ('bank', 'docks', …) somewhere within 8 km of the centre. */
+    /** Move a job to a place for a given crime ('bank', 'docks', …) somewhere within 8 km of the centre (smuggling: the airport). */
     stage: (s: ThreatSighting, act: string) => {
       const seed = campaign!.worldSeed;
-      const indoors = (p: ReturnType<typeof planCrime>) => !['open', 'shore'].includes(p.crime.venue);
+      const indoors = (p: ReturnType<typeof planCrime>) => !OUTDOORS.has(p.crime.venue);
       let p = planCrime(seed, rng, landPoint(seed, rng, 8_000), act);
       for (let i = 0; i < 30 && indoors(p) && !buildingAt(p.at.x, p.at.y, seed); i++) p = planCrime(seed, rng, landPoint(seed, rng, 8_000), act);
       Object.assign(s, { x: p.at.x, y: p.at.y, act: p.crime.id, crime: p.crime.text, civilians: p.civilians });

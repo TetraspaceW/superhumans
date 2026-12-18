@@ -123,7 +123,9 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   upgraded like the autosave.
 - **Crime scenes** (`src/campaign/scenes.ts`, `CRIMES` in `src/core/generate.ts`): every job happens somewhere that
   suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
-  waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the
+  waterfront, the open street. Crews come out to the airport from anywhere: to steal parts round the hangars,
+  or rob an airfreight shipment or smuggle supertech out on the apron among the parked airliners (and, as seldom as
+  truffle thefts, to import meat products, or enforce travel restrictions at the gates). Go after them and you catch them in the act: the crew starts inside the bank with the
   hostages huddled round a guard and goons on the doors, and your squad arrives from down the street. They get on with
   the job until they see you or hear a fight. Civilians are a third side: they can be targeted like any other NPC, and blasts, quakes,
   fire and collapsing buildings hurt them. Hostages stay put while a villain is within 12 m; bystanders, and hostages
