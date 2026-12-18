@@ -19,6 +19,7 @@ import {
   type Building,
 } from '../src/world/city';
 import { createBattle, moveProfile } from '../src/battle/rules';
+import { renderTile } from '../src/world/terrain';
 import { findPath } from '../src/battle/nav';
 
 const SEEDS = [1234, 42, 229, 645, 879, 1511];
@@ -119,6 +120,31 @@ describe('hospitals', () => {
         expect(info.parking.length).toBe(1);
       }
     }
+  });
+
+  it('has a green diamond on each roof, and a green helipad on the ward block', () => {
+    const seed = SEEDS[0];
+    const hp = hospitals(seed)[0];
+    const [main, ae] = blockInfo(hp.bx, hp.by, seed).buildings.filter((b) => b.kind === 'hospital');
+    // Is the roof green at a point? At a zoom close enough for the markings; the roofs are shaded, so roughly.
+    const S = 0.25;
+    const green = (x: number, y: number): boolean => {
+      const buf = new Uint8ClampedArray(8 * 8 * 4);
+      renderTile(buf, x - 4 * S, y - 4 * S, S, 8, seed, false);
+      const i = (4 * 8 + 4) * 4;
+      return buf[i + 1] > buf[i] + 40 && buf[i + 1] > buf[i + 2] + 30;
+    };
+    const mid = (b: Building) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
+    for (const b of [main, ae]) expect(green(mid(b).x, mid(b).y)).toBe(true);
+    // Diamond-shaped: corners out along the axes, but not out on the diagonal, which is plain grey roof.
+    const m = mid(main);
+    expect(green(m.x + 6, m.y)).toBe(true);
+    expect(green(m.x, m.y + 6)).toBe(true);
+    expect(green(m.x + 6, m.y + 6)).toBe(false);
+    // The helipad, at one end of the ward block, beside the lettering.
+    const alongX = main.x1 - main.x0 >= main.y1 - main.y0;
+    const off = Math.max(main.x1 - main.x0, main.y1 - main.y0) / 2 - Math.min(main.x1 - main.x0, main.y1 - main.y0) / 2 - 1;
+    expect(green(alongX ? m.x + off + 1 : m.x + 1.5, alongX ? m.y + 1.5 : m.y + off + 1)).toBe(true);
   });
 
   it('hosts a fight inside a hospital', () => {

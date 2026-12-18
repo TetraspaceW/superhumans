@@ -100,6 +100,11 @@ const C = {
   outside: rgb(24, 26, 30),
   // Hospitals
   hospRoof: rgb(150, 152, 148),
+  /** The green diamond on a hospital's roof. */
+  hospDiamond: rgb(48, 150, 92),
+  /** A hospital's helipad, and the ring and H painted on it. */
+  hospPad: rgb(58, 122, 80),
+  hospPadMark: rgb(232, 236, 228),
   hospFloor: rgb(196, 204, 198),
   hospCorridor: rgb(160, 186, 182),
   bed: rgb(236, 236, 230),
@@ -452,8 +457,8 @@ function buildingColor(list: readonly Building[], x: number, y: number, seed: nu
 }
 
 /**
- * A hospital's roof: plain grey, like an office's, with plant on it. The main ward block has a helipad at one end: a
- * darker pad, ringed and lettered like the ones on the tallest towers.
+ * A hospital's roof: plain grey, like an office's, with plant on it and a green diamond in the middle. The main ward
+ * block has a helipad at one end: a green pad, ringed and lettered in white.
  */
 function hospitalRoof(b: Building, roof: RGB, x: number, y: number, seed: number, s: number): RGB {
   const w = b.x1 - b.x0;
@@ -467,13 +472,18 @@ function hospitalRoof(b: Building, roof: RGB, x: number, y: number, seed: number
     const dy = y - ((b.y0 + b.y1) / 2 + (alongX ? 0 : off));
     const d = Math.hypot(dx, dy);
     if (d < 7.5) {
-      if (d > 6.4) return C.helipad;
+      if (d > 6.4) return C.hospPadMark;
       // The H stands across the building, so it reads from along it: p across the letter, q up it.
       const p = Math.abs(alongX ? dx : dy);
       const q = Math.abs(alongX ? dy : dx);
-      if (s <= 1 && ((Math.abs(p - 2) < 0.55 && q < 3.2) || (p < 2.6 && q < 0.55))) return C.helipad;
-      return shade(roof, 0.82);
+      if (s <= 1 && ((Math.abs(p - 2) < 0.55 && q < 3.2) || (p < 2.6 && q < 0.55))) return C.hospPadMark;
+      return C.hospPad;
     }
+  }
+  // The diamond, corners pointing along and across the building.
+  if (short >= 16) {
+    const r = Math.min(10, short * 0.32);
+    if (Math.abs(x - (b.x0 + b.x1) / 2) + Math.abs(y - (b.y0 + b.y1) / 2) < r) return C.hospDiamond;
   }
   if (s <= 1) {
     const ax = Math.floor(x / 4);

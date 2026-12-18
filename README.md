@@ -92,7 +92,7 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   a heavy one loses a little and blows a hole through, opening the sight line along it.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
   so the same city stays consistent from region view down to lane markings. Hospitals (`hospitals` in
-  `src/world/city.ts`) stand in the inner city and each town centre, with wards, an A&E and a helipad. Out in open
+  `src/world/city.ts`) stand in the inner city and each town centre, with wards, an A&E, green diamonds on the roofs and a green helipad. Out in open
   country there's an airport (`src/world/airport.ts`): a runway with curving taxiways and
   high-speed exits, an apron with airliners parked at the stands, a terminal, hangars, a fire station and a control
   tower, a car park inside a loop road, and an access road out to the nearest trunk road.
