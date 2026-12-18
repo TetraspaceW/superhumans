@@ -136,7 +136,7 @@ function judgeOnWorkers(t: Trial, settle: (crew: number) => void): () => void {
 const TO_PRESS = 10;
 const ITS_ROW = 2;
 const IN_THE_WAY: [string, number][] = [
-  ['.unit-panel, .end-turn', 3],
+  ['.unit-panel, .turn-actions, .end-turn', 3],
   ['.squad, .log', 1],
   ['.modal', 0.05],
 ];

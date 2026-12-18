@@ -106,6 +106,7 @@ function reaches(h: StructHit, bx: number, by: number): boolean {
 
 export class DamageLayer {
   private city: CityState | null = null;
+  private cityRev = -1;
   private upto = 0;
   private ruins = new Map<number, Ruin>();
   private far: { img: HTMLCanvasElement; bx0: number; by0: number } | null = null;
@@ -158,8 +159,9 @@ export class DamageLayer {
 
   /** Bring the tally up to date with the first `upto` hits, redoing only the blocks the new hits reach. */
   private sync(city: CityState, upto: number): void {
-    if (city !== this.city || upto < this.upto) {
+    if (city !== this.city || city.rev !== this.cityRev || upto < this.upto) {
       this.city = city;
+      this.cityRev = city.rev;
       this.upto = 0;
       this.ruins.clear();
       for (const entry of this.tiles.values()) if (entry && this.pool.length < 24) this.pool.push(entry);

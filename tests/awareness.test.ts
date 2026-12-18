@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BLIND_MISS, SHOUT_RANGE, actionsFor, awarenessOf, createBattle, doAction, targetError,
+  BLIND_MISS, MAX_DODGE, SHOUT_RANGE, actionsFor, awarenessOf, createBattle, doAction, targetError,
 } from '../src/battle/rules';
 import type { BattleEvent, Unit } from '../src/battle/types';
 import { GEAR, gearKind, gearPower, type Hero } from '../src/core/generate';
@@ -245,5 +245,53 @@ describe('sight vs heard awareness, links, and blind-fire accuracy', () => {
     // Glare on Target makes Target visible team-wide!
     b.city.addField({ kind: 'glare', element: '天', x: tgt.x, y: tgt.y, r: 5, rating: 4, seed: 1 });
     expect(awarenessOf(b, mate, tgt)).toBe('seen');
+  });
+
+  it('blind-fire miss and Mover dodge do not stack past MAX_DODGE (60%)', () => {
+    const b = createBattle({
+      worldSeed: SEED, seed: 5, center: { x: 400, y: 300 },
+      player: [{ hero: H('Gunner', P('Blaster', 1, '山')) }],
+      enemy: [{ hero: H('Flit', P('Mover', 10, '風'), P('Brute', 10, '山')) }],
+    });
+    const { bd } = findBuilding(b.city);
+    const gunner = b.units.find((u) => u.name === 'Gunner')!;
+    const flit = b.units.find((u) => u.name === 'Flit')!;
+    const shot = actionsFor(b, gunner).find((a) => a.kind === 'ranged')!;
+    // Shoot across a doorway (heard only, clear line of fire); 4 m is ~17% of Blaster 1's 23 m range, so Mover 10
+    // still has ~44% dodge (which would stack with 60% blind miss to ~77% without the MAX_DODGE cap).
+    const door = bd.doors[0];
+    const dx = door.x === bd.x0 ? -1 : door.x === bd.x1 - 1 ? 1 : 0;
+    const dy = door.y === bd.y0 ? -1 : door.y === bd.y1 - 1 ? 1 : 0;
+    place(gunner, door.x + dx * 2, door.y + dy * 2);
+    place(flit, door.x - dx * 2, door.y - dy * 2);
+    expect(awarenessOf(b, gunner, flit)).toBe('heard');
+    expect(targetError(b, gunner, shot, { unit: flit })).toBeNull();
+
+    // Exact check: once blind fire doesn't miss, residual dodge is 0 (total miss/dodge stays at 60%).
+    const origChance = b.rng.chance.bind(b.rng);
+    const seen: number[] = [];
+    b.rng.chance = (p: number) => {
+      seen.push(p);
+      return false;
+    };
+    const ev = doAction(b, gunner, shot, { unit: flit });
+    expect(seen.slice(0, 2)).toEqual([BLIND_MISS, 0]);
+    expect(ev.some((e) => e.t === 'damage' && e.id === flit.id && !e.dodged)).toBe(true);
+    b.rng.chance = origChance;
+
+    // Empirical check over 500 shots: hit rate is ~40% (1 - MAX_DODGE), not ~23%.
+    let hits = 0;
+    for (let i = 0; i < 500; i++) {
+      b.city.hits.length = 0;
+      gunner.acted = false;
+      flit.health = 1;
+      flit.statuses = [];
+      const res = doAction(b, gunner, shot, { unit: flit });
+      if (res.some((e) => e.t === 'damage' && e.id === flit.id && !e.dodged)) hits++;
+    }
+    const hitRate = hits / 500;
+    expect(MAX_DODGE).toBe(0.6);
+    expect(hitRate).toBeGreaterThan(0.32);
+    expect(hitRate).toBeLessThan(0.48);
   });
 });

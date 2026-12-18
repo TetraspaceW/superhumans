@@ -86,6 +86,13 @@ export class Board {
     this.previews = previews;
   }
 
+  /** Clear derived render caches after rolling back the battle state. */
+  reset(): void {
+    this.unseenCache.clear();
+    this.awCache = null;
+    this.fog.reset();
+  }
+
   /** What goes under everything: damaged buildings, unmapped floor plans, fields and fog of war. */
   drawGround(ctx: CanvasRenderingContext2D, now: number, viewer?: Unit | null): void {
     this.drawStructures(ctx);

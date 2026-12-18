@@ -707,6 +707,13 @@ export class FogLayer {
   /** Cached 1 m visibility polygons keyed by observer position, range, structural hits, and sight-blocking fields. */
   private fans = new Map<string, Float64Array>();
 
+  /** Drop cached visibility rasters and fans (e.g. after rolling back battle state). */
+  reset(): void {
+    this.cache = null;
+    this.aloftCache = null;
+    this.fans.clear();
+  }
+
   draw(
     ctx: CanvasRenderingContext2D,
     cam: Camera,
@@ -733,7 +740,7 @@ export class FogLayer {
     const vx1 = Math.ceil(cam.wx(cam.w));
     const vy1 = Math.ceil(cam.wy(cam.h));
 
-    const key = this.stateKey(observers, upto, b.city.ground);
+    const key = this.stateKey(b.city.rev, observers, upto, b.city.ground);
     const c = this.cache;
     if (!c || c.key !== key || vx0 < c.x0 || vy0 < c.y0 || vx1 > c.x0 + c.w || vy1 > c.y0 + c.h) {
       const vw = Math.max(1, vx1 - vx0);
@@ -791,7 +798,7 @@ export class FogLayer {
     g.fillRect(0, 0, w, h);
     g.globalCompositeOperation = 'source-over';
 
-    const fieldKey = this.blockerKey(upto, city.ground);
+    const fieldKey = this.blockerKey(city.rev, upto, city.ground);
     const heardPath = new Path2D();
     const seenPath = new Path2D();
     let hasHeard = false;
@@ -901,7 +908,7 @@ export class FogLayer {
       const needY1 = Math.min(vy1, maxY);
       if (needX1 > needX0 && needY1 > needY0) {
         const wStep = 2 ** Math.max(0, Math.round(Math.log2(Math.max(1, cam.mpp * 4))));
-        let aKey = `${upto}|`;
+        let aKey = `${city.rev}:${upto}|`;
         for (let i = 0; i < aloftObs.length; i++) {
           const o = aloftObs[i];
           aKey += `${o.x},${o.y},${o.detect | 0},${o.heardOnly ? 1 : 0};`;
@@ -1043,16 +1050,16 @@ export class FogLayer {
     return pts;
   }
 
-  private blockerKey(upto: number, fields: readonly Field[]): string {
-    let k = `${upto}|`;
+  private blockerKey(rev: number, upto: number, fields: readonly Field[]): string {
+    let k = `${rev}:${upto}|`;
     for (const f of fields) {
       if (f.kind === 'crags' || FIELD_INFO[f.kind].sight !== undefined) k += `${f.kind}:${f.x},${f.y},${f.r};`;
     }
     return k;
   }
 
-  private stateKey(observers: readonly FogObserver[], upto: number, fields: readonly Field[]): string {
-    let k = `${upto}|`;
+  private stateKey(rev: number, observers: readonly FogObserver[], upto: number, fields: readonly Field[]): string {
+    let k = `${rev}:${upto}|`;
     for (const o of observers) k += `${o.x},${o.y},${o.detect | 0},${o.pinpoint | 0},${o.hear | 0},${o.aloft ? 1 : 0},${o.heardOnly ? 1 : 0};`;
     for (const f of fields) {
       if (f.kind === 'crags' || FIELD_INFO[f.kind].sight !== undefined || FIELD_INFO[f.kind].exposes) {

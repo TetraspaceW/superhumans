@@ -296,6 +296,14 @@ export class MapView {
     this.requestRender();
   }
 
+  /** Drop transient effects and camera shake (e.g. after undoing an order). */
+  clearEffects(): void {
+    this.effects.length = 0;
+    this.shakeMag = 0;
+    this.shakeEnd = 0;
+    this.requestRender();
+  }
+
   private clampCamera(): void {
     const lim = REGION_HALF * 1.25;
     this.cam.x = Math.max(-lim, Math.min(lim, this.cam.x));

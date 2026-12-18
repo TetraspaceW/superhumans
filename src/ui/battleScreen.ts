@@ -7,8 +7,8 @@ import { FIELD_INFO, fieldsAt } from '../battle/fields';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, awarenessOf, beginTurn, blurOf, board, boardError, canBreakWalls, capital, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hardest, hpOf, moveBudget, moveUnit,
-  driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, riders, routeTo, running, setAvoidWalls, speedOf, teamAwareness, theVehicle, unitStats, vehicleKind, vehicleOf,
-  layoutRange, yours,
+  driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, restoreBattle, riders, routeTo, running, setAvoidWalls, snapshotBattle, speedOf, teamAwareness, theVehicle,
+  unitById, unitStats, vehicleKind, vehicleOf, layoutRange, yours, type BattleSnapshot,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, Target, Team, Unit } from '../battle/types';
 import { fieldTip, fieldsMove } from '../render/fields';
@@ -24,6 +24,12 @@ import { clear, h, toast } from './dom';
 import { ZoomBar } from './zoomBar';
 
 type Mode = { kind: 'move' } | { kind: 'action'; a: ActionDef };
+
+interface UndoEntry {
+  battle: BattleSnapshot;
+  selectedId: string | null;
+  shownLogLen: number;
+}
 
 export interface BattleOutcome {
   winner: Team | null;
@@ -48,7 +54,7 @@ export class BattleScreen implements Scene {
   private hud: HTMLElement;
   private els!: {
     turn: HTMLElement; zoom: ZoomBar; squad: HTMLElement; panel: HTMLElement; log: HTMLElement;
-    tip: HTMLElement; end: HTMLButtonElement; banner: HTMLElement;
+    tip: HTMLElement; undo: HTMLButtonElement; end: HTMLButtonElement; banner: HTMLElement;
   };
   private playback: Playback;
   private previews: Previews;
@@ -58,6 +64,10 @@ export class BattleScreen implements Scene {
   private previewAction: ActionDef | null = null;
   private hover: PointerInfo | null = null;
   private busy = false;
+  /** Snapshots before each player order this turn; cleared when the turn is locked in. */
+  private undoStack: UndoEntry[] = [];
+  /** Lines shown in the battle log panel, so undoing rolls the visible log back too. */
+  private shownLog: string[] = [];
   /** On a touchscreen, the spot tapped once to see what a tap would do there; tapping it again does it. */
   private armed: { wx: number; wy: number } | null = null;
   /** How many more times to say so. */
@@ -103,6 +113,10 @@ export class BattleScreen implements Scene {
 
   private canPlay(): boolean {
     return !this.busy && !this.ended && this.b.active === 0 && this.b.winner === null;
+  }
+
+  private canUndo(): boolean {
+    return this.canPlay() && this.undoStack.length > 0;
   }
 
   // ---------------------------------------------------------------- scene: drawing
@@ -330,6 +344,10 @@ export class BattleScreen implements Scene {
         return true;
       }
     }
+    if ((e.key === 'z' || e.key === 'Z') && !e.shiftKey && !e.altKey) {
+      this.undo();
+      return true;
+    }
     return false;
   }
 
@@ -376,21 +394,63 @@ export class BattleScreen implements Scene {
   /** Carry out one of your orders, and play it out. */
   private async perform(fn: () => BattleEvent[]): Promise<void> {
     if (!this.canPlay()) return;
+    const entry: UndoEntry = {
+      battle: snapshotBattle(this.b),
+      selectedId: this.selected?.id ?? null,
+      shownLogLen: this.shownLog.length,
+    };
+    const beforeVersion = this.b.version;
     this.busy = true;
     this.updateTip();
     this.renderHud();
+    let ok = false;
     try {
       await this.playback.run(fn);
+      ok = true;
     } catch (err) {
+      if (this.b.version !== beforeVersion) {
+        restoreBattle(this.b, entry.battle);
+        this.restoreLog(entry.shownLogLen);
+        this.playback.reset();
+        this.board.reset();
+        this.selected = entry.selectedId ? unitById(this.b, entry.selectedId) ?? null : null;
+      }
       toast((err as Error).message, 'warn');
     }
+    if (ok && this.b.version !== beforeVersion) this.undoStack.push(entry);
     this.busy = false;
     this.renderHud();
     this.checkEnd();
   }
 
+  /** Step back one player order within the current turn (before ending turn). */
+  private undo(): void {
+    if (!this.canUndo()) return;
+    const entry = this.undoStack.pop()!;
+    restoreBattle(this.b, entry.battle);
+    this.restoreLog(entry.shownLogLen);
+    this.playback.reset();
+    this.board.reset();
+    this.view.clearEffects();
+    this.selected = entry.selectedId ? unitById(this.b, entry.selectedId) ?? null : null;
+    this.mode = { kind: 'move' };
+    this.previewAction = null;
+    this.armed = null;
+    this.tipKey = '';
+    this.renderHud();
+    this.updateTip();
+    this.view.requestRender(true);
+    if (this.selected) {
+      const cam = this.view.cam;
+      const sx = cam.sx(this.selected.x);
+      const sy = cam.sy(this.selected.y);
+      if (!(sx > 60 && sy > 60 && sx < cam.w - 60 && sy < cam.h - 60)) void this.focus(this.selected);
+    }
+  }
+
   private async endTurn(): Promise<void> {
     if (!this.canPlay()) return;
+    this.undoStack.length = 0;
     this.mode = { kind: 'move' };
     this.previewAction = null;
     this.busy = true;
@@ -442,6 +502,7 @@ export class BattleScreen implements Scene {
 
   private buildHud(): HTMLElement {
     const zoom = new ZoomBar(this.view, h('button', { title: hud.fitTip, onclick: () => void this.fitAll() }, hud.fit));
+    const undo = h('button', { class: 'undo-turn', onclick: () => this.undo() }, hud.undo(0));
     const end = h('button', { class: 'end-turn', onclick: () => void this.endTurn() }, hud.endTurn);
     const speed = h(
       'select',
@@ -456,6 +517,7 @@ export class BattleScreen implements Scene {
       panel: h('div', { class: 'panel unit-panel' }),
       log: h('div', { class: 'panel log' }, h('div', { class: 'panel-title' }, hud.log)),
       tip: h('div', { class: 'tip' }),
+      undo: undo as HTMLButtonElement,
       end: end as HTMLButtonElement,
       banner: h('div', { class: 'banner' }),
     };
@@ -478,7 +540,7 @@ export class BattleScreen implements Scene {
         this.els.log,
       ),
       this.els.panel,
-      end,
+      h('div', { class: 'turn-actions' }, undo, end),
       this.els.tip,
       this.els.banner,
     );
@@ -493,15 +555,27 @@ export class BattleScreen implements Scene {
   }
 
   private appendLog(text: string): void {
+    this.shownLog.push(text);
     const line = h('div', null, text);
     this.els.log.append(line);
     while (this.els.log.childElementCount > 80) this.els.log.children[1]?.remove();
     this.els.log.scrollTop = this.els.log.scrollHeight;
   }
 
+  private restoreLog(len: number): void {
+    this.shownLog.length = Math.min(len, this.shownLog.length);
+    const el = clear(this.els.log);
+    el.append(h('div', { class: 'panel-title' }, hud.log));
+    for (const text of this.shownLog.slice(-79)) el.append(h('div', null, text));
+    el.scrollTop = el.scrollHeight;
+  }
+
   private renderHud(): void {
     const b = this.b;
     this.els.turn.textContent = hud.turn(b.turn, b.winner !== null ? (b.winner === 0 ? hud.victory : hud.defeat) : b.active === 0 ? (this.busy ? hud.resolving : hud.yourMove) : hud.enemyTurn);
+    this.els.undo.disabled = !this.canUndo();
+    this.els.undo.textContent = hud.undo(this.undoStack.length);
+    this.els.undo.title = this.undoStack.length ? hud.undoTip : hud.undoLockedTip;
     this.els.end.disabled = !this.canPlay();
     this.els.zoom.update();
 

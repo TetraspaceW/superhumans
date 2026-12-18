@@ -10,6 +10,9 @@ export interface Rng {
   weighted<T>(items: readonly (readonly [T, number])[]): T;
   shuffle<T>(arr: T[]): T[];
   seed(): number; // derive a fresh child seed
+  /** Current internal state, for restoring from a snapshot. */
+  state(): number;
+  restore(state: number): void;
 }
 
 export function makeRng(seed: number): Rng {
@@ -49,6 +52,10 @@ export function makeRng(seed: number): Rng {
       return arr;
     },
     seed: () => Math.floor(next() * 4294967296) >>> 0,
+    state: () => a,
+    restore: (s) => {
+      a = s >>> 0;
+    },
   };
   return rng;
 }
