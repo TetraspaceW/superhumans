@@ -13,7 +13,7 @@ import { generateMook, generatePower, type Hero } from '../src/core/generate';
 import type { PowerClass } from '../src/core/powers';
 import { makeRng } from '../src/core/rng';
 import { moveRange, perTurn } from '../src/core/scale';
-import { VEHICLES, vehicleSpeed, type VehicleModel } from '../src/core/vehicles';
+import { VEHICLES, topSpeed, vehicleSpeed, type VehicleModel } from '../src/core/vehicles';
 import { landPoint } from '../src/campaign/places';
 import { battleScene, planCrime } from '../src/campaign/scenes';
 import { resolveBattle } from '../src/campaign/aftermath';
@@ -384,6 +384,14 @@ describe('momentum', () => {
     v.speed = 250;
     const o = driveOptions(b, v);
     expect(Math.min(...o.ends.map((e) => Math.hypot(e.x - v.x, e.y - v.y)))).toBeGreaterThan(800);
+  });
+
+  it('a helicopter flares hard: from full speed it can stop within two rounds', () => {
+    const { b, v } = moving('helicopter', topSpeed(VEHICLES.helicopter));
+    const slowest = Math.min(...driveOptions(b, v).ends.map((e) => Math.abs(e.v)));
+    expect(slowest).toBeLessThan(30);
+    v.speed = slowest;
+    expect(driveOptions(b, v).ends.some((e) => Math.abs(e.v) <= 0.5)).toBe(true);
   });
 
   it('drives end with it going however fast it was going there, and the next round starts from that', () => {

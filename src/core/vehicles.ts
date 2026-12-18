@@ -77,7 +77,8 @@ export const VEHICLES: Record<VehicleModel, VehicleKind> = {
   },
   helicopter: {
     model: 'helicopter', ...strings.vehicles.helicopter, shape: 'heli', icon: '🚁', kmh: 240, seats: 6, armour: 3, noise: 4, air: true, crash: 4,
-    accel: 4, brake: 4, grip: 5, turnRadius: 0, yaw: 0.8, reverse: 0, mass: 3,
+    // Flaring nose-up, it sheds speed at about 1 g: from full speed it can stop in two rounds.
+    accel: 4, brake: 10, grip: 5, turnRadius: 0, yaw: 0.8, reverse: 0, mass: 3,
     length: 12, width: 11, cost: 150,
   },
   vtol: {
