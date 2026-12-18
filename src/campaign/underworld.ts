@@ -402,7 +402,7 @@ function job(c: Campaign, rng: Rng, j: JobSpec): ThreatSighting {
   const r = j.rival;
   const rivals = r ? muster(rng, r) : [];
   // The job itself: a bank, a house, the docks, somewhere near where they work; or a rival gang, out on the street.
-  const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at, r && 'turf-war');
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, j.at, r && 'turf-war', members);
   const threat: Threat = {
     name: crewName(j.lead?.hero ?? null, j.faction, members.length, j.tag),
     tier,

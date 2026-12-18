@@ -247,7 +247,8 @@ export function planFirstFight(c: Campaign, wearer?: Hero): FirstFight {
   const lead = thinker && assignedLead(c, thinker.id);
   const faction = factionById(c, lead?.sourceFactionId) ?? [...c.factions].sort((a, b) => b.notoriety - a.notoriety)[0];
   const near = faction ? landPoint(c.worldSeed, rng, turfRadius(c, faction), faction.x, faction.y) : landPoint(c.worldSeed, rng, 3_000);
-  const { crime, at, civilians } = planCrime(c.worldSeed, rng, near);
+  // The crew isn't drawn yet, so a job any crew could pull: a first fight is no place for the airport.
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, near, undefined, []);
   let superhuman = generateHero(rng, 3);
   for (let i = 0; i < 5 && nameTaken(c, superhuman.name); i++) superhuman = generateHero(rng, 3);
   const goons = (n: number, rating: number) => Array.from({ length: n }, () => generateMook(rng, rating));

@@ -264,19 +264,30 @@ export function generateHuman(rng: Rng): { hero: Hero; kit: Power[] } {
 
 /**
  * Where a job is pulled: inside an office block or a shop downtown, inside a suburban house or shop, inside any
- * building, out on the street, or on the waterfront.
+ * building, out on the street, on the waterfront, or out on the airport's apron: at the gates, round the hangars, or
+ * either.
  */
-export type Venue = 'tower' | 'house' | 'building' | 'open' | 'shore';
+export type Venue = 'tower' | 'house' | 'building' | 'warehouse' | 'hospital' | 'open' | 'road' | 'shore' | 'apron' | 'gates' | 'hangars';
+
+/** The venues out at the airport. */
+export const AIRSIDE: ReadonlySet<Venue> = new Set<Venue>(['apron', 'gates', 'hangars']);
+/** The venues out in the open air, rather than inside a building. */
+export const OUTDOORS: ReadonlySet<Venue> = new Set<Venue>(['open', 'road', 'shore', ...AIRSIDE]);
 
 export type CrimeId =
   | 'bank' | 'jeweller' | 'councillor' | 'evidence' | 'nightclub' | 'workshop' | 'shakedown' | 'family' | 'ferry' | 'docks'
-  | 'armoured-car' | 'rampage' | 'turf-war' | 'truffle';
+  | 'armoured-car' | 'rampage' | 'turf-war' | 'tissue' | 'research' | 'hacking' | 'petty' | 'checkpoint' | 'arms' | 'truffle'
+  | 'smuggling' | 'parts' | 'freight' | 'meat' | 'travel'
+  // The scenes of the missions a Thinker's leads turn up (src/campaign/arcs.ts).
+  | 'stash' | 'handover' | 'ambush' | 'meet' | 'shipment' | 'stronghold' | 'headquarters' | 'diversion';
 
 export interface Crime {
   id: CrimeId;
   /** What the news says they're doing: "robbing a bank". From strings.crimes, like `place` and `civilians`. */
   text: string;
   venue: Venue;
+  /** Where it goes if there's no `venue` close enough: indoors if `venue` is, outdoors if it isn't. */
+  or?: Venue;
   /** What the battle map calls the scene: "the bank". */
   place: string;
   /** Who gets caught up in it. The first is always there. */
@@ -287,30 +298,104 @@ export interface Crime {
   held: boolean;
   /** The vehicle they're breaking into, with the civilians locked inside. */
   vehicle?: VehicleModel;
-  /** How often crews go for it, against 1 for an ordinary job. */
+  /** How often crews go for it, against 1 for an ordinary job of the same kind: in town, or out at the airport. */
   weight?: number;
   /** It takes two crews, at each other's throats: never picked at random, only when there's a rival gang to fight. */
   rivals?: boolean;
+  /** The scene of a mission a lead turned up: never picked at random, only staged by name. */
+  mission?: boolean;
+  /** They're expecting you: the fight starts with them already alert, rather than busy with the job. */
+  alert?: boolean;
+  /** Only a crew with a superhuman at least this strong goes for it: a big job. */
+  minTier?: number;
+  /** No crew with a superhuman stronger than this bothers with it: small-time. */
+  maxTier?: number;
+  /** Only a crew with a superhuman who has one of these powers (training and kit don't count) goes for it. */
+  needs?: PowerClass[];
 }
 
 const crime = (id: CrimeId, c: Omit<Crime, 'id' | 'text' | 'place' | 'civilians'>): Crime => ({ id, ...strings.crimes[id], ...c });
 
+/** How strong a crew's lead has to be to take on a job at the airport. */
+export const AIRPORT_TIER = 6;
+
 export const CRIMES: Crime[] = [
   crime('bank', { venue: 'tower', count: [3, 6], held: true }),
   crime('jeweller', { venue: 'tower', count: [2, 4], held: true }),
-  crime('councillor', { venue: 'tower', count: [2, 4], held: true }),
-  crime('evidence', { venue: 'tower', count: [2, 4], held: true }),
+  // Taking on the council or the police, or holding up a ferry terminal, is a statement: it takes some muscle.
+  crime('councillor', { venue: 'tower', count: [2, 4], held: true, minTier: 4 }),
+  crime('evidence', { venue: 'tower', count: [2, 4], held: true, minTier: 4 }),
   crime('nightclub', { venue: 'tower', count: [4, 7], held: true }),
-  crime('workshop', { venue: 'building', count: [1, 3], held: true }),
-  crime('shakedown', { venue: 'house', count: [1, 3], held: true }),
+  crime('workshop', { venue: 'building', count: [1, 3], held: true, needs: ['Tinker'] }),
+  // Small-time: beneath anyone stronger than a tier 4.
+  crime('shakedown', { venue: 'house', count: [1, 3], held: true, maxTier: 4 }),
   crime('family', { venue: 'house', count: [2, 4], held: true }),
-  crime('ferry', { venue: 'shore', count: [3, 6], held: true }),
+  crime('ferry', { venue: 'shore', count: [3, 6], held: true, minTier: 4 }),
   crime('docks', { venue: 'shore', count: [1, 3], held: false }),
   crime('armoured-car', { venue: 'open', count: [2, 2], held: true, vehicle: 'armoured-car' }),
-  crime('rampage', { venue: 'open', count: [2, 5], held: false }),
+  // It takes a superhuman who can do some damage to rampage through the streets.
+  crime('rampage', { venue: 'open', count: [2, 5], held: false, needs: ['Brute', 'Blaster', 'Shaker', 'Breaker', 'Changer'] }),
   crime('turf-war', { venue: 'open', count: [0, 2], held: false, rivals: true }),
+  // Jobs for someone who'd know what to do with what they took, or how to get past the locks.
+  crime('tissue', { venue: 'hospital', count: [2, 5], held: true, needs: ['Tinker'] }),
+  crime('research', { venue: 'tower', count: [2, 4], held: true, needs: ['Thinker', 'Tinker'] }),
+  crime('hacking', { venue: 'tower', count: [1, 3], held: true, needs: ['Thinker', 'Tinker'] }),
+  crime('petty', { venue: 'open', count: [1, 3], held: false, maxTier: 4 }),
+  crime('checkpoint', { venue: 'road', count: [2, 5], held: true }),
+  crime('arms', { venue: 'warehouse', count: [1, 2], held: true }),
   crime('truffle', { venue: 'building', count: [2, 5], held: true, weight: 0.01 }),
+  // There's only the one airport, so crews come out to it from all over the region: it gets AIRPORT_SHARE of the jobs
+  // of the crews big enough to take it on (AIRPORT_TIER).
+  crime('smuggling', { venue: 'apron', count: [1, 3], held: false, minTier: AIRPORT_TIER }),
+  crime('parts', { venue: 'hangars', count: [1, 3], held: false, minTier: AIRPORT_TIER }),
+  crime('freight', { venue: 'apron', count: [1, 3], held: true, minTier: AIRPORT_TIER }),
+  crime('meat', { venue: 'apron', count: [1, 3], held: false, weight: 0.01, minTier: AIRPORT_TIER }),
+  crime('travel', { venue: 'gates', count: [2, 5], held: true, weight: 0.01, minTier: AIRPORT_TIER }),
+  // Where the missions a Thinker's leads turn up are fought.
+  crime('stash', { venue: 'warehouse', or: 'tower', count: [1, 3], held: true, mission: true }),
+  // The courier drop is the same trap as the ambush, only nobody spotted it.
+  crime('handover', { venue: 'shore', or: 'open', count: [1, 3], held: false, mission: true, alert: true }),
+  crime('ambush', { venue: 'open', count: [1, 3], held: false, mission: true, alert: true }),
+  crime('meet', { venue: 'road', or: 'open', count: [1, 3], held: false, mission: true }),
+  crime('shipment', { venue: 'road', or: 'open', count: [1, 2], held: true, mission: true }),
+  crime('stronghold', { venue: 'warehouse', or: 'tower', count: [1, 3], held: true, mission: true }),
+  crime('headquarters', { venue: 'tower', count: [2, 4], held: true, mission: true }),
+  crime('diversion', { venue: 'open', count: [2, 5], held: false, mission: true }),
 ];
+
+/** Could `crew` pull `k`? Strong enough (and not too strong to bother), with the right kind of superhuman for it. */
+export function canPull(k: Crime, crew: readonly Hero[]): boolean {
+  const capes = crew.filter((h) => !h.mook);
+  if (k.minTier && !capes.some((h) => heroTier(h) >= k.minTier!)) return false;
+  if (k.maxTier && capes.some((h) => heroTier(h) > k.maxTier!)) return false;
+  if (k.needs && !capes.some((h) => h.powers.some((p) => !p.mundane && k.needs!.includes(p.cls)))) return false;
+  return true;
+}
+
+/** The share of the jobs crews pull alone that are out at the airport, split between its crimes by their weights. */
+export const AIRPORT_SHARE = 0.03;
+/** The crimes one crew can pull alone, out at the airport and everywhere else. */
+export const AIRPORT_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !k.mission && AIRSIDE.has(k.venue));
+export const TOWN_CRIMES: readonly Crime[] = CRIMES.filter((k) => !k.rivals && !k.mission && !AIRSIDE.has(k.venue));
+
+/**
+ * How likely each crime one crew can pull alone is, all told: the airport's share split by weight, then the rest. With
+ * `crew`, only what they could pull (canPull); a crew that can't take on the airport does the rest all the more.
+ */
+export function crimeOdds(crew?: readonly Hero[]): (readonly [Crime, number])[] {
+  const can = (k: Crime) => !crew || canPull(k, crew);
+  const air = AIRPORT_CRIMES.filter(can);
+  const town = TOWN_CRIMES.filter(can);
+  const total = (pool: readonly Crime[]) => pool.reduce((s, k) => s + (k.weight ?? 1), 0);
+  const share = air.length ? AIRPORT_SHARE : 0;
+  return [
+    ...air.map((k) => [k, (share * (k.weight ?? 1)) / total(air)] as const),
+    ...town.map((k) => [k, ((1 - share) * (k.weight ?? 1)) / total(town)] as const),
+  ];
+}
+
+/** The odds of each crime for a crew nobody knows anything about. */
+export const CRIME_ODDS: readonly (readonly [Crime, number])[] = crimeOdds();
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
 export function gangName(rng: Rng, element?: Element): string {
@@ -319,7 +404,8 @@ export function gangName(rng: Rng, element?: Element): string {
   return gangs.name(first, rng.pick(gangs.second));
 }
 
-export const crimeReport = (rng: Rng): string => rng.weighted(CRIMES.filter((k) => !k.rivals).map((k) => [k.text, k.weight ?? 1] as const));
+/** What the news says a crew is up to: with `crew`, only what they could pull. */
+export const crimeReport = (rng: Rng, crew?: readonly Hero[]): string => rng.weighted(crimeOdds(crew).map(([k, p]) => [k.text, p] as const));
 
 /** Renown for stopping a threat. Notorious villains are worth more. */
 export const threatReward = (rng: Rng, tier: number, notoriety = 0): number =>
@@ -362,7 +448,7 @@ export function generateThreat(rng: Rng, tier: number): Threat {
     tier,
     members,
     reward: threatReward(rng, tier),
-    desc: crews.reported(crimeReport(rng)),
+    desc: crews.reported(crimeReport(rng, members)),
   };
 }
 

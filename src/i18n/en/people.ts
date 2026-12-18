@@ -1,5 +1,8 @@
 import type { CrimeId, GearId, GearType, HireKind, MookKind } from '../../core/generate';
 
+/** Who gets clear and comes back to help, rather than running for home (see strings.people.guard). */
+const GUARD = 'Security guard';
+
 // Lists the game picks from at random: a translation can have more or fewer words in any of them.
 
 /** Superhuman names: an element's name ("Cinder") alone, run into a class word ("Cinderforge"), or with a title. */
@@ -48,6 +51,12 @@ export const people = {
     thug: { name: 'Street thug', desc: 'Swings a length of pipe.' },
     brawler: { name: 'Brawler', desc: 'Fights dirty with a knife.' },
   } satisfies Record<MookKind, { name: string; desc: string }>,
+  /** A security guard who gets clear draws their gun and comes back to help: what they're called, carry and know. */
+  guard: {
+    name: GUARD,
+    gun: { name: 'Service revolver', desc: 'Carried on every shift for years, and fired only at the range.' },
+    training: 'Knows how to put someone on the floor and keep them there.',
+  },
   armedBio: 'An armed, trained, entirely unpowered human.',
   thugBio: 'An unpowered tough with a weapon and a grudge.',
   /** People you can hire: who they are, and a line for each thing they've trained in, in order. */
@@ -211,8 +220,8 @@ export const crews = {
  * gets caught up in it: the first is always there, and someone listed twice turns up twice as often.
  */
 export const crimes: Record<CrimeId, { text: string; place: string; civilians: string[] }> = {
-  bank: { text: 'robbing a bank', place: 'the bank', civilians: ['Bank manager', 'Bank teller', 'Customer', 'Customer', 'Security guard'] },
-  jeweller: { text: 'robbing a jewellery store', place: 'the jewellery store', civilians: ['Jeweller', 'Customer', 'Security guard'] },
+  bank: { text: 'robbing a bank', place: 'the bank', civilians: ['Bank manager', 'Bank teller', 'Customer', 'Customer', GUARD] },
+  jeweller: { text: 'robbing a jewellery store', place: 'the jewellery store', civilians: ['Jeweller', 'Customer', GUARD] },
   councillor: { text: 'kidnapping a city councillor', place: 'the council offices', civilians: ['City councillor', 'Aide', 'Office worker'] },
   evidence: { text: 'raiding a police evidence locker', place: 'the police station', civilians: ['Evidence clerk', 'Police officer'] },
   nightclub: { text: 'holding a nightclub hostage', place: 'the nightclub', civilians: ['Bartender', 'Clubgoer', 'Clubgoer', 'Bouncer'] },
@@ -221,8 +230,28 @@ export const crimes: Record<CrimeId, { text: string; place: string; civilians: s
   family: { text: 'holding a family hostage', place: 'the house', civilians: ['Homeowner', 'Family member'] },
   ferry: { text: 'holding up the ferry terminal', place: 'the ferry terminal', civilians: ['Ferry passenger', 'Ferry passenger', 'Deckhand'] },
   docks: { text: 'tearing up the docks', place: 'the docks', civilians: ['Dockworker'] },
-  'armoured-car': { text: 'hijacking an armoured car', place: 'the armoured car', civilians: ['Security guard', 'Driver'] },
+  'armoured-car': { text: 'hijacking an armoured car', place: 'the armoured car', civilians: [GUARD, 'Driver'] },
   rampage: { text: 'rampaging through the streets', place: 'the rampage', civilians: ['Bystander', 'Commuter'] },
   'turf-war': { text: 'fighting a turf war', place: 'the turf war', civilians: ['Bystander'] },
+  tissue: { text: 'stealing tissue samples', place: 'the hospital', civilians: ['Pathologist', 'Nurse', 'Nurse', 'Patient', 'Porter', GUARD] },
+  research: { text: 'stealing scientific research', place: 'the laboratory', civilians: ['Research scientist', 'Lab technician', 'Lab technician', 'Postdoc', GUARD] },
+  hacking: { text: 'hacking security systems', place: 'the security office', civilians: ['Systems administrator', GUARD, GUARD, 'Office worker'] },
+  petty: { text: 'engaging in petty robbery', place: 'the robbery', civilians: ['Passer-by', 'Passer-by', 'Shopper', 'Tourist'] },
+  checkpoint: { text: 'setting up a checkpoint', place: 'the checkpoint', civilians: ['Motorist', 'Motorist', 'Cyclist', 'Delivery driver'] },
+  arms: { text: 'performing an arms deal', place: 'the warehouse', civilians: ['Night watchman', 'Warehouse worker'] },
   truffle: { text: 'stealing the truffle from a restaurant', place: 'the restaurant', civilians: ['Head chef', 'Waiter', 'Diner', 'Diner', 'Sommelier'] },
+  smuggling: { text: 'smuggling supertech', place: 'the apron', civilians: ['Customs officer', 'Baggage handler', 'Baggage handler', 'Ground crew', 'Pilot'] },
+  parts: { text: 'stealing parts', place: 'the hangars', civilians: ['Aircraft engineer', 'Ground crew', 'Ground crew', GUARD] },
+  freight: { text: 'robbing an airfreight shipment', place: 'the apron', civilians: ['Cargo handler', 'Cargo handler', 'Forklift driver', 'Customs officer'] },
+  meat: { text: 'importing meat products', place: 'the apron', civilians: ['Customs officer', 'Customs officer', 'Sniffer dog handler', 'Baggage handler'] },
+  travel: { text: 'enforcing travel restrictions', place: 'the gates', civilians: ['Passenger', 'Passenger', 'Passenger', 'Pilot', 'Flight attendant'] },
+  // Missions: what you find when you follow a lead there.
+  stash: { text: 'guarding a stash of stolen goods', place: 'the stash', civilians: ['Night watchman', 'Warehouse worker'] },
+  handover: { text: 'handing over a package', place: 'the handover', civilians: ['Passer-by', 'Dockworker', 'Jogger'] },
+  ambush: { text: 'lying in wait', place: 'the ambush', civilians: ['Passer-by', 'Passer-by', 'Dog walker'] },
+  meet: { text: 'meeting a go-between', place: 'the meet', civilians: ['Passer-by', 'Passer-by', 'Parking attendant'] },
+  shipment: { text: 'moving a shipment for their backers', place: 'the shipment', civilians: ['Delivery driver', 'Warehouse worker'] },
+  stronghold: { text: 'running things from their stronghold', place: 'the stronghold', civilians: ['Captive'] },
+  headquarters: { text: 'holding court at their headquarters', place: 'the headquarters', civilians: ['Captive'] },
+  diversion: { text: 'causing chaos to draw you off', place: 'the diversion', civilians: ['Bystander', 'Commuter', 'Shopper'] },
 };

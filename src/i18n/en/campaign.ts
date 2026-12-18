@@ -11,8 +11,9 @@ export const scenes = {
   locked: (civilians: string[], n: number, place: string) =>
     ` The ${[...new Set(civilians.map((x) => x.toLowerCase()))].join(' and ')} ${n === 1 ? 'has' : 'have'} locked themselves inside ${place} while the villains try to break in.`,
   /** `crews`: at a turf war, the two gangs. */
-  brief: (crews: string[] | null, crime: string, civilians: string, locked: string) =>
-    `Caught in the act: ${crews ? `the ${crews[0]} and the ${crews[1]} ` : ''}${crime}${civilians}.${locked} They haven't seen you yet.`,
+  /** `ready`: they were expecting you, and they're already alert. */
+  brief: (crews: string[] | null, crime: string, civilians: string, locked: string, ready = false) =>
+    `Caught in the act: ${crews ? `the ${crews[0]} and the ${crews[1]} ` : ''}${crime}${civilians}.${locked} ${ready ? "They're ready for you." : "They haven't seen you yet."}`,
 };
 
 export const news = {

@@ -195,6 +195,8 @@ export const alive = (b: Battle): Unit[] => b.units.filter((u) => !u.down && !u.
 export const isFoe = (a: Unit, o: Unit): boolean => a.team !== NEUTRAL && o.team !== NEUTRAL && (a.team !== o.team || a.crew !== o.crew);
 /** Are these two on the same side, and in the same crew? */
 export const isAlly = (a: Unit, o: Unit): boolean => a.team === o.team && a.crew === o.crew;
+/** Yours to command: on your side, and not one of the allies who fight alongside you on their own account. */
+export const yours = (u: Unit): boolean => u.team === 0 && !u.ally;
 const sideOf = (u: Unit): Team | undefined => (u.team === NEUTRAL ? undefined : u.team);
 export const unitById = (b: Battle, id: string): Unit | undefined => b.units.find((u) => u.id === id);
 
@@ -2467,7 +2469,8 @@ export function jumpOut(b: Battle, u: Unit): BattleEvent[] {
 export function checkWinner(b: Battle, ev?: BattleEvent[]): Team | null {
   if (b.winner !== null) return b.winner;
   for (const team of [0, 1] as Team[]) {
-    const standing = b.units.some((u) => u.team === team && !u.down && (u.kind === 'hero' || u.kind === 'mook'));
+    // An ally can't win it for you: once your squad is down, the fight's lost.
+    const standing = b.units.some((u) => u.team === team && !u.down && !u.ally && (u.kind === 'hero' || u.kind === 'mook'));
     if (!standing) {
       b.winner = (1 - team) as Team;
       for (const u of b.units) if (u.team === team && !u.down) u.down = true;
@@ -2533,8 +2536,9 @@ export function guarded(b: Battle, u: Unit): boolean {
 }
 
 /**
- * Hostages stay put while they're guarded; everyone else runs for safety, and drops out of the fight once clear.
- * Anyone locked in a vehicle drives it out of there instead.
+ * Hostages stay put while they're guarded; everyone else runs for safety, and drops out of the fight once clear,
+ * except security guards, who draw their guns and come back to help. Anyone locked in a vehicle drives it out of
+ * there instead.
  */
 function civiliansRound(b: Battle, ev: BattleEvent[]): void {
   const sc = b.scene;
@@ -2547,6 +2551,10 @@ function civiliansRound(b: Battle, ev: BattleEvent[]): void {
     else flee(b, u, sc.safe, ev);
     const villains = alive(b).filter((o) => o.team === 1);
     if (b.city.inside(u.x, u.y) || villains.some((o) => reachDist(o, u) < CLEAR_RANGE)) continue;
+    if (u.kind !== 'vehicle' && u.name === strings.people.guard.name) {
+      enlist(b, u, ev);
+      continue;
+    }
     for (const o of new Set([u, ...crew])) {
       o.down = true;
       o.safe = true;
@@ -2555,6 +2563,24 @@ function civiliansRound(b: Battle, ev: BattleEvent[]): void {
     // The police at the cordon let you know, whether or not you saw it.
     log(b, ev, u.kind === 'vehicle' ? strings.battle.getsClearWith(theVehicle(u), crew.map((o) => o.name)) : strings.battle.getsClear(u.name));
   }
+}
+
+/**
+ * A security guard who got clear: they've done their running, and now they're on your side, with the sidearm they
+ * carry on every shift and the training that came with the job. They count as brought out safe whatever happens to
+ * them from here on.
+ */
+function enlist(b: Battle, u: Unit, ev: BattleEvent[]): void {
+  const g = strings.people.guard;
+  u.team = 0;
+  u.kind = 'mook';
+  u.ally = true;
+  u.powers = [
+    { id: `${u.id}-gun`, cls: 'Blaster', rating: 2, element: '山', desc: g.gun.desc, mundane: true, gear: g.gun.name },
+    { id: `${u.id}-training`, cls: 'Striker', rating: 2, element: '地', desc: g.training, mundane: true },
+  ];
+  ev.push({ t: 'status', id: u.id, text: strings.statuses.joins, color: '#8affb0' });
+  log(b, ev, strings.battle.joinsFight(u.name), u.id);
 }
 
 /** Run as far as one turn allows toward `to`, out through the doors. */
@@ -2619,6 +2645,8 @@ export interface SceneSetup {
   held: boolean;
   /** The opening line of the battle log. */
   brief: string;
+  /** They were expecting the heroes: already alert when the fight starts. */
+  alerted?: boolean;
   /** The vehicle they're breaking into, with the civilians locked inside it. */
   vehicle?: VehicleModel;
   /** At a turf war, what each crew is called, by their `crew`. */
@@ -2789,7 +2817,7 @@ function stageScene(b: Battle, setup: SceneSetup, villains: Unit[], at: P, safe:
   const rng = b.rng;
   const cell = b.city.cell(at.x, at.y);
   const bd = setup.indoors && cell.kind === 'floor' ? cell.building : null;
-  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: false, ...(setup.crews && { crews: setup.crews }) };
+  b.scene = { x: at.x, y: at.y, label: setup.label, building: bd, held: setup.held, safe, alerted: !!setup.alerted, ...(setup.crews && { crews: setup.crews }) };
   b.log.push(setup.brief);
   const civilians = setup.civilians.map((name) => newUnit(b, { name, team: NEUTRAL, kind: 'civilian', x: 0, y: 0, powers: [] }));
   // The vehicle they're after, stopped in the street and already dented, with whoever was in it locked inside.

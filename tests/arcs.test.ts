@@ -140,6 +140,7 @@ describe('player-driven leads, false positives, twists, and Thinker analysis', (
     expect(mission).toBeDefined();
     expect(mission!.found).toBe(true);
     expect(mission!.missionKind).toBe('lead');
+    expect(mission!.act).toBe('shipment');
   });
 
   it('supports false positives (clearing independent gangs) and planted ambushes', () => {
@@ -188,6 +189,7 @@ describe('player-driven leads, false positives, twists, and Thinker analysis', (
     expect(ambush).toBeDefined();
     expect(ambush!.missionKind).toBe('ambush');
     expect(ambush!.missionLabel).toBe('Trap Detected');
+    expect(ambush!.act).toBe('ambush');
   });
 
   it('lets you put a Thinker directly on investigating a gang (exposing a wing or clearing an independent)', () => {
@@ -251,6 +253,7 @@ describe('arc completion, power shifts, Endgame, and Postgame cycling', () => {
       advanceDay(c);
       const stronghold = c.sightings.find((s): s is ThreatSighting => s.kind === 'threat' && s.missionKind === 'stronghold' && s.factionId === w.factionId)!;
       expect(stronghold).toBeDefined();
+      expect(stronghold.act).toBe('stronghold');
       const res = winSighting(c, stronghold);
       expect(res.wingBroken).toBeDefined();
     }
@@ -277,6 +280,7 @@ describe('arc completion, power shifts, Endgame, and Postgame cycling', () => {
 
     const hq = c.sightings.find((s): s is ThreatSighting => s.kind === 'threat' && s.missionKind === 'hq')!;
     expect(hq).toBeDefined();
+    expect(hq.act).toBe('headquarters');
     const res = winSighting(c, hq);
     expect(res.orgDefeated).toBeDefined();
     expect(arc.phase).toBe('vacuum');

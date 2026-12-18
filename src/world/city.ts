@@ -127,6 +127,22 @@ export function blockNoCurvedRoad(bx: number, by: number, seed: number): boolean
   return (m & 256) !== 0;
 }
 
+/**
+ * Cached check for whether the whole of block (bx, by) is at least 10 m clear of the inner ring road, the A-roads and
+ * the cross-centre avenues, so nothing there needs to know where they are to draw its junction markings.
+ */
+export function blockClearOfArterials(bx: number, by: number, seed: number): boolean {
+  const i = zoneSlot(bx, by, seed);
+  let m = blockMeta[i];
+  if (!(m & 512)) {
+    // From the middle of the block to its corners is a little under 71 m.
+    const clear = curvedRoadMargin(bx * BLOCK + 50, by * BLOCK + 50, lastZone, seed, false) > 81;
+    m |= clear ? 1536 : 512;
+    blockMeta[i] = m;
+  }
+  return (m & 1024) !== 0;
+}
+
 const ELEV_SLOPE_1 = elevationSlope(1);
 const RIVER_SLOPE_1 = riverSlope(1);
 const FOREST_SLOPE_1 = fbmSlope(4_000, 250, 4);
@@ -352,16 +368,12 @@ export function hqSpot(seed: number): { x: number; y: number } {
 export interface Hospital {
   bx: number;
   by: number;
-  /** Which of the hospital names in the string catalogue it goes by. */
-  name: number;
 }
 
 /** How close two hospitals (or a hospital and the HQ) can be. */
 const HOSPITAL_GAP = 2_500;
 /** How many blocks out from where a hospital is wanted to look for a block to put it on. */
 const HOSPITAL_REACH = 12;
-/** How many hospital names there are to go round. */
-export const HOSPITAL_NAMES = 12;
 
 /** The blocks on the square ring `r` blocks out from (bx, by). */
 function ringBlocks(bx: number, by: number, r: number): [number, number][] {
@@ -392,7 +404,6 @@ export function hospitals(seed: number): Hospital[] {
   const ang = rng.next() * Math.PI * 2;
   const dist = 2_600 + rng.next() * 1_600;
   const wanted = [{ x: Math.cos(ang) * dist, y: Math.sin(ang) * dist }, ...p.nodes.map((n) => ({ x: n.x, y: n.y }))];
-  const names = rng.shuffle(Array.from({ length: HOSPITAL_NAMES }, (_, i) => i));
   const onHighStreet = (bx: number, by: number): boolean =>
     isArterialEdgeX(bx, seed) || isArterialEdgeX(bx + 1, seed) || isArterialEdgeY(by, seed) || isArterialEdgeY(by + 1, seed);
   const dry = (bx: number, by: number): boolean => !isWater(bx * BLOCK + 50, by * BLOCK + 50, seed);
@@ -422,7 +433,7 @@ export function hospitals(seed: number): Hospital[] {
         }
       }
     }
-    if (found) out.push({ bx: found[0], by: found[1], name: names[out.length % names.length] });
+    if (found) out.push({ bx: found[0], by: found[1] });
   }
   if (out.length < HOSPITALS_MIN) {
     const step = 2_000;
@@ -440,7 +451,7 @@ export function hospitals(seed: number): Hospital[] {
       search: for (let r = 0; r <= 3; r++) {
         for (const [bx, by] of ringBlocks(cbx, cby, r)) {
           if (fits(bx, by, 1)) {
-            out.push({ bx, by, name: names[out.length % names.length] });
+            out.push({ bx, by });
             break search;
           }
         }

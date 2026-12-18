@@ -4,16 +4,22 @@ import type { Hero } from '../src/core/generate';
 import type { Power, PowerClass } from '../src/core/powers';
 import { strings } from '../src/i18n';
 import { placeName } from '../src/campaign/places';
+import { battleScene, crimeOrder, planCrime } from '../src/campaign/scenes';
+import type { ThreatSighting } from '../src/campaign/state';
+import { NEUTRAL } from '../src/battle/types';
+import { AIRPORT_SHARE, AIRPORT_TIER, AIRSIDE, CRIMES } from '../src/core/generate';
+import { makeRng } from '../src/core/rng';
 import {
-  AIRPORT_L, AIRPORT_W, Ground, PlanePart, RWY_A0, RWY_A1, RWY_C, STANDS, STAND_A0, STAND_STEP, STAND_STOP, TERM_A0,
-  TERM_A1, airportBuildings, airportGround, airportSite, planeAt, toLocal, toWorld,
+  AIRPORT_L, AIRPORT_W, Ground, HANGAR_A0, HANGAR_A1, HANGAR_C0, PlanePart, RWY_A0, RWY_A1, RWY_C, STANDS, STAND_A0,
+  STAND_STEP, STAND_STOP, TERM_A0, TERM_A1, airportBuildings, airportGround, airportSite, planeAt, toLocal, toWorld,
 } from '../src/world/airport';
 import {
-  BLOCK, Cover, HOSPITAL_NAMES, Part, RoomUse, Zone, blockAllDry, blockInfo, blockZone, buildingAt, buildingsInBlock,
+  BLOCK, Cover, Part, RoomUse, Zone, blockAllDry, blockInfo, blockZone, buildingAt, buildingsInBlock,
   buildingsInRect, coverAt, hospitalSpot, hospitals, hqBlock, isPaved, isWater, onRing, onStreet, partAt, planOf, roomAt,
   type Building,
 } from '../src/world/city';
 import { createBattle, moveProfile } from '../src/battle/rules';
+import { renderTile } from '../src/world/terrain';
 import { findPath } from '../src/battle/nav';
 
 const SEEDS = [1234, 42, 229, 645, 879, 1511];
@@ -78,7 +84,6 @@ describe('hospitals', () => {
     for (const seed of SEEDS) {
       const list = hospitals(seed);
       expect(list.length).toBeGreaterThanOrEqual(6);
-      expect(list.length).toBeLessThanOrEqual(HOSPITAL_NAMES);
       const hq = hqBlock(seed);
       for (const hp of list) {
         expect(blockZone(hp.bx, hp.by, seed)).not.toBe(Zone.Rural);
@@ -86,7 +91,6 @@ describe('hospitals', () => {
         expect(Math.hypot(hp.bx - hq.bx, hp.by - hq.by) * BLOCK).toBeGreaterThanOrEqual(2_500);
         for (const o of list) if (o !== hp) expect(Math.hypot(hp.bx - o.bx, hp.by - o.by) * BLOCK).toBeGreaterThanOrEqual(2_500);
       }
-      expect(new Set(list.map((hp) => hp.name)).size).toBe(list.length);
     }
   });
 
@@ -118,6 +122,31 @@ describe('hospitals', () => {
     }
   });
 
+  it('has a green diamond on each roof, and a green helipad on the ward block', () => {
+    const seed = SEEDS[0];
+    const hp = hospitals(seed)[0];
+    const [main, ae] = blockInfo(hp.bx, hp.by, seed).buildings.filter((b) => b.kind === 'hospital');
+    // Is the roof green at a point? At a zoom close enough for the markings; the roofs are shaded, so roughly.
+    const S = 0.25;
+    const green = (x: number, y: number): boolean => {
+      const buf = new Uint8ClampedArray(8 * 8 * 4);
+      renderTile(buf, x - 4 * S, y - 4 * S, S, 8, seed, false);
+      const i = (4 * 8 + 4) * 4;
+      return buf[i + 1] > buf[i] + 40 && buf[i + 1] > buf[i + 2] + 30;
+    };
+    const mid = (b: Building) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
+    for (const b of [main, ae]) expect(green(mid(b).x, mid(b).y)).toBe(true);
+    // Diamond-shaped: corners out along the axes, but not out on the diagonal, which is plain grey roof.
+    const m = mid(main);
+    expect(green(m.x + 6, m.y)).toBe(true);
+    expect(green(m.x, m.y + 6)).toBe(true);
+    expect(green(m.x + 6, m.y + 6)).toBe(false);
+    // The helipad, at one end of the ward block, beside the lettering.
+    const alongX = main.x1 - main.x0 >= main.y1 - main.y0;
+    const off = Math.max(main.x1 - main.x0, main.y1 - main.y0) / 2 - Math.min(main.x1 - main.x0, main.y1 - main.y0) / 2 - 1;
+    expect(green(alongX ? m.x + off + 1 : m.x + 1.5, alongX ? m.y + 1.5 : m.y + off + 1)).toBe(true);
+  });
+
   it('hosts a fight inside a hospital', () => {
     const seed = SEEDS[0];
     const spot = hospitalSpot(hospitals(seed)[0]);
@@ -132,10 +161,6 @@ describe('hospitals', () => {
     expect(path).not.toBeNull();
     expect(path!.breaks.length).toBe(0);
     expect(roomAt(main, to.x, to.y)).toBe(planOf(main).rooms.indexOf(ward));
-  });
-
-  it('has a name for every hospital a city can have', () => {
-    expect(strings.landmarks.hospitals.length).toBe(HOSPITAL_NAMES);
   });
 });
 
@@ -297,6 +322,95 @@ describe('the airport', () => {
     const ap = airportSite(seed)!;
     expect(placeName((ap.x0 + ap.x1) / 2, (ap.y0 + ap.y1) / 2, seed)).toBe(strings.places.airport);
     expect(placeName(ap.x0 - 3_000, ap.y0 - 3_000, seed)).not.toBe(strings.places.airport);
+  });
+
+  it('has crews smuggling supertech, robbing airfreight, stealing parts and worse out on the apron, among the parked aircraft', () => {
+    const airside = CRIMES.filter((k) => AIRSIDE.has(k.venue));
+    expect(airside.map((k) => k.id).sort()).toEqual(['freight', 'meat', 'parts', 'smuggling', 'travel']);
+    expect(CRIMES.find((k) => k.id === 'parts')!.venue).toBe('hangars');
+    expect(CRIMES.find((k) => k.id === 'travel')!.venue).toBe('gates');
+    for (const seed of SEEDS) {
+      const ap = airportSite(seed)!;
+      const rng = makeRng(seed);
+      for (const k of airside) {
+        for (let i = 0; i < 3; i++) {
+          // Wherever the crew works from: there's only the one airport.
+          const p = planCrime(seed, rng, { x: 0, y: 0 }, k.id);
+          expect(p.crime.id).toBe(k.id);
+          expect(airportGround(p.at.x + 0.5, p.at.y + 0.5, seed)).toBe(Ground.Apron);
+          expect(buildingAt(p.at.x, p.at.y, seed)).toBeNull();
+          expect(coverAt(p.at.x, p.at.y, seed)).toBe(Cover.None);
+          expect(placeName(p.at.x, p.at.y, seed)).toBe(strings.places.airport);
+          expect(p.civilians).toBeGreaterThanOrEqual(k.count[0]);
+          expect(p.civilians).toBeLessThanOrEqual(k.count[1]);
+          // At the gates, between the airliners in front of the terminal; round the hangars, beside their doors.
+          const [a, c] = toLocal(ap, p.at.x + 0.5, p.at.y + 0.5);
+          const gates = a >= TERM_A0 && a < TERM_A1 && Math.abs(c - (STAND_STOP - 20)) < 2;
+          const hangars = a >= HANGAR_A0 && a < HANGAR_A1 && Math.abs(c - (HANGAR_C0 - 22)) < 2;
+          expect(gates || hangars).toBe(true);
+          if (k.venue === 'gates') expect(gates).toBe(true);
+          if (k.venue === 'hangars') expect(hangars).toBe(true);
+        }
+      }
+    }
+    // The airport gets a fixed share of the jobs, split evenly between parts thefts, airfreight robberies and
+    // smuggling, with the meat and the travel restrictions 1% as likely as any of those, as truffle thefts are in town.
+    const order = makeRng(4);
+    const first = new Map<string, number>();
+    const M = 400_000;
+    for (let i = 0; i < M; i++) {
+      const id = crimeOrder(order)[0].id;
+      first.set(id, (first.get(id) ?? 0) + 1);
+    }
+    const airport = airside.reduce((n, k) => n + (first.get(k.id) ?? 0), 0);
+    expect(airport / M).toBeGreaterThan(AIRPORT_SHARE * 0.95);
+    expect(airport / M).toBeLessThan(AIRPORT_SHARE * 1.05);
+    for (const id of ['parts', 'freight', 'smuggling']) {
+      expect((first.get(id) ?? 0) / airport).toBeGreaterThan(0.29);
+      expect((first.get(id) ?? 0) / airport).toBeLessThan(0.37);
+    }
+    for (const id of ['meat', 'travel']) {
+      expect(first.get(id) ?? 0).toBeGreaterThan(10);
+      expect((first.get(id) ?? 0) / airport).toBeLessThan(0.01);
+    }
+    // And they do happen there, from a crew working in town, if it's big enough to take the airport on.
+    const seed = SEEDS[0];
+    const rng = makeRng(3);
+    const N = 10_000;
+    const share = (crew: Hero[]) => {
+      let there = 0;
+      for (let i = 0; i < N; i++) if (AIRSIDE.has(planCrime(seed, rng, { x: 2_000, y: -1_500 }, undefined, crew).crime.venue)) there++;
+      return there / N;
+    };
+    const big = share([H('Titan', P('Brute', AIRPORT_TIER))]);
+    expect(big).toBeGreaterThan(AIRPORT_SHARE * 0.75);
+    expect(big).toBeLessThan(AIRPORT_SHARE * 1.25);
+    expect(share([H('Bruiser', P('Brute', AIRPORT_TIER - 1))])).toBe(0);
+    // The fight is out on the apron, with a customs officer caught up in it who runs for it rather than being held.
+    const p = planCrime(seed, makeRng(9), { x: 0, y: 0 }, 'smuggling');
+    const s = { id: 'smug', kind: 'threat', x: p.at.x, y: p.at.y, act: 'smuggling', crime: p.crime.text, civilians: 2 } as unknown as ThreatSighting;
+    const scene = battleScene(s)!;
+    expect(scene.indoors).toBe(false);
+    expect(scene.held).toBe(false);
+    expect(scene.label).toBe('the apron');
+    expect(scene.civilians[0]).toBe('Customs officer');
+    expect(scene.brief).toContain('smuggling supertech');
+    const b = createBattle({ worldSeed: seed, seed: 5, center: p.at, player: [{ hero: H('A', P('Blaster', 4)) }], enemy: [{ hero: H('B', P('Blaster', 4)) }, { hero: H('C', P('Brute', 3)) }], scene });
+    const civilians = b.units.filter((u) => u.team === NEUTRAL);
+    expect(civilians.length).toBe(2);
+    expect(civilians.map((u) => u.name)).toContain('Customs officer');
+    for (const u of b.units) {
+      expect(isWater(u.x, u.y, seed)).toBe(false);
+      expect(buildingAt(u.x, u.y, seed)).toBeNull();
+    }
+    // Enforcing travel restrictions: passengers held at the gates.
+    const t = planCrime(seed, makeRng(10), { x: 0, y: 0 }, 'travel');
+    const ts = { id: 'trav', kind: 'threat', x: t.at.x, y: t.at.y, act: 'travel', crime: t.crime.text, civilians: 3 } as unknown as ThreatSighting;
+    const travel = battleScene(ts)!;
+    expect(travel.held).toBe(true);
+    expect(travel.label).toBe('the gates');
+    expect(travel.civilians[0]).toBe('Passenger');
+    expect(travel.brief).toContain('enforcing travel restrictions (3 hostages)');
   });
 
   it('hosts a fight on the apron', () => {

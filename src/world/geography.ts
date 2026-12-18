@@ -398,6 +398,26 @@ export function ringDistance(x: number, y: number, ring: RingDef): number {
   return Math.abs(ringSigned(x, y, ring));
 }
 
+/** The slope of the last curve `radialCurve` or `crossCurve` worked out, across it per metre along. */
+let curveSlope = 0;
+
+/** How far across its axis radial `rad` runs `along` it, `irOff` outside the inner ring; its slope in `curveSlope`. */
+function radialCurve(along: number, rad: RadialRoad, irOff: number): number {
+  const fade = irOff < 2_500 ? Math.max(0, irOff) / 2_500 : 1;
+  const sFade = fade * fade * (3 - 2 * fade);
+  const phase1 = along / rad.w1 + rad.p1;
+  const phase2 = along / rad.w2 + rad.p2;
+  curveSlope = sFade * ((rad.a1 / rad.w1) * Math.cos(phase1) + (rad.a2 / rad.w2) * Math.cos(phase2));
+  return sFade * (rad.a1 * Math.sin(phase1) + rad.a2 * Math.sin(phase2));
+}
+
+/** How far across its axis cross-centre avenue `cr` runs `along` it; its slope in `curveSlope`. */
+function crossCurve(along: number, cr: CrossRoad): number {
+  const phase = along / 2_600 + cr.p1;
+  curveSlope = (cr.a1 / 2_600) * Math.cos(phase);
+  return cr.off + cr.a1 * Math.sin(phase);
+}
+
 export function radialDistance(x: number, y: number, rad: RadialRoad, innerRing: RingDef): number {
   const along = x * rad.c + y * rad.s;
   if (along < rad.startAlong) return Infinity;
@@ -406,13 +426,8 @@ export function radialDistance(x: number, y: number, rad: RadialRoad, innerRing:
   // Stop cleanly at the exact inner ring boundary (no inward stubs or outward gaps).
   const irOff = ringSigned(x, y, innerRing);
   if (irOff < -10) return Infinity;
-  const fade = irOff < 2_500 ? Math.max(0, irOff) / 2_500 : 1;
-  const sFade = fade * fade * (3 - 2 * fade);
-  const phase1 = along / rad.w1 + rad.p1;
-  const phase2 = along / rad.w2 + rad.p2;
-  const curve = sFade * (rad.a1 * Math.sin(phase1) + rad.a2 * Math.sin(phase2));
-  const slope = sFade * ((rad.a1 / rad.w1) * Math.cos(phase1) + (rad.a2 / rad.w2) * Math.cos(phase2));
-  return Math.abs(across - curve) / Math.sqrt(1 + slope * slope);
+  const curve = radialCurve(along, rad, irOff);
+  return Math.abs(across - curve) / Math.sqrt(1 + curveSlope * curveSlope);
 }
 
 export function crossDistance(x: number, y: number, cr: CrossRoad, innerRing: RingDef): number {
@@ -422,10 +437,39 @@ export function crossDistance(x: number, y: number, cr: CrossRoad, innerRing: Ri
   if (Math.abs(across - cr.off) > 520) return Infinity;
   // Stay strictly inside the inner ring (no sticking-out whiskers).
   if (ringSigned(x, y, innerRing) > 10) return Infinity;
-  const phase = along / 2_600 + cr.p1;
-  const curve = cr.off + cr.a1 * Math.sin(phase);
-  const slope = (cr.a1 / 2_600) * Math.cos(phase);
-  return Math.abs(across - curve) / Math.sqrt(1 + slope * slope);
+  const curve = crossCurve(along, cr);
+  return Math.abs(across - curve) / Math.sqrt(1 + curveSlope * curveSlope);
+}
+
+// How far along a curved road a point beside it is, for dashing the lines painted on it: where along the road the
+// point straight across from it is, so the dashes of every lane line up. The ring's is in metres round its mean
+// radius, which comes back to the same place every lap.
+
+export function ringAlong(x: number, y: number, ring: RingDef): number {
+  const th = Math.atan2(y - ring.cy, x - ring.cx);
+  const ux = Math.cos(th);
+  const uy = Math.sin(th);
+  const c2 = 2 * ux * ux - 1;
+  const s2 = 2 * ux * uy;
+  const c3 = ux * (4 * ux * ux - 3);
+  const s3 = uy * (3 - 4 * uy * uy);
+  const target = ring.r0 + ring.a1 * c2 + ring.b1 * s2 + ring.a2 * c3 + ring.b2 * s3 + ring.a3 * ux + ring.b3 * uy;
+  // How fast the ring's radius changes with the angle.
+  const dt = 2 * (ring.b1 * c2 - ring.a1 * s2) + 3 * (ring.b2 * c3 - ring.a2 * s3) + ring.b3 * ux - ring.a3 * uy;
+  const off = Math.hypot(x - ring.cx, y - ring.cy) - target;
+  return ring.r0 * (th + (off * dt) / (target * target + dt * dt));
+}
+
+export function radialAlong(x: number, y: number, rad: RadialRoad, innerRing: RingDef): number {
+  const along = x * rad.c + y * rad.s;
+  const off = -x * rad.s + y * rad.c - radialCurve(along, rad, ringSigned(x, y, innerRing));
+  return along + (off * curveSlope) / (1 + curveSlope * curveSlope);
+}
+
+export function crossAlong(x: number, y: number, cr: CrossRoad): number {
+  const along = x * cr.c + y * cr.s;
+  const off = -x * cr.s + y * cr.c - crossCurve(along, cr);
+  return along + (off * curveSlope) / (1 + curveSlope * curveSlope);
 }
 
 /** Is block boundary `bx` (i.e. coordinate `x = bx * BLOCK`) an irregular local high street? */

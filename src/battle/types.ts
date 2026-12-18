@@ -37,6 +37,11 @@ export interface Unit {
    */
   crew?: number;
   kind: UnitKind;
+  /**
+   * On your side but not yours to command: a security guard who got clear, drew their gun and came back to help. The
+   * AI moves them once you've had your turn, and whatever happens to them isn't held against you.
+   */
+  ally?: boolean;
   heroId?: string;
   /** Minions and turrets belong to the unit that created them. */
   ownerId?: string;

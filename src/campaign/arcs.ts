@@ -774,7 +774,7 @@ function makeDistinguishedSighting(
     act?: string;
   },
 ): ThreatSighting {
-  const { crime, at, civilians } = planCrime(c.worldSeed, rng, opts.at, opts.act);
+  const { crime, at, civilians } = planCrime(c.worldSeed, rng, opts.at, opts.act, opts.members);
   const reward = Math.round(threatReward(rng, opts.tier, 3) * (opts.rewardMult ?? 1.25));
   const threat: Threat = {
     name: opts.name,
@@ -855,7 +855,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
       leadId: lead.id,
       tier,
       rewardMult: 1.1,
-      act: 'workshop',
+      act: 'stash',
     });
     lead.outcomeNote = strings.arcs.stashTracked(analyst.name, lead.title, f?.name);
     addCaseNote(arc, c.day, lead.outcomeNote, 'info');
@@ -894,7 +894,8 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
       leadId: lead.id,
       tier: Math.max(tier, ...members.map(heroTier)),
       rewardMult: 1.4,
-      act: 'docks',
+      // Spotted, it's an ambush; otherwise it's what it looks like until the shooting starts.
+      act: spottedTrap ? 'ambush' : 'handover',
     });
     lead.outcomeNote = spottedTrap ? strings.arcs.sawThrough(analyst.name, lead.title) : strings.arcs.clandestine(analyst.name, lead.title);
     addCaseNote(arc, c.day, lead.outcomeNote, spottedTrap ? 'warn' : 'info');
@@ -939,7 +940,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
       tier,
       rewardMult: 2.2,
       expiresDays: 9,
-      act: 'councillor',
+      act: 'headquarters',
     });
     org.hqSightingId = s.id;
     // Pre-reveal some powers if analysed by a strong Thinker.
@@ -983,7 +984,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
       leadId: lead.id,
       tier: Math.max(band.minTier, ...members.map(heroTier)),
       rewardMult: 1.3,
-      act: 'docks',
+      act: 'meet',
     });
     lead.outcomeNote = strings.arcs.twist(analyst.name, lead.title, f.name);
     addCaseNote(arc, c.day, lead.outcomeNote, 'good');
@@ -1019,7 +1020,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
       tier,
       rewardMult: 1.6,
       expiresDays: 7,
-      act: 'workshop',
+      act: 'stronghold',
     });
     targetWing.strongholdId = s.id;
     lead.outcomeNote = strings.arcs.strongholdFound(analyst.name, f.name, placeName(s.x, s.y, c.worldSeed));
@@ -1044,7 +1045,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     leadId: lead.id,
     tier: Math.max(band.minTier, ...members.map(heroTier)),
     rewardMult: 1.25,
-    act: 'armoured-car',
+    act: 'shipment',
   });
   lead.outcomeNote = strings.arcs.tracedOp(analyst.name, lead.title, f.name);
   addCaseNote(arc, c.day, lead.outcomeNote, 'good');
@@ -1368,7 +1369,7 @@ function mastermindPushback(c: Campaign, rng: Rng): void {
         tier: Math.max(band.minTier, heroTier(hit.hero)),
         rewardMult: 1.35,
         expiresDays: 3,
-        act: 'rampage',
+        act: 'diversion',
       });
       const msg = strings.arcs.retaliation(hit.hero.name, placeName(at.x, at.y, c.worldSeed));
       news(c, msg, 'bad', at);

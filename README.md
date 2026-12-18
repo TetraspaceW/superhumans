@@ -91,9 +91,14 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   takes that as damage, up to the HP it has left. A weak shot through a tree's crown loses more than half of itself;
   a heavy one loses a little and blows a hole through, opening the sight line along it.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
-  so the same city stays consistent from region view down to lane markings. Hospitals (`hospitals` in
-  `src/world/city.ts`) stand in the inner city and each town centre, with wards, an A&E and a helipad, and are named on
-  the map. Out in open country there's an airport (`src/world/airport.ts`): a runway with curving taxiways and
+  so the same city stays consistent from region view down to lane markings: a double yellow line down the high
+  streets, the inner ring road, the A-roads and the cross-centre avenues, and dashed lines between their lanes in town
+  (`arterialLaneAt` in `src/world/highways.ts`). Every junction is marked the same way, measured out from the edge of
+  the road crossed: a clear box, a zebra crossing on each arm, then the lines again. A side street running into a major
+  road gets the crossing, and the major road's lines run on past it; where two roads meet at under 30° the junction is
+  left plain. Hospitals (`hospitals` in
+  `src/world/city.ts`) stand in the inner city and each town centre, with wards, an A&E, green diamonds on the roofs
+  and a green helipad. Out in open country there's an airport (`src/world/airport.ts`): a runway with curving taxiways and
   high-speed exits, an apron with airliners parked at the stands, a terminal, hangars, a fire station and a control
   tower, a car park inside a loop road, and an access road out to the nearest trunk road.
 - **Motorways** (`src/world/highways.ts`): the orbital and the radial motorways each run in a corridor of their own: a
@@ -111,7 +116,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   often doesn't know who's really paying them. Fighting crimes drops expiring leads onto the Caseboard (which starts
   switched off until you pick up your first thread); assigning roster members to analyse leads (pulling them off combat
   duty; Thinkers, detectives and vigilantes work much faster) uncovers traced operations — including false positives,
-  staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Toppling an organisation triggers a power
+  staged ambushes, wing strongholds, and finally the distant Mastermind's HQ. Each kind of mission is fought in a
+  scene of its own, which no crew ever picks for an ordinary job: a stash or a stronghold in a warehouse, a courier's
+  handover at the water's edge, a cut-out's meet or a shipment out on the road, an ambush or a hired rogue's diversion
+  in the street, and the Mastermind holding court in an office block. Ambushers are expecting you, so that fight starts
+  with them already alert rather than busy with the job, and so does a courier drop, which is the same trap unspotted. Toppling an organisation triggers a power
   vacuum and shifts the balance of power, escalating across the city's scale while keeping lower-tier street jobs and
   recruits alive.
 - **Roster & Retention** (`src/campaign/state.ts`): rosters can grow up to 16 members, and retaining everyone
@@ -122,13 +131,26 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   localStorage's 5 MB would only hold a hundred or so. Loading a slot runs it through `parseSave`, so old slots are
   upgraded like the autosave.
 - **Crime scenes** (`src/campaign/scenes.ts`, `CRIMES` in `src/core/generate.ts`): every job happens somewhere that
-  suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, the
-  waterfront, the open street. Go after them and you catch them in the act: the crew starts inside the bank with the
+  suits it, found near the crew's turf: a bank or office block downtown, a house or corner shop in the suburbs, a
+  warehouse for an arms deal, the waterfront, a road for a checkpoint, the open street for a mugging. There are only a
+  handful of hospitals, so a crew will go up to 4 km to steal tissue samples from one. Crews only go for the jobs they
+  could pull (`canPull`): hacking security systems or stealing scientific research takes a Thinker or a Tinker, a
+  Tinker's workshop or tissue samples takes a Tinker, and a rampage takes a Brute, Blaster, Shaker, Breaker or Changer
+  (training and kit don't count). Raiding a police evidence locker, kidnapping a city councillor or holding up the
+  ferry terminal takes a superhuman of tier 4 or more, and anyone stronger than tier 4 is past petty robbery and
+  shaking down corner shops (a crime's `minTier` and `maxTier`). The airport is for the big players: crews led by a superhuman of tier 6 or more
+  (`AIRPORT_TIER`) come out to it from anywhere, for a fixed 3% of their jobs (`AIRPORT_SHARE`). There they steal parts
+  round the hangars, or rob an airfreight shipment or smuggle supertech out on the apron among the parked airliners
+  (and, 1% as often, import meat products, or enforce travel restrictions at the gates). Go after them and you catch them in the act: the crew starts inside the bank with the
   hostages huddled round a guard and goons on the doors, and your squad arrives from down the street. They get on with
   the job until they see you or hear a fight. Civilians are a third side: they can be targeted like any other NPC, and blasts, quakes,
   fire and collapsing buildings hurt them. Hostages stay put while a villain is within 12 m; bystanders, and hostages
-  nobody is guarding, run for it and are safe once they're outside and clear of the villains. Each civilian brought out
-  safe earns 10% of the job's reward, each one your side hurts costs 20%, and the ones the villains hurt make the news.
+  nobody is guarding, run for it and are safe once they're outside and clear of the villains. A security guard who gets
+  clear doesn't go home: they draw their gun and come back to help, an ally with a Blaster 2 sidearm and Striker 2
+  training who isn't yours to command. The AI moves your allies once you've had your turn, the villains fight them like
+  anyone else on your side, and they can't win the fight for you once your squad is down. Each civilian brought out
+  safe earns 10% of the job's reward, each one your side hurts costs 50%, and the ones the villains hurt make the news.
+  A guard counts as brought out safe the moment they get clear, whatever happens to them after that.
   A turf war takes two gangs: it's only ever a job for a gang with a neighbour to fight, and a crew from each is there,
   squared up at either end of the street. The crews share the villains' turn but are each other's enemies (a unit's
   `crew`): until they notice you they fight each other, and once one of your squad is close enough for them to hit by

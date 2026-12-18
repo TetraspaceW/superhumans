@@ -1249,14 +1249,14 @@ export function runUnit(b: Battle, u: Unit): BattleEvent[] {
   return [...out, ...moved, ...(late ? [...late, ...regroup(b, u)] : [])];
 }
 
-/** Yields each unit's events in turn so the UI can animate between steps. */
-export function* aiTurn(b: Battle, team: Team): Generator<BattleEvent[]> {
+/** Yields each unit's events in turn so the UI can animate between steps. `only`: which of the team's units to run. */
+export function* aiTurn(b: Battle, team: Team, only: (u: Unit) => boolean = () => true): Generator<BattleEvent[]> {
   // Ordering within a turn:
   // 1. Support (Analyze, Suppress, Empower) and non-attacking scouts (Recon drones) open up sight and debuffs first.
   // 2. AoE Shakers and Shock (雷) attackers go next so they soften clusters, lay Glare, or stun (0% dodge!) before
   //    single-target attackers focus-fire and light units/turrets finish off low-HP targets without overkill.
   const pri = new Map<Unit, number>();
-  const units = b.units.filter((u) => u.team === team && !u.down);
+  const units = b.units.filter((u) => u.team === team && !u.down && only(u));
   for (const u of units) {
     const acts = actionsFor(b, u);
     const sup = acts.some((a) => a.kind === 'analyze' || a.kind === 'suppress' || a.kind === 'empower');
@@ -1279,3 +1279,6 @@ export function* aiTurn(b: Battle, team: Team): Generator<BattleEvent[]> {
     if (ev.length) yield ev;
   }
 }
+
+/** Your allies' share of your turn, once you've had yours: they fight alongside you, but on their own account. */
+export const alliesTurn = (b: Battle): Generator<BattleEvent[]> => aiTurn(b, 0, (u) => !!u.ally);

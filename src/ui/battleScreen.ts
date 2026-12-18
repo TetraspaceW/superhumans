@@ -2,13 +2,13 @@ import { ELEMENT_INFO } from '../core/elements';
 import { formatMeters, formatNum } from '../core/format';
 import { vehicleSpeed } from '../core/vehicles';
 import { STOPPED, stoppingDistance } from '../battle/drive';
-import { aiTurn, runUnit } from '../battle/ai';
+import { aiTurn, alliesTurn, runUnit } from '../battle/ai';
 import { FIELD_INFO, fieldsAt } from '../battle/fields';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, attacksOn, awarenessOf, beginTurn, blurOf, board, boardError, canBreakWalls, capital, classSymbol,
   effectivePowers, endTurn, findStandable, getOut, groundAt, guarded, hardest, hpOf, moveBudget, moveUnit,
   driveOptions, handling, jumpOut, jumpRisk, kmh, knowsCell, restoreBattle, riders, routeTo, running, setAvoidWalls, snapshotBattle, speedOf, teamAwareness, theVehicle,
-  unitById, unitStats, vehicleKind, vehicleOf, layoutRange, type BattleSnapshot,
+  unitById, unitStats, vehicleKind, vehicleOf, layoutRange, yours, type BattleSnapshot,
 } from '../battle/rules';
 import type { ActionDef, Battle, BattleEvent, Crater, Target, Team, Unit } from '../battle/types';
 import { fieldTip, fieldsMove } from '../render/fields';
@@ -40,7 +40,7 @@ export interface BattleOutcome {
 const { hud } = strings;
 
 /** Whose side `u` is on: at a turf war, the crew's name. */
-const sideName = (b: Battle, u: Unit): string => (u.crew !== undefined && b.scene?.crews?.[u.crew]) || hud.sides[u.team];
+const sideName = (b: Battle, u: Unit): string => (u.crew !== undefined && b.scene?.crews?.[u.crew]) || (u.ally ? hud.allySide : hud.sides[u.team]);
 
 /**
  * A battle, played on the map: your orders (by pointer, keyboard and HUD), the turns going round, and the HUD that
@@ -163,7 +163,7 @@ export class BattleScreen implements Scene {
       selected: u,
       action: this.mode.kind === 'action' ? this.mode.a : this.previewAction,
       hover: this.hover,
-      overlays: this.canPlay() && !!u && u.team === 0 && !u.down,
+      overlays: this.canPlay() && !!u && yours(u) && !u.down,
     };
   }
 
@@ -199,7 +199,7 @@ export class BattleScreen implements Scene {
     }
     const target = hit?.members[0].u;
     const u = this.selected;
-    const mine = u && u.team === 0 && this.canPlay();
+    const mine = u && yours(u) && this.canPlay();
     // With no hover to show what a tap would do first, the first tap on a spot shows it and the second does it.
     // Picking someone out to look at needs only the one.
     const selecting = target && (!mine || u.kind === 'vehicle' || (this.mode.kind === 'move' && target.team === u.team && !(target.kind === 'vehicle' && this.canBoard(target))));
@@ -364,7 +364,7 @@ export class BattleScreen implements Scene {
   }
 
   private selectNext(): void {
-    const mine = this.b.units.filter((u) => u.team === 0 && !u.down && (u.kind !== 'vehicle' || riders(this.b, u).length));
+    const mine = this.b.units.filter((u) => yours(u) && !u.down && (u.kind !== 'vehicle' || riders(this.b, u).length));
     if (!mine.length) return;
     const ready = mine.filter((u) => !u.acted || u.moveLeft >= 1);
     const list = ready.length ? ready : mine;
@@ -456,16 +456,12 @@ export class BattleScreen implements Scene {
     this.busy = true;
     this.updateTip();
     this.renderHud();
-    this.banner(hud.enemyTurn);
-    await this.playback.run(() => endTurn(this.b));
-    // The enemy's moves play out one at a time.
-    const gen = aiTurn(this.b, 1);
-    const next = () => {
-      const step = gen.next();
-      return step.done ? null : step.value;
-    };
-    while (this.b.winner === null) {
-      if (!(await this.playback.run(next))) break;
+    // Your allies go once you're done, then the enemy, their moves played out one at a time.
+    await this.playSteps(alliesTurn(this.b));
+    if (this.b.winner === null) {
+      this.banner(hud.enemyTurn);
+      await this.playback.run(() => endTurn(this.b));
+      await this.playSteps(aiTurn(this.b, 1));
     }
     if (this.b.winner === null) {
       await this.playback.run(() => beginTurn(this.b, 0));
@@ -475,6 +471,17 @@ export class BattleScreen implements Scene {
     this.renderHud();
     this.checkEnd();
     if (!this.ended) this.selectNext();
+  }
+
+  /** Play out an AI's turn a unit at a time, until it's done or the fight is. */
+  private async playSteps(gen: Generator<BattleEvent[]>): Promise<void> {
+    const next = () => {
+      const step = gen.next();
+      return step.done ? null : step.value;
+    };
+    while (this.b.winner === null) {
+      if (!(await this.playback.run(next))) break;
+    }
   }
 
   private retreat(): void {
@@ -586,9 +593,22 @@ export class BattleScreen implements Scene {
       );
     };
     // Whoever is riding in a vehicle is listed under it.
-    for (const u of b.units.filter((x) => x.team === 0 && !x.down && !x.aboard)) {
+    for (const u of b.units.filter((x) => yours(x) && !x.down && !x.aboard)) {
       this.els.squad.append(row(u, false));
       if (u.kind === 'vehicle') for (const r of riders(b, u)) this.els.squad.append(row(r, true));
+    }
+    // Allies, to find them by: they aren't yours to order about.
+    for (const u of b.units.filter((x) => x.ally && !x.down && !x.aboard)) {
+      this.els.squad.append(
+        h(
+          'div',
+          { class: `squad-row minor${u === this.selected ? ' sel' : ''}`, onclick: () => { this.select(u); void this.focus(u); } },
+          h('span', { class: 'sym', style: { color: unitColor(u) } }, classSymbol(u)),
+          h('span', { class: 'nm' }, u.name),
+          hpBar(u.health),
+          h('span', { class: 'flags', title: hud.ally }, hud.allyFlag),
+        ),
+      );
     }
     this.renderPanel();
     this.onHud?.(b);
@@ -629,6 +649,10 @@ export class BattleScreen implements Scene {
     );
     if (u.kind === 'civilian') {
       p.append(h('div', { class: 'muted small' }, this.civilianNote(u)));
+      return;
+    }
+    if (u.ally) {
+      p.append(h('div', { class: 'muted small' }, hud.ally));
       return;
     }
     if (!mine) {
@@ -763,7 +787,7 @@ export class BattleScreen implements Scene {
   }
 
   private toggleSmashWalls(u: Unit): void {
-    if (!this.canPlay() || u.team !== 0 || u.down || !canBreakWalls(u)) return;
+    if (!this.canPlay() || !yours(u) || u.down || !canBreakWalls(u)) return;
     setAvoidWalls(this.b, u, !u.avoidWalls);
     this.renderHud();
     this.updateTip();
@@ -923,7 +947,7 @@ export class BattleScreen implements Scene {
         if (wearNote(u)) lines.push(h('div', { class: 'small bad' }, wearNote(u)));
         if (mine || u.team === 2) lines.push(h('div', { class: 'small' }, inside.length ? hud.aboard(mine, strings.list(inside.map((r) => r.name))) : hud.empty));
         const sel = this.selected;
-        if (sel && sel.team === 0 && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
+        if (sel && yours(sel) && sel !== u && this.mode.kind === 'move' && this.canPlay()) {
           if (this.canBoard(u)) lines.push(h('div', { class: 'hint' }, hud.getsIn(sel.name)));
           else if (sel.kind !== 'vehicle' && sel.aboard !== u.id) lines.push(h('div', { class: 'hint' }, boardError(this.b, sel, u) ?? hud.outOfTheirReach(sel.name)));
         }
@@ -934,7 +958,7 @@ export class BattleScreen implements Scene {
       if (u.kind === 'civilian') lines.push(h('div', { class: 'muted small' }, this.civilianNote(u)));
       else lines.push(h('div', { class: 'chips' }, known.map((p) => powerChip(p)), !mine && !u.analyzed ? h('span', { class: 'muted small' }, hud.threatShort(st.maxRating)) : null));
       const sel = this.selected;
-      if (sel && u.team !== sel.team && sel.team === 0 && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
+      if (sel && u.team !== sel.team && yours(sel) && this.canPlay() && !sel.acted && this.mode.kind === 'move') {
         lines.push(h('div', { class: 'hint' }, this.previews.attackHint(sel, u)));
       }
       if (!mine) {
