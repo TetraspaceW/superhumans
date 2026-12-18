@@ -79,17 +79,31 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   partition or door cell is breached when the hits on it exceed its HP, and a building collapses, crushing anyone
   inside, when the hits on it exceed its structure HP. Shakers deal ×6 to structures, Brutes/Breakers ×3.
 - **Cover** (`coverAt` in `src/world/city.ts`): tree canopies in parks, yards and woods, hedgerows round the fields,
-  and the fences and hedges between suburban back yards block sight but not shots or anyone walking through. Someone
+  the fences and hedges between suburban back yards, and the fuselages and engines of aircraft parked at the airport
+  (anyone can walk under their wings) block sight but not shots or anyone walking through. Someone
   behind a hedge can't be seen from beyond earshot, but a Blaster can shoot straight through it at anyone their side
   has spotted. The cells people stand in don't count, so from the edge of a wood you can see out, and be seen. Cover
   is decided cell by cell the way the map draws it close up, so what looks like a hedge hides people. It has a little
-  HP (fence 20, hedge 40, tree 80): blasts, craters and wildfire tear through it like any structural hit, and you can
+  HP (fence 20, hedge 40, tree 80, aircraft 100): blasts, craters and wildfire tear through it like any structural hit, and you can
   aim a punch or a shot at a cell of it to open a sight line. A shot through it, hit or miss, loses some of itself on
-  the way: each metre soaks up a share of what's left of the shot (`COVER_SOAK`: tree 10%, hedge 15%, fence 20%) and
+  the way: each metre soaks up a share of what's left of the shot (`COVER_SOAK`: tree 10%, hedge 15%, fence 20%,
+  aircraft 25%) and
   takes that as damage, up to the HP it has left. A weak shot through a tree's crown loses more than half of itself;
   a heavy one loses a little and blows a hole through, opening the sight line along it.
 - **City** (`src/world/terrain.ts`): the map is a pure function of (x, y) rendered into a tile pyramid by web workers,
-  so the same city stays consistent from region view down to lane markings.
+  so the same city stays consistent from region view down to lane markings. Hospitals (`hospitals` in
+  `src/world/city.ts`) stand in the inner city and each town centre, with wards, an A&E and a helipad, and are named on
+  the map. Out in open country there's an airport (`src/world/airport.ts`): a runway with curving taxiways and
+  high-speed exits, an apron with airliners parked at the stands, a terminal, hangars, a fire station and a control
+  tower, a car park inside a loop road, and an access road out to the nearest trunk road.
+- **Motorways** (`src/world/highways.ts`): the orbital and the radial motorways each run in a corridor of their own: a
+  three-lane dual carriageway with a central reservation, hard shoulders and crash barriers, a planted verge out to a
+  boundary fence and, in town, a service road outside the fence. Local streets either bridge the motorway or run into
+  the service road at a T-junction; high streets and A-roads cross at junctions with slip roads, and where a radial
+  meets the orbital there is a cloverleaf. A block the motorway (or another curved road) cuts across is laid out
+  afresh on the largest rectangle left clear of it, so houses face the service road with driveways out to it; the
+  land left over is planted, a car park, or near a junction a retail park. The junctions are found once per seed by
+  walking each motorway.
 - **Underworld & Caseboard** (`src/campaign/underworld.ts`, `src/campaign/arcs.ts`, `src/ui/caseboard.ts`): villains are a persistent cast. Each has a record that outlives any
   fight: wounds, notoriety, which powers you've seen them use, time in custody. Alongside genuine independent gangs and
   rogues, hidden overarching organisations rolled from composable traits (Arms Patron, Cutouts, Prison Pipeline,

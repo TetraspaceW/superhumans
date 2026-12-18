@@ -12,10 +12,13 @@ import type { ThreatSighting } from './state';
 /** How far a crew will go from where it works to find the right kind of place. */
 const SEARCH = 1_500;
 
+/** None of the crimes suits a hospital or the airport's buildings: no bank jobs in a hangar. */
+const LANDMARK = new Set<Building['kind']>(['hospital', 'terminal', 'hangar', 'control']);
+
 const FITS: Record<Exclude<Venue, 'open' | 'shore'>, (b: Building) => boolean> = {
-  tower: (b) => !b.house,
+  tower: (b) => !b.house && !LANDMARK.has(b.kind),
   house: (b) => b.house,
-  building: () => true,
+  building: (b) => !LANDMARK.has(b.kind),
 };
 
 /** The blocks on the square ring `r` blocks out from (bx, by). */

@@ -21,7 +21,8 @@ import { pulseArea } from '../render/pulse';
 import { withAlpha } from '../render/effects';
 import type { MapView, PointerInfo, Scene } from '../render/mapview';
 import { drawToken, outlinedText } from '../render/tokens';
-import { hqSpot } from '../world/city';
+import { airportSite } from '../world/airport';
+import { hospitalSpot, hospitals, hqSpot } from '../world/city';
 import { heroCard, powerChip } from './cards';
 import { openCaseboard } from './caseboard';
 import { clear, h, toast } from './dom';
@@ -112,6 +113,7 @@ export class HubScreen implements Scene {
   drawWorld(ctx: CanvasRenderingContext2D, v: MapView, now: number): void {
     const cam = v.cam;
     this.drawTurf(ctx, cam);
+    this.drawLandmarks(ctx, cam);
     const hq = hqSpot(this.c.worldSeed);
     // Fade the floating HQ emblem away once zoomed right in so the bespoke HQ building & floor plan shine through.
     if (cam.mpp >= 0.85) {
@@ -158,6 +160,46 @@ export class HubScreen implements Scene {
       });
       this.placed.push({ s, sx: x, sy: y });
     }
+  }
+
+  /**
+   * The hospitals and the airport, named on the map: hospitals quietly, in small grey type, across a few districts'
+   * worth of zoom; the airport with a badge, from the district grid out to the whole region. Close in, the buildings
+   * speak for themselves.
+   */
+  private drawLandmarks(ctx: CanvasRenderingContext2D, cam: Camera): void {
+    const seed = this.c.worldSeed;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const onScreen = (x: number, y: number): boolean => x >= -100 && y >= -40 && x <= cam.w + 100 && y <= cam.h + 40;
+    if (cam.mpp >= 1.5 && cam.mpp <= 12) {
+      const names = strings.landmarks.hospitals;
+      ctx.font = '500 10px system-ui, sans-serif';
+      for (const hp of hospitals(seed)) {
+        const p = hospitalSpot(hp);
+        const x = cam.sx(p.x);
+        const y = cam.sy(p.y);
+        if (onScreen(x, y)) outlinedText(ctx, names[hp.name % names.length], x, y, 'rgba(226,230,234,0.78)', 'rgba(0,0,0,0.55)', 2.5);
+      }
+    }
+    const ap = airportSite(seed);
+    if (ap && cam.mpp >= 4) {
+      const x = cam.sx((ap.x0 + ap.x1) / 2);
+      const y = cam.sy((ap.y0 + ap.y1) / 2);
+      if (onScreen(x, y)) {
+        const r = 8;
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2);
+        ctx.fillStyle = '#4f86c6';
+        ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+        ctx.font = '700 12px "DejaVu Sans", system-ui, sans-serif';
+        outlinedText(ctx, '✈', x, y + 1, '#fff', 'rgba(0,0,0,0.4)');
+        ctx.font = '600 11px system-ui, sans-serif';
+        outlinedText(ctx, strings.landmarks.airport, x, y + r + 9, '#f2f4f8', 'rgba(0,0,0,0.8)');
+      }
+    }
+    ctx.restore();
   }
 
   /** Each gang's turf: a dashed circle in its colour, labelled when there's room. */

@@ -2,6 +2,7 @@
 
 import type { Rng } from '../core/rng';
 import { strings } from '../i18n';
+import { airportSite, inSite } from '../world/airport';
 import { Zone, isWater, zoneOf } from '../world/city';
 
 export interface Spot {
@@ -23,10 +24,12 @@ export function landPoint(seed: number, rng: Rng, maxR: number, cx = 0, cy = 0):
   return { x: Math.round(cx), y: Math.round(cy) };
 }
 
-/** "downtown", "the northern suburbs", "the south-western outskirts". North is up the map (−y). */
+/** "downtown", "the airport", "the northern suburbs", "the south-western outskirts". North is up the map (−y). */
 export function placeName(x: number, y: number, seed: number): string {
   const { places } = strings;
   if (Math.hypot(x, y) < 4_000) return places.downtown;
+  const ap = airportSite(seed);
+  if (ap && inSite(ap, x, y)) return places.airport;
   const dir = places.dirs[Math.round(Math.atan2(-y, x) / (Math.PI / 4) + 8) % 8];
   const zone = zoneOf(x, y, seed);
   return places.area(dir, zone === Zone.Core ? places.innerCity : zone === Zone.Suburb ? places.suburbs : places.outskirts);

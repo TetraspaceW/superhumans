@@ -1,0 +1,310 @@
+import { describe, expect, it } from 'vitest';
+import type { Element } from '../src/core/elements';
+import type { Hero } from '../src/core/generate';
+import type { Power, PowerClass } from '../src/core/powers';
+import { strings } from '../src/i18n';
+import { placeName } from '../src/campaign/places';
+import {
+  AIRPORT_L, AIRPORT_W, Ground, PlanePart, RWY_A0, RWY_A1, RWY_C, STANDS, STAND_A0, STAND_STEP, STAND_STOP, TERM_A0,
+  TERM_A1, airportBuildings, airportGround, airportSite, planeAt, toLocal, toWorld,
+} from '../src/world/airport';
+import {
+  BLOCK, Cover, HOSPITAL_NAMES, Part, RoomUse, Zone, blockAllDry, blockInfo, blockZone, buildingAt, buildingsInBlock,
+  buildingsInRect, coverAt, hospitalSpot, hospitals, hqBlock, isPaved, isWater, onRing, onStreet, partAt, planOf, roomAt,
+  type Building,
+} from '../src/world/city';
+import { createBattle, moveProfile } from '../src/battle/rules';
+import { findPath } from '../src/battle/nav';
+
+const SEEDS = [1234, 42, 229, 645, 879, 1511];
+
+let n = 0;
+const P = (cls: PowerClass, rating: number, element: Element = '山'): Power => ({ id: `p${n++}`, cls, rating, element, desc: '' });
+const H = (name: string, ...powers: Power[]): Hero => ({ id: `h${n++}`, name, bio: '', powers });
+
+/**
+ * Every floor cell of `b` is in exactly one room, and can be walked to from an outside door through floors and
+ * doorways.
+ */
+function checkPlan(b: Building): void {
+  const plan = planOf(b);
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  const seen = new Uint8Array(w * h);
+  const queue: number[] = [];
+  for (const d of b.doors) {
+    expect(onRing(b, d.x, d.y)).toBe(true);
+    expect(partAt(b, d.x, d.y)).toBe(Part.Door);
+    const i = (d.y - b.y0) * w + d.x - b.x0;
+    if (!seen[i]) {
+      seen[i] = 1;
+      queue.push(i);
+    }
+  }
+  while (queue.length) {
+    const i = queue.pop()!;
+    const x = i % w;
+    const y = (i / w) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      const p = plan.parts[j];
+      if (seen[j] || (p !== Part.Floor && p !== Part.Door)) continue;
+      seen[j] = 1;
+      queue.push(j);
+    }
+  }
+  let unreached = 0;
+  for (let y = b.y0; y < b.y1; y++) {
+    for (let x = b.x0; x < b.x1; x++) {
+      const p = partAt(b, x, y);
+      const inRooms = plan.rooms.filter((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1).length;
+      if (p === Part.Floor) {
+        expect(inRooms).toBe(1);
+        if (!seen[(y - b.y0) * w + x - b.x0]) unreached++;
+      } else {
+        expect(inRooms).toBe(0);
+      }
+    }
+  }
+  expect(unreached).toBe(0);
+  if (plan.use) expect(plan.use.length).toBe(plan.rooms.length);
+}
+
+describe('hospitals', () => {
+  it('puts several hospitals on dry city blocks, spread out and clear of the HQ', () => {
+    for (const seed of SEEDS) {
+      const list = hospitals(seed);
+      expect(list.length).toBeGreaterThanOrEqual(6);
+      expect(list.length).toBeLessThanOrEqual(HOSPITAL_NAMES);
+      const hq = hqBlock(seed);
+      for (const hp of list) {
+        expect(blockZone(hp.bx, hp.by, seed)).not.toBe(Zone.Rural);
+        expect(blockAllDry(hp.bx, hp.by, seed)).toBe(true);
+        expect(Math.hypot(hp.bx - hq.bx, hp.by - hq.by) * BLOCK).toBeGreaterThanOrEqual(2_500);
+        for (const o of list) if (o !== hp) expect(Math.hypot(hp.bx - o.bx, hp.by - o.by) * BLOCK).toBeGreaterThanOrEqual(2_500);
+      }
+      expect(new Set(list.map((hp) => hp.name)).size).toBe(list.length);
+    }
+  });
+
+  it('lays each one out with a ward block, an emergency department and its ambulance bay', () => {
+    for (const seed of SEEDS) {
+      for (const hp of hospitals(seed)) {
+        const info = blockInfo(hp.bx, hp.by, seed);
+        expect(info.style).toBe('hospital');
+        const wards = info.buildings.filter((b) => b.kind === 'hospital');
+        expect(wards.length).toBe(2);
+        const [main, ae] = wards;
+        expect(main.height).toBeGreaterThan(ae.height);
+        for (const b of wards) {
+          expect(b.x0).toBeGreaterThanOrEqual(hp.bx * BLOCK);
+          expect(b.x1).toBeLessThanOrEqual((hp.bx + 1) * BLOCK);
+          expect(b.y0).toBeGreaterThanOrEqual(hp.by * BLOCK);
+          expect(b.y1).toBeLessThanOrEqual((hp.by + 1) * BLOCK);
+          checkPlan(b);
+        }
+        const uses = new Set(planOf(main).use);
+        expect(uses.has(RoomUse.Ward) && uses.has(RoomUse.Corridor) && uses.has(RoomUse.Lobby)).toBe(true);
+        expect(info.bays?.length).toBe(1);
+        const bay = info.bays![0];
+        const mid = { x: Math.floor((bay.x0 + bay.x1) / 2), y: Math.floor((bay.y0 + bay.y1) / 2) };
+        expect(buildingAt(mid.x, mid.y, seed)).toBeNull();
+        expect(isPaved(mid.x, mid.y, seed)).toBe(true);
+        expect(info.parking.length).toBe(1);
+      }
+    }
+  });
+
+  it('hosts a fight inside a hospital', () => {
+    const seed = SEEDS[0];
+    const spot = hospitalSpot(hospitals(seed)[0]);
+    const b = createBattle({ worldSeed: seed, seed: 3, center: spot, player: [{ hero: H('A', P('Blaster', 4)) }], enemy: [{ hero: H('B', P('Brute', 4)) }] });
+    const main = buildingsInBlock(Math.floor(spot.x / BLOCK), Math.floor(spot.y / BLOCK), seed).find((bd) => bd.kind === 'hospital')!;
+    const lobby = planOf(main).rooms[planOf(main).use!.indexOf(RoomUse.Lobby)];
+    const ward = planOf(main).rooms[planOf(main).use!.lastIndexOf(RoomUse.Ward)];
+    const from = { x: Math.floor((lobby.x0 + lobby.x1) / 2), y: Math.floor((lobby.y0 + lobby.y1) / 2) };
+    const to = { x: Math.floor((ward.x0 + ward.x1) / 2), y: Math.floor((ward.y0 + ward.y1) / 2) };
+    expect(b.city.cell(from.x, from.y).kind).toBe('floor');
+    const path = findPath(b.city, moveProfile(b.units[0]), from, to, 500);
+    expect(path).not.toBeNull();
+    expect(path!.breaks.length).toBe(0);
+    expect(roomAt(main, to.x, to.y)).toBe(planOf(main).rooms.indexOf(ward));
+  });
+
+  it('has a name for every hospital a city can have', () => {
+    expect(strings.landmarks.hospitals.length).toBe(HOSPITAL_NAMES);
+  });
+});
+
+describe('the airport', () => {
+  it('sits on open, dry countryside out of town, with a road in', () => {
+    for (const seed of SEEDS) {
+      const ap = airportSite(seed)!;
+      expect(ap).not.toBeNull();
+      expect(Math.abs(ap.x0 % BLOCK)).toBe(0);
+      expect(Math.abs(ap.y0 % BLOCK)).toBe(0);
+      expect((ap.x1 - ap.x0) * (ap.y1 - ap.y0)).toBe(AIRPORT_L * AIRPORT_W);
+      expect(Math.hypot((ap.x0 + ap.x1) / 2, (ap.y0 + ap.y1) / 2)).toBeGreaterThan(12_000);
+      for (let x = ap.x0 + 50; x < ap.x1; x += BLOCK) {
+        for (let y = ap.y0 + 50; y < ap.y1; y += BLOCK) {
+          const bx = Math.floor(x / BLOCK);
+          const by = Math.floor(y / BLOCK);
+          expect(blockZone(bx, by, seed)).toBe(Zone.Rural);
+          expect(blockAllDry(bx, by, seed)).toBe(true);
+          expect(blockInfo(bx, by, seed).style).toBe('airport');
+        }
+      }
+      // The road runs out from the gate to a trunk road or a street, over dry land and past no buildings.
+      const r = ap.road!;
+      expect(r).not.toBeNull();
+      expect(buildingsInRect(r.x0, r.y0, r.x1 - 1, r.y1 - 1, seed).length).toBe(0);
+      const long = r.x1 - r.x0 > r.y1 - r.y0;
+      for (let t = 0; t < 1; t += 0.02) {
+        const x = Math.floor(long ? r.x0 + t * (r.x1 - r.x0) : (r.x0 + r.x1) / 2);
+        const y = Math.floor(long ? (r.y0 + r.y1) / 2 : r.y0 + t * (r.y1 - r.y0));
+        expect(isWater(x, y, seed)).toBe(false);
+        expect(isPaved(x, y, seed)).toBe(true);
+        expect(onStreet(x, y, seed)).toBe(true);
+      }
+      // Wherever it ends, it ends on a road.
+      const far = ap.x0 === r.x1 ? { x: r.x0, y: (r.y0 + r.y1) / 2 } : ap.x1 === r.x0 ? { x: r.x1 - 1, y: (r.y0 + r.y1) / 2 } : ap.y0 === r.y1 ? { x: (r.x0 + r.x1) / 2, y: r.y0 } : { x: (r.x0 + r.x1) / 2, y: r.y1 - 1 };
+      expect(onStreet(Math.floor(far.x), Math.floor(far.y), seed)).toBe(true);
+    }
+  });
+
+  it('has a paved runway and taxiways in mown grass, inside a fence with a gate', () => {
+    for (const seed of SEEDS) {
+      const ap = airportSite(seed)!;
+      const at = (a: number, c: number) => {
+        const [x0, y0] = toWorld(ap, a, c, a + 1, c + 1);
+        return { x: x0, y: y0 };
+      };
+      const rwy = at((RWY_A0 + RWY_A1) / 2, RWY_C);
+      expect(airportGround(rwy.x + 0.5, rwy.y + 0.5, seed)).toBe(Ground.Runway);
+      expect(isPaved(rwy.x, rwy.y, seed)).toBe(true);
+      expect(onStreet(rwy.x, rwy.y, seed)).toBe(true);
+      expect(coverAt(rwy.x, rwy.y, seed)).toBe(Cover.None);
+      const grass = at(RWY_A0 / 2, RWY_C + 100);
+      expect(airportGround(grass.x + 0.5, grass.y + 0.5, seed)).toBe(Ground.Grass);
+      expect(isPaved(grass.x, grass.y, seed)).toBe(false);
+      expect(coverAt(grass.x, grass.y, seed)).toBe(Cover.None);
+      // The fence runs along the straight middles of the site's edges, but for the gate, and rounds off its corners.
+      const R = 100;
+      let fence = 0;
+      for (let x = ap.x0 + R; x < ap.x1 - R; x++) if (coverAt(x, ap.y0, seed) === Cover.Fence) fence++;
+      for (let y = ap.y0 + R; y < ap.y1 - R; y++) if (coverAt(ap.x0, y, seed) === Cover.Fence) fence++;
+      for (let x = ap.x0 + R; x < ap.x1 - R; x++) if (coverAt(x, ap.y1 - 1, seed) === Cover.Fence) fence++;
+      for (let y = ap.y0 + R; y < ap.y1 - R; y++) if (coverAt(ap.x1 - 1, y, seed) === Cover.Fence) fence++;
+      const straight = 2 * (ap.x1 - ap.x0) + 2 * (ap.y1 - ap.y0) - 8 * R;
+      expect(fence).toBeGreaterThan(straight - 16);
+      expect(fence).toBeLessThan(straight - 4);
+      for (const [x, y] of [[ap.x0, ap.y0], [ap.x1 - 1, ap.y0], [ap.x0, ap.y1 - 1], [ap.x1 - 1, ap.y1 - 1]]) {
+        expect(airportGround(x + 0.5, y + 0.5, seed)).toBe(Ground.None);
+        // In along the diagonal, the fence comes round.
+        let met = false;
+        for (let d = 0; d < 40 && !met; d++) {
+          const cx = x + (x === ap.x0 ? d : -d);
+          const cy = y + (y === ap.y0 ? d : -d);
+          met = coverAt(cx, cy, seed) === Cover.Fence;
+        }
+        expect(met).toBe(true);
+      }
+      // No trees or hedgerows on the airfield itself, only in the car park and out past the fence's corners.
+      for (let i = 0; i < 400; i++) {
+        const x = ap.x0 + 2 + ((i * 7919) % (ap.x1 - ap.x0 - 4));
+        const y = ap.y0 + 2 + ((i * 104_729) % (ap.y1 - ap.y0 - 4));
+        const g = airportGround(x + 0.5, y + 0.5, seed);
+        if (g === Ground.None || g === Ground.Tree || g === Ground.Fence || g === Ground.Apron) continue;
+        expect(coverAt(x, y, seed)).toBe(Cover.None);
+      }
+    }
+  });
+
+  it('builds a terminal of halls opening into each other, hangars, a fire station and a control tower', () => {
+    for (const seed of SEEDS) {
+      const ap = airportSite(seed)!;
+      const list = airportBuildings(ap);
+      const terminals = list.filter((b) => b.kind === 'terminal');
+      expect(terminals.length).toBe((TERM_A1 - TERM_A0) / BLOCK);
+      expect(list.filter((b) => b.kind === 'hangar').length).toBe(5);
+      expect(list.filter((b) => b.kind === 'control').length).toBe(1);
+      const built: Building[] = [];
+      for (const ab of list) {
+        const bd = buildingAt(Math.floor((ab.x0 + ab.x1) / 2), Math.floor((ab.y0 + ab.y1) / 2), seed);
+        expect(bd).not.toBeNull();
+        expect(bd!.kind).toBe(ab.kind);
+        expect([bd!.x0, bd!.y0, bd!.x1, bd!.y1]).toEqual([ab.x0, ab.y0, ab.x1, ab.y1]);
+        // Inside one block, as every building must be.
+        expect(Math.floor(bd!.x0 / BLOCK)).toBe(Math.floor((bd!.x1 - 1) / BLOCK));
+        expect(Math.floor(bd!.y0 / BLOCK)).toBe(Math.floor((bd!.y1 - 1) / BLOCK));
+        checkPlan(bd!);
+        built.push(bd!);
+      }
+      // Each hall's end doors meet the next one's, door to door through the two walls.
+      const halls = built.filter((b) => b.kind === 'terminal');
+      for (const a of halls) {
+        for (const b of halls) {
+          const ax = a.x1 === b.x0;
+          const ay = a.y1 === b.y0;
+          if (!ax && !ay) continue;
+          const through = a.doors.filter((d) => (ax ? d.x === a.x1 - 1 : d.y === a.y1 - 1));
+          expect(through.length).toBe(6);
+          for (const d of through) expect(b.doors.some((e) => (ax ? e.x === b.x0 && e.y === d.y : e.y === b.y0 && e.x === d.x))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('parks aircraft at the stands: solid fuselages to take cover behind, wings to walk under', () => {
+    for (const seed of SEEDS) {
+      const ap = airportSite(seed)!;
+      /** What part of a parked aircraft world cell (x, y) is on. */
+      const part = (x: number, y: number) => {
+        const [a, c] = toLocal(ap, x + 0.5, y + 0.5);
+        return planeAt(a, c, seed);
+      };
+      let parked = 0;
+      for (let k = 0; k < STANDS; k++) {
+        const a = STAND_A0 + k * STAND_STEP;
+        // On the centreline 10 m back from the stop bar: on the fuselage, if anything's parked here.
+        const [x, y] = toWorld(ap, a, STAND_STOP - 10, a + 1, STAND_STOP - 9);
+        if (coverAt(x, y, seed) !== Cover.Aircraft) {
+          expect(part(x, y)).toBe(PlanePart.None);
+          continue;
+        }
+        parked++;
+        expect(isPaved(x, y, seed)).toBe(true);
+        // Out to one side, somewhere under the wing, there's nothing in the way.
+        let wing = 0;
+        for (let c = STAND_STOP; c > STAND_STOP - 64; c--) {
+          const [wx, wy] = toWorld(ap, a + 9, c, a + 10, c + 1);
+          if (part(wx, wy) !== PlanePart.Wing) continue;
+          wing++;
+          expect(coverAt(wx, wy, seed)).toBe(Cover.None);
+          expect(isPaved(wx, wy, seed)).toBe(true);
+        }
+        expect(wing).toBeGreaterThan(2);
+      }
+      expect(parked).toBeGreaterThan(2);
+    }
+  });
+
+  it('is what the news calls the place', () => {
+    const seed = SEEDS[0];
+    const ap = airportSite(seed)!;
+    expect(placeName((ap.x0 + ap.x1) / 2, (ap.y0 + ap.y1) / 2, seed)).toBe(strings.places.airport);
+    expect(placeName(ap.x0 - 3_000, ap.y0 - 3_000, seed)).not.toBe(strings.places.airport);
+  });
+
+  it('hosts a fight on the apron', () => {
+    const seed = SEEDS[0];
+    const ap = airportSite(seed)!;
+    const [x0, y0] = toWorld(ap, 1_800, 450, 1_801, 451);
+    const b = createBattle({ worldSeed: seed, seed: 5, center: { x: x0, y: y0 }, player: [{ hero: H('A', P('Blaster', 4)) }], enemy: [{ hero: H('B', P('Blaster', 4)) }] });
+    expect(b.units.length).toBe(2);
+    for (const u of b.units) expect(isWater(u.x, u.y, seed)).toBe(false);
+  });
+});
