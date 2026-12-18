@@ -7,7 +7,7 @@ import {
   BEACH_MARGIN, SEA_LEVEL, arterialDistX, arterialDistY, crossDistance, elevation, getSeedParams, radialDistance,
   ringDistance, ringSigned,
 } from '../src/world/geography';
-import { arterialLaneAt } from '../src/world/highways';
+import { arterialLane, arterialLaneAt, majorRoadGap } from '../src/world/highways';
 import { COVER_COLOR, baseColor } from '../src/world/terrain';
 
 const SEED = 1234;
@@ -210,6 +210,10 @@ describe('the other major roads', () => {
     arterialDistX(x, SEED) > 60 && arterialDistY(y, SEED) > 60 && corridorAt(x, y, SEED) === Hw.None &&
     elevation(x, y, SEED, 1) > SEA_LEVEL + BEACH_MARGIN + 0.01 && !isWater(x, y, SEED) &&
     arterialLaneAt(x, y, blockZone(...blockOf(x, y), SEED), SEED);
+  /** Somewhere in town, off the motorways, the water and the beach, and well clear of the curved roads. */
+  const clear2 = ([x, y]: [number, number]) =>
+    corridorAt(x, y, SEED) === Hw.None && elevation(x, y, SEED, 1) > SEA_LEVEL + BEACH_MARGIN + 0.01 &&
+    !isWater(x, y, SEED) && blockZone(...blockOf(x, y), SEED) !== Zone.Rural && curvedRoadMargin(x, y, Zone.Core, SEED) > 60;
   /** The colours of the road `dist` measures the distance from, `half` wide each side, near (x, y), close up. */
   const paint = ([x, y]: [number, number], dist: (x: number, y: number) => number, half: number) => {
     const seen = { yellow: 0, white: 0 };
@@ -274,19 +278,112 @@ describe('the other major roads', () => {
     expect(avenuePaint.white).toBeGreaterThan(50);
   });
 
-  it('stop the lines short of where one crosses another, rather than painting them through', () => {
-    let crossing: [number, number] | null = null;
-    for (let a = 0.3; !crossing && a < 6.3; a += 0.001) {
+  /** Where the ring road crosses a high street, at an angle whose sine is between `lo` and `hi`. */
+  const ringCrossing = (lo: number, hi: number): [number, number] | null => {
+    for (let a = 0.3; a < 6.3; a += 0.0005) {
       const [x, y] = ringAt(a);
-      if (arterialDistX(x, SEED) < 0.5 && corridorAt(x, y, SEED) === Hw.None && !isWater(x, y, SEED)) crossing = [x, y];
+      if (corridorAt(x, y, SEED) !== Hw.None || isWater(x, y, SEED)) continue;
+      // The ring runs at right angles to its radius, near enough.
+      const sin = arterialDistX(x, SEED) < 0.5 ? Math.abs(Math.sin(a)) : arterialDistY(y, SEED) < 0.5 ? Math.abs(Math.cos(a)) : -1;
+      if (sin >= lo && sin <= hi) return [x, y];
+    }
+    return null;
+  };
+  /** White paint on the major roads near (x, y), where it's `from` to `to` metres past the edge of the road crossed. */
+  const paintNearJunction = ([x, y]: [number, number], r: number, from: number, to: number) => {
+    let n = 0;
+    for (let dy = -r; dy < r; dy += 0.1) {
+      for (let dx = -r; dx < r; dx += 0.1) {
+        const zone = blockZone(...blockOf(x + dx, y + dy), SEED);
+        if (!arterialLaneAt(x + dx, y + dy, zone, SEED) || arterialLane.gap < from || arterialLane.gap >= to) continue;
+        if (white(baseColor(x + dx, y + dy, SEED, 0.1))) n++;
+      }
+    }
+    return n;
+  };
+
+  it('meet at junctions with a clear box and a zebra crossing on each arm, as the streets do', () => {
+    let at: [number, number] | null = null;
+    for (let bx = -30; !at && bx < 30; bx++) {
+      for (let by = -30; !at && by < 30; by++) {
+        const [x, y] = [bx * BLOCK, by * BLOCK];
+        if (arterialDistX(x, SEED) < 1 && arterialDistY(y, SEED) < 1 && clear2([x, y])) at = [x, y];
+      }
+    }
+    expect(at).not.toBeNull();
+    const [x, y] = at!;
+    // The box in the middle, and the strip round it, are clear: no lines run through.
+    for (let dy = -11.6; dy < 11.6; dy += 0.1) {
+      for (let dx = -11.6; dx < 11.6; dx += 0.1) {
+        const c = baseColor(x + dx, y + dy, SEED, 0.1);
+        expect(yellow(c) || white(c)).toBe(false);
+      }
+    }
+    // Then a zebra crossing on each arm, and the lines resume beyond it.
+    for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      let stripes = 0;
+      let centre = 0;
+      for (let along = 11.9; along < 25; along += 0.05) {
+        for (let a = -10; a < 10; a += 0.05) {
+          const c = baseColor(x + ux * along + uy * a, y + uy * along + ux * a, SEED, 0.1);
+          if (along < 13.95 && white(c)) stripes++;
+          if (along >= 14.6 && yellow(c)) centre++;
+          if (along >= 14.05 && along < 14.45) expect(yellow(c) || white(c)).toBe(false);
+        }
+      }
+      expect(stripes).toBeGreaterThan(200);
+      expect(centre).toBeGreaterThan(20);
+    }
+  });
+
+  it('paint a zebra crossing across a side street just short of a curved road it runs into', () => {
+    let crossing: [number, number] | null = null;
+    for (let a = 0.3; !crossing && a < 6.3; a += 0.0005) {
+      const [x, y] = ringAt(a);
+      const gx = Math.abs(x - Math.round(x / BLOCK) * BLOCK);
+      const gy = Math.abs(y - Math.round(y / BLOCK) * BLOCK);
+      // A street, not a high street, met at a good wide angle.
+      const ok = (gx < 0.5 && arterialDistX(x, SEED) > 60 && Math.abs(Math.sin(a)) > 0.8) ||
+        (gy < 0.5 && arterialDistY(y, SEED) > 60 && Math.abs(Math.cos(a)) > 0.8);
+      if (ok && corridorAt(x, y, SEED) === Hw.None && !isWater(x, y, SEED) && blockZone(...blockOf(x, y), SEED) !== Zone.Rural) {
+        crossing = [x, y];
+      }
     }
     expect(crossing).not.toBeNull();
     const [x, y] = crossing!;
+    let stripes = 0;
+    let nearer = 0;
+    for (let dy = -25; dy < 25; dy += 0.1) {
+      for (let dx = -25; dx < 25; dx += 0.1) {
+        if (!onStreet(x + dx, y + dy, SEED)) continue;
+        const zone = blockZone(...blockOf(x + dx, y + dy), SEED);
+        const gap = majorRoadGap(x + dx, y + dy, zone, SEED);
+        if (gap < 0) continue;
+        const c = baseColor(x + dx, y + dy, SEED, 0.1);
+        if (!white(c)) continue;
+        if (gap >= 0.8 && gap < 3) stripes++;
+        else if (gap < 0.8) nearer++;
+      }
+    }
+    expect(stripes).toBeGreaterThan(100);
+    expect(nearer).toBe(0);
+  });
+
+  it('leave a junction plain where two roads meet at too narrow an angle for a crossing', () => {
+    const narrow = ringCrossing(0.15, 0.4);
+    expect(narrow).not.toBeNull();
+    expect(paintNearJunction(narrow!, 40, 0.8, 3)).toBe(0);
+    // Nothing is painted in the middle either.
+    const [x, y] = narrow!;
     for (let dy = -4; dy < 4; dy += 0.1) {
       for (let dx = -4; dx < 4; dx += 0.1) {
         const c = baseColor(x + dx, y + dy, SEED, 0.1);
         expect(yellow(c) || white(c)).toBe(false);
       }
     }
+    // Where they meet at a wider angle, there are crossings.
+    const wide = ringCrossing(0.6, 1);
+    expect(wide).not.toBeNull();
+    expect(paintNearJunction(wide!, 40, 0.8, 3)).toBeGreaterThan(200);
   });
 });

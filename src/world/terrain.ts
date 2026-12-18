@@ -8,7 +8,7 @@ import { REGION_HALF } from '../core/scale';
 import {
   BEACH_MARGIN, BLOCK, Cover, District, HEDGEROW, HIGHWAY_BRIDGE_MIN, HW_BARRIER, HW_LANES, HW_MEDIAN, HW_PAVED, Hw,
   PLAN_S, Part, RIVER_HALF_WIDTH, Road, SEA_LEVEL, SERVICE_GRASS, SERVICE_ROAD, Zone, bigParkPath, bigParkPathGap,
-  bigParkTree, blockBigPark, blockDistrict, blockInfo, blockNoCurvedRoad, blockZone, corridorAt, elevation,
+  bigParkTree, blockBigPark, blockClearOfArterials, blockDistrict, blockInfo, blockNoCurvedRoad, blockZone, corridorAt, elevation,
   elevationSlope, fieldInfo, forestAt, hqBlock, hw, hwPaved, inBuildingOrShadow, isDoor, onRing, otherRoadAt, partAt, planOf,
   riverSlope, riverValue, roomAt, RoomUse, streetHalfWidth, treeAt, vergeTreeAt, yardEdge, PLANTED, SCATTERED_TREES,
   plantingTreeAt, type BlockInfo, type Building,
@@ -20,7 +20,7 @@ import {
   STANDS, STAND_A0, PlanePart, airfield, airportBuildings, airportSite, groundLocal, inSite, loopDist, pieceDist, planeAt, planeHit,
   toLocal, type AirportSite, type Piece, type Plane,
 } from './airport';
-import { arterialLane, arterialLaneAt } from './highways';
+import { arterialLane, arterialLaneAt, majorRoadGap } from './highways';
 import { gridDist } from './noise';
 
 // ---------------------------------------------------------------- colours
@@ -169,31 +169,75 @@ function inRects(rects: readonly Rect[], x: number, y: number): boolean {
   return false;
 }
 
-function roadColor(road: Road, x: number, y: number, s: number, zone: Zone, seed: number): RGB {
+/**
+ * Where roads meet, metres out from the edge of the road crossed: a clear box, a zebra crossing, a gap, then the lines
+ * painted along the road again.
+ */
+const BOX = 0.8;
+const ZEBRA = 3;
+const LINES = 3.5;
+/** Is `across` metres across a zebra crossing on one of its stripes? */
+const zebra = (across: number): boolean => ((across % 1.4) + 1.4) % 1.4 < 0.65;
+/**
+ * The sine of the narrowest angle two roads can meet at and still have zebra crossings painted: any narrower and the
+ * crossing would be a long skewed strip down the road, so the junction is left plain.
+ */
+const ZEBRA_SIN = 0.5;
+/** How far apart `roadColor` samples to work out which way roads run at a junction. */
+const NUDGE = 0.25;
+/** The outer edge of the double yellow line down the middle of a major road. */
+const CENTRE_LINE = 0.36;
+/** The strip along the kerb of a major road outside its lanes. */
+const GUTTER = 0.96;
+
+/** A road's colour at (x, y). `curved = false` says the block is well clear of the curved roads. */
+function roadColor(road: Road, x: number, y: number, s: number, zone: Zone, seed: number, curved = true): RGB {
   const base = road === Road.Highway ? C.highway : road === Road.Arterial ? C.arterial : C.street;
   if (s > 0.4) return base;
   if (road === Road.Street) {
     const sw = streetHalfWidth(zone);
     const ax = gridDist(x, BLOCK);
     const ay = gridDist(y, BLOCK);
-    const inBox = ax < sw + 0.8 && ay < sw + 0.8;
+    const inBox = ax < sw + BOX && ay < sw + BOX;
     // Crisp curb highlight at street edge.
     if (!inBox && (Math.abs(ax - sw) < 0.25 || Math.abs(ay - sw) < 0.25)) return C.curb;
-    // Clean crosswalk zebra stripes right outside the intersection box.
-    const onXWalkX = ax >= sw + 0.8 && ax < sw + 3.0 && ay < sw - 0.8;
-    const onXWalkY = ay >= sw + 0.8 && ay < sw + 3.0 && ax < sw - 0.8;
-    if ((onXWalkX && (((y % 1.4) + 1.4) % 1.4) < 0.65) || (onXWalkY && (((x % 1.4) + 1.4) % 1.4) < 0.65)) {
-      return C.marking;
+    // Running into a major road, a zebra crossing just short of it, and nothing else of the street's nearer.
+    const gap = majorRoadGap(x, y, zone, seed, curved);
+    if (gap < LINES) {
+      const across = ax < ay ? ax : ay;
+      if (inBox || gap < BOX || gap >= ZEBRA || across >= sw - 0.8 || !zebra(ax < ay ? x : y)) return base;
+      // Which way the major road's edge runs, against the street's.
+      const gx = majorRoadGap(x + NUDGE, y, zone, seed, curved) - gap;
+      const gy = majorRoadGap(x, y + NUDGE, zone, seed, curved) - gap;
+      return Math.abs(ax < ay ? gy : gx) >= ZEBRA_SIN * Math.hypot(gx, gy) ? C.marking : base;
     }
+    // Clean crosswalk zebra stripes right outside the intersection box.
+    const onXWalkX = ax >= sw + BOX && ax < sw + ZEBRA && ay < sw - 0.8;
+    const onXWalkY = ay >= sw + BOX && ay < sw + ZEBRA && ax < sw - 0.8;
+    if ((onXWalkX && zebra(y)) || (onXWalkY && zebra(x))) return C.marking;
     // Dashed centreline stops cleanly before intersections (no overlapping '+' stub!).
     if (!inBox && s <= 0.28) {
       const along = ax < ay ? y : x;
       const across = ax < ay ? ax : ay;
-      if (across < 0.12 && (ax >= sw + 3.5 || ay >= sw + 3.5) && (((along % 9) + 9) % 9) < 3) return C.marking;
+      if (across < 0.12 && (ax >= sw + LINES || ay >= sw + LINES) && (((along % 9) + 9) % 9) < 3) return C.marking;
     }
-  } else if (road === Road.Arterial && s <= 0.28 && arterialLaneAt(x, y, zone, seed)) {
+  } else if (road === Road.Arterial && s <= 0.28 && arterialLaneAt(x, y, zone, seed, curved)) {
+    const { across, along, half, dash, gap } = arterialLane;
+    // Where it crosses another major road, a zebra crossing on each side of the junction.
+    if (gap < LINES) {
+      if (gap < BOX || gap >= ZEBRA || across >= half - 0.8 || !zebra(across + 0.325)) return base;
+      // Which way this road runs (its `along` grows along it), against the edge of the other (its `gap` grows away).
+      arterialLaneAt(x + NUDGE, y, zone, seed, curved);
+      const ux = arterialLane.along - along;
+      const gx = arterialLane.gap - gap;
+      arterialLaneAt(x, y + NUDGE, zone, seed, curved);
+      const uy = arterialLane.along - along;
+      const gy = arterialLane.gap - gap;
+      const u = Math.hypot(ux, uy);
+      // (Once round the ring road, its `along` jumps by a lap.)
+      return u < 2 * NUDGE && Math.abs(ux * gx + uy * gy) >= ZEBRA_SIN * u * Math.hypot(gx, gy) ? C.marking : base;
+    }
     // A double yellow line down the middle, and dashed white lines between lanes about 4 m wide each way.
-    const { across, along, half, dash } = arterialLane;
     if (across > 0.12 && across < CENTRE_LINE) return C.yellow;
     const lanes = Math.max(1, Math.round((half - CENTRE_LINE - GUTTER) / 4));
     const w = (half - CENTRE_LINE - GUTTER) / lanes;
@@ -203,11 +247,6 @@ function roadColor(road: Road, x: number, y: number, s: number, zone: Zone, seed
   }
   return base;
 }
-
-/** The outer edge of the double yellow line down the middle of a major road. */
-const CENTRE_LINE = 0.36;
-/** The strip along the kerb of a major road outside its lanes. */
-const GUTTER = 0.96;
 
 const onCell = (v: number, s: number): number => (s <= 1 ? Math.floor(v) + 0.5 : v);
 
@@ -1227,7 +1266,7 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
   if (lane && (!hwPaved(part) || e >= HIGHWAY_BRIDGE_MIN)) return corridorColor(lane, x, y, s, zone, seed);
   // Arterials bridge rivers, and outside the core stop before beach sand.
   if (major === Road.Arterial && e >= (zone === Zone.Core ? SEA_LEVEL : SEA_LEVEL + BEACH_MARGIN)) {
-    return roadColor(major, x, y, s, zone, seed);
+    return roadColor(major, x, y, s, zone, seed, !skipCurved && !blockClearOfArterials(bx, by, seed));
   }
   if (e < SEA_LEVEL) {
     const depth = Math.min(1, (SEA_LEVEL - e) / SHELF);
@@ -1254,7 +1293,9 @@ export function baseColor(x: number, y: number, seed: number, s: number, facts =
 
   const streetW = streetHalfWidth(zone);
   const onStreet = gridDist(x, BLOCK) < streetW + s / 2 || gridDist(y, BLOCK) < streetW + s / 2;
-  if (s <= 12 && onStreet) return roadColor(Road.Street, x, y, s, zone, seed);
+  if (s <= 12 && onStreet) {
+    return roadColor(Road.Street, x, y, s, zone, seed, s <= 0.4 && !skipCurved && !blockClearOfArterials(bx, by, seed));
+  }
 
   let c: RGB;
   if (s > 30) {

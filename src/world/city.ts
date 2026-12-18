@@ -127,6 +127,22 @@ export function blockNoCurvedRoad(bx: number, by: number, seed: number): boolean
   return (m & 256) !== 0;
 }
 
+/**
+ * Cached check for whether the whole of block (bx, by) is at least 10 m clear of the inner ring road, the A-roads and
+ * the cross-centre avenues, so nothing there needs to know where they are to draw its junction markings.
+ */
+export function blockClearOfArterials(bx: number, by: number, seed: number): boolean {
+  const i = zoneSlot(bx, by, seed);
+  let m = blockMeta[i];
+  if (!(m & 512)) {
+    // From the middle of the block to its corners is a little under 71 m.
+    const clear = curvedRoadMargin(bx * BLOCK + 50, by * BLOCK + 50, lastZone, seed, false) > 81;
+    m |= clear ? 1536 : 512;
+    blockMeta[i] = m;
+  }
+  return (m & 1024) !== 0;
+}
+
 const ELEV_SLOPE_1 = elevationSlope(1);
 const RIVER_SLOPE_1 = riverSlope(1);
 const FOREST_SLOPE_1 = fbmSlope(4_000, 250, 4);

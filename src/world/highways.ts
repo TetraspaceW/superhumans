@@ -845,8 +845,8 @@ export function majorRoadAt(
 
 // ------------------------------------------------------------------ lane markings on the other major roads
 
-/** How far past the edge of another major road a junction runs, with no lane markings in it. */
-const JUNCTION = 2;
+/** How far past the edge of another major road `arterialLaneAt` looks for one: as far as its junction markings go. */
+export const JUNCTION_REACH = 4;
 
 /** Where `arterialLaneAt` found a point to be on the major road it's on. */
 export const arterialLane = {
@@ -858,6 +858,8 @@ export const arterialLane = {
   half: 0,
   /** How long a dash and the gap after it are. */
   dash: 10,
+  /** How far past the edge of the nearest other major road, if that's within `JUNCTION_REACH`; else Infinity. */
+  gap: Infinity,
 };
 
 let laneIn = 0;
@@ -879,40 +881,57 @@ function laneCandidate(d: number, half: number, along: number, dash: number): vo
 }
 
 /**
- * Is (x, y) on a major road other than a motorway, clear of its junctions with the others? If so, `arterialLane`
- * holds where across and along it (x, y) is. The high streets, the inner ring road, the A-roads and the cross-centre
- * avenues all count, so lines painted down one stop short of where it meets another rather than running through.
+ * Is (x, y) on a major road other than a motorway? If so, `arterialLane` holds where across and along it (x, y) is,
+ * and how near it is to another one. The high streets, the inner ring road, the A-roads and the cross-centre avenues
+ * all count, so where two meet, each one's markings can stop short of the junction. `curved = false` leaves out all
+ * but the high streets, for a block well clear of the rest.
  */
-export function arterialLaneAt(x: number, y: number, zone: Zone, seed: number): boolean {
-  const p = getSeedParams(seed);
-  const reach = -JUNCTION;
+export function arterialLaneAt(x: number, y: number, zone: Zone, seed: number, curved = true): boolean {
+  const reach = -JUNCTION_REACH;
   laneIn = reach;
   laneNext = reach;
   if (zone !== Zone.Rural) {
     const ax = arterialDistX(x, seed);
-    if (ax < ARTERIAL_HW + JUNCTION) laneCandidate(ax, ARTERIAL_HW, y, 10);
+    if (ax < ARTERIAL_HW + JUNCTION_REACH) laneCandidate(ax, ARTERIAL_HW, y, 10);
     const ay = arterialDistY(y, seed);
-    if (ay < ARTERIAL_HW + JUNCTION) laneCandidate(ay, ARTERIAL_HW, x, 10);
+    if (ay < ARTERIAL_HW + JUNCTION_REACH) laneCandidate(ay, ARTERIAL_HW, x, 10);
   }
-  const ir = p.innerRing;
-  const dr = ringDistance(x, y, ir);
-  if (dr < RING_HW + JUNCTION) {
-    const len = TAU * ir.r0;
-    laneCandidate(dr, RING_HW, ringAlong(x, y, ir), len / Math.round(len / 10));
-  }
-  const rhw = zone === Zone.Rural ? RADIAL_HW_RURAL : RADIAL_HW;
-  for (let i = 0; i < p.radials.length; i++) {
-    const rad = p.radials[i];
-    if (rad.highway) continue;
-    const d = radialDistance(x, y, rad, ir);
-    if (d < rhw + JUNCTION) laneCandidate(d, rhw, radialAlong(x, y, rad, ir), 10);
-  }
-  if (zone !== Zone.Rural) {
-    for (let i = 0; i < p.crosses.length; i++) {
-      const cr = p.crosses[i];
-      const d = crossDistance(x, y, cr, ir);
-      if (d < CROSS_HW + JUNCTION) laneCandidate(d, CROSS_HW, crossAlong(x, y, cr), 10);
+  if (curved) {
+    const p = getSeedParams(seed);
+    const ir = p.innerRing;
+    const dr = ringDistance(x, y, ir);
+    if (dr < RING_HW + JUNCTION_REACH) {
+      const len = TAU * ir.r0;
+      laneCandidate(dr, RING_HW, ringAlong(x, y, ir), len / Math.round(len / 10));
+    }
+    const rhw = zone === Zone.Rural ? RADIAL_HW_RURAL : RADIAL_HW;
+    for (let i = 0; i < p.radials.length; i++) {
+      const rad = p.radials[i];
+      if (rad.highway) continue;
+      const d = radialDistance(x, y, rad, ir);
+      if (d < rhw + JUNCTION_REACH) laneCandidate(d, rhw, radialAlong(x, y, rad, ir), 10);
+    }
+    if (zone !== Zone.Rural) {
+      for (let i = 0; i < p.crosses.length; i++) {
+        const cr = p.crosses[i];
+        const d = crossDistance(x, y, cr, ir);
+        if (d < CROSS_HW + JUNCTION_REACH) laneCandidate(d, CROSS_HW, crossAlong(x, y, cr), 10);
+      }
     }
   }
-  return laneIn > 0 && laneNext <= reach;
+  arterialLane.gap = laneNext > reach ? -laneNext : Infinity;
+  return laneIn > 0;
+}
+
+/**
+ * How far (x, y) is past the edge of the nearest major road other than a motorway, for the junction markings on a
+ * street running into one. `curved = false` leaves out all but the high streets, for a block well clear of the rest.
+ */
+export function majorRoadGap(x: number, y: number, zone: Zone, seed: number, curved = true): number {
+  let gap = curved ? curvedRoadMargin(x, y, zone, seed, false) : Infinity;
+  if (zone !== Zone.Rural) {
+    const g = Math.min(arterialDistX(x, seed), arterialDistY(y, seed)) - ARTERIAL_HW;
+    if (g < gap) gap = g;
+  }
+  return gap;
 }
