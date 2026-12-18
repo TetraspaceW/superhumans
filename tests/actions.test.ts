@@ -395,6 +395,34 @@ describe('actions', () => {
     expect(Math.max(...b.craters.map((c) => c.r))).toBeGreaterThan(300);
   });
 
+  it('a water hit drains 30% of the damage it does, and overkill does none', () => {
+    const { b, u, v } = duel(H('Tide', P('Striker', 8, '水')), H('Mook', P('Brute', 3)));
+    // Make sure it always drains.
+    const a = { ...act(b, u, 'melee'), proc: 1 };
+    const hit = () => {
+      for (let i = 0; i < 50; i++) {
+        u.acted = false;
+        u.health = 0.1;
+        const ev = doAction(b, u, a, { unit: v });
+        const dmg = ev.find((e) => e.t === 'damage' && e.id === v.id && !e.dodged);
+        const heal = ev.find((e) => e.t === 'heal' && e.id === u.id);
+        if (dmg?.t === 'damage' && heal?.t === 'heal') return { dmg: dmg.amount, heal: heal.amount };
+      }
+      throw new Error('never landed a hit');
+    };
+    // Plenty of them left: 30% of the hit.
+    v.health = 1e6;
+    const full = hit();
+    expect(full.heal).toBeCloseTo(full.dmg * 0.3);
+    // A sliver left: the hit is mostly overkill, and only 30% of what it took out of them comes back.
+    const left = 2 / unitStats(v).maxHp;
+    v.health = left;
+    const over = hit();
+    expect(over.dmg).toBeGreaterThan(2);
+    expect(v.down).toBe(true);
+    expect(over.heal).toBeCloseTo(0.6);
+  });
+
   it('wind hits knock the target away', () => {
     const { b, u, v } = duel(H('Gale', P('Striker', 7, '風')), H('Wall', P('Brute', 9)));
     const from = { x: v.x, y: v.y };
