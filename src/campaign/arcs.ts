@@ -899,7 +899,7 @@ function resolveLead(c: Campaign, rng: Rng, lead: Lead, analyst: Hero): void {
     });
     lead.outcomeNote = spottedTrap ? strings.arcs.sawThrough(analyst.name, lead.title) : strings.arcs.clandestine(analyst.name, lead.title);
     addCaseNote(arc, c.day, lead.outcomeNote, spottedTrap ? 'warn' : 'info');
-    news(c, lead.outcomeNote, spottedTrap ? 'warn' === 'warn' ? 'bad' : 'info' : 'info', at);
+    news(c, lead.outcomeNote, spottedTrap ? 'bad' : 'info', at);
     return;
   }
 
@@ -1229,7 +1229,11 @@ export function tickArc(c: Campaign, rng: Rng): void {
   for (const w of org.wings) {
     if (w.strongholdId && !c.sightings.some((s) => s.id === w.strongholdId)) w.strongholdId = undefined;
   }
-  if (org.hqSightingId && !c.sightings.some((s) => s.id === org.hqSightingId)) org.hqSightingId = undefined;
+  // With HQ off the map the trail has gone cold, and it has to be traced again before you get another shot at it.
+  if (org.hqRevealed && !c.sightings.some((s) => s.id === org.hqSightingId)) {
+    org.hqRevealed = false;
+    org.hqSightingId = undefined;
+  }
 
   // 2. Progress assigned leads & expire cold unanalysed leads.
   for (const lead of activeLeads(arc)) {

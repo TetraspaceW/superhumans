@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { aiTurn, runUnit } from '../src/battle/ai';
+import type { Field } from '../src/battle/fields';
 import { findPath, lineOfFire, skyClear, stepCost } from '../src/battle/nav';
 import {
   EXIT_STEP, SAFE_EXIT, actionsFor, approachAndAct, approachFor, beginTurn, board, boardError, bodyOf, bodyReach, createBattle, dist, doAction,
@@ -909,5 +910,18 @@ describe('the garage', () => {
       enemy: s.threat.members.map((hero) => ({ hero })), rides: c.vehicles,
     });
     expect(vehicles(next)[0].wear).toBe(0.5);
+  });
+
+  it('see new terrain in the way even when as much old terrain has just gone', () => {
+    const b = convoy([ride('car')]);
+    const [car] = vehicles(b);
+    const at = { x: car.x, y: car.y, r: 60, rating: 5, seed: 3 };
+    const fire: Field = { kind: 'fire', element: '火', ...at };
+    b.city.addField(fire);
+    const before = driveOptions(b, car).ends.length;
+    // The fire burns out as crags go up: one field gone, one field new.
+    b.city.endField(fire);
+    b.city.addField({ kind: 'crags', element: '山', ...at });
+    expect(driveOptions(b, car).ends.length).toBeLessThan(before);
   });
 });

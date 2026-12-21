@@ -25,9 +25,11 @@ Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspa
   minions are suppressed with them, along with any they call up before it wears off.
 - **Scale** (`src/core/scale.ts`): ratings are logarithmic. Damage and HP grow ×√10 per rating; movement grows
   from 25 m to 100 km, Blaster range from 10 m to 50 km. That spread is why the grid has to zoom.
-- **Grid**: positions are integer metres and distances are Chebyshev (diagonals cost the same). Clicking snaps to the
-  centre of the cell at whatever grid level you are viewing, so you cross a city at the 1 km grid and step beside
-  someone at the 1 m grid. Overlapping units merge into stacks when zoomed out.
+- **Grid**: positions are integer metres. Movement is measured the way it's really travelled: in a straight line for
+  Movers, and for walkers along the grid, where a diagonal step costs √2. Attack, sight and hearing ranges, and the
+  square a Shake hits, are Chebyshev (a diagonal counts the same as a straight line). Clicking snaps to the centre
+  of the cell at whatever grid level you are viewing, so you cross a city at the 1 km grid and step beside someone at the
+  1 m grid. Overlapping units merge into stacks when zoomed out.
 - **Battles** (`src/battle`): one move + one action per unit per turn; attacks auto-approach if in reach. Fog of war
   uses vision + the target's signature (loud powers are seen from far off; Thinkers see further, Strangers hide), and
   `FogLayer` (`src/render/fog.ts`) shades cells for the selected unit (or squad) where a tier-3 superhuman would be

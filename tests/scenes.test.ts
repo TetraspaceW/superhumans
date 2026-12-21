@@ -595,4 +595,16 @@ describe('crime scenes', () => {
     expect(s.civilians).toBe(3);
     expect(battleScene(s)!.civilians.length).toBe(3);
   });
+
+  it("pull out and a guard who already got clear isn't back among the hostages", () => {
+    const c = campaign(7);
+    const s = bankJob(c, 5);
+    const b = heist(c, s);
+    // As enlist leaves them: up, armed and on your side.
+    Object.assign(team(b, NEUTRAL)[0], { team: 0, kind: 'mook', ally: true });
+    const a = resolveBattle(c, s, b, true, { hits: b.city.hits.length, craters: b.craters.length, fields: b.city.fields.length });
+    expect(a.freed).toBe(1);
+    expect(a.ongoing).toBe(true);
+    expect(s.civilians).toBe(4);
+  });
 });

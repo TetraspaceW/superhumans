@@ -226,8 +226,8 @@ export function resolveBattle(c: Campaign, s: ThreatSighting, b: Battle, retreat
   if (s.threat.members.length && !settled) {
     refreshThreat(c, s, formerLead);
     out.ongoing = true;
-    // They're still holding whoever didn't get out.
-    if (civilians.length) s.civilians = civilians.filter((u) => !u.down).length;
+    // They're still holding whoever didn't get out. A guard who came back to help had already got clear.
+    if (civilians.length) s.civilians = civilians.filter((u) => !u.down && !u.ally).length;
   } else {
     c.sightings = c.sightings.filter((x) => x !== s);
   }

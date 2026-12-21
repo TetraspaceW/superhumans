@@ -566,7 +566,3 @@ export function parseSave(raw: string): Campaign | null {
   }
   return campaign;
 }
-
-export function clearSave(): void {
-  localStorage.removeItem(SAVE_KEY);
-}
