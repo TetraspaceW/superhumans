@@ -227,6 +227,24 @@ export const subelements = {
       minion: ['Ice golem', 'Frost wolf', 'Snow wraith', 'Icicle swarm'],
     },
   },
+  龍: {
+    name: 'Dragon', adj: 'Dragon',
+    lex: {
+      noun: ['dragon breath', 'dragon scales', 'coiling thunderheads', 'dragon pearls', 'ancient wrath'],
+      adj: ['draconic', 'serpentine', 'scaled', 'coiling', 'ancient'],
+      name: ['Wyrm', 'Drake', 'Wyvern', 'Hydra', 'Longwang', 'Scale', 'Talon', 'Basilisk', 'Leviathan', 'Ryujin', 'Fafnir', 'Tiamat'],
+      minion: ['Drakeling', 'Storm wyrm', 'Pearl dragon', 'Wyvern'],
+    },
+  },
+  土: {
+    name: 'Soil', adj: 'Soil',
+    lex: {
+      noun: ['mud', 'dust', 'peat', 'silt', 'topsoil'],
+      adj: ['muddy', 'dusty', 'fertile', 'crumbling', 'freshly dug'],
+      name: ['Clod', 'Humus', 'Furrow', 'Peat', 'Topsoil', 'Terracotta', 'Adobe', 'Silt', 'Dustbowl', 'Barrow', 'Compost', 'Fallow'],
+      minion: ['Terracotta warrior', 'Mudling', 'Giant mole', 'Dirt mound'],
+    },
+  },
 } satisfies Record<Subelement, { name: string; adj: string; lex: Record<'noun' | 'adj' | 'name' | 'minion', string[]> }>;
 
 /** What each rating is worth, in people. */
