@@ -33,7 +33,7 @@ export const ELEMENT_INFO: Record<Element, ElementInfo> = {
 // else in the rules; the subelement gives it a name, a colour and flavour text of its own. To add one, add it here and
 // give it its words in strings.subelements.
 
-export const SUBELEMENTS = ['王', '金', '虫', '狗', '猫'] as const;
+export const SUBELEMENTS = ['王', '金', '玉', '虫', '狗', '猫'] as const;
 export type Subelement = (typeof SUBELEMENTS)[number];
 
 export interface SubelementInfo {
@@ -43,11 +43,12 @@ export interface SubelementInfo {
   color: string;
 }
 
-// Mostly after what the trigrams traditionally stand for: ☰ is the ruler and metal, ☶ the dog. 虫 is the insect inside
+// Mostly after what the trigrams traditionally stand for: ☰ is the ruler, metal and jade, ☶ the dog. 虫 is the insect inside
 // the character 風, and ☱ is the west, home of the White Tiger.
 export const SUBELEMENT_INFO: Record<Subelement, SubelementInfo> = {
   王: { element: '天', pinyin: 'wáng', color: '#ffc93d' },
   金: { element: '天', pinyin: 'jīn', color: '#dfe3ea' },
+  玉: { element: '天', pinyin: 'yù', color: '#4fc98a' },
   虫: { element: '風', pinyin: 'chóng', color: '#c3d94e' },
   狗: { element: '山', pinyin: 'gǒu', color: '#c9ab8a' },
   猫: { element: '澤', pinyin: 'māo', color: '#f0a3c4' },

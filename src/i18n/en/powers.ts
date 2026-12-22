@@ -164,6 +164,15 @@ export const subelements = {
       minion: ['Steel automaton', 'Gilded sentinel', 'Blade swarm', 'Chrome hound'],
     },
   },
+  玉: {
+    name: 'Jade', adj: 'Jade',
+    lex: {
+      noun: ['jade', 'nephrite', 'green glass', 'carved seals', 'polished jade'],
+      adj: ['jade', 'translucent', 'flawless', 'polished', 'serene'],
+      name: ['Jade', 'Nephrite', 'Celadon', 'Viridian', 'Signet', 'Talisman', 'Amulet', 'Cabochon', 'Verdigris', 'Pendant', 'Lapidary', 'Jadeite'],
+      minion: ['Jade warrior', 'Jade rabbit', 'Carved lion', 'Nephrite serpent'],
+    },
+  },
   虫: {
     name: 'Insect', adj: 'Insect',
     lex: {
