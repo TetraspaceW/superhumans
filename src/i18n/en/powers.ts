@@ -182,6 +182,15 @@ export const subelements = {
       minion: ['Giant hornet', 'Locust swarm', 'Scarab', 'Silk moth'],
     },
   },
+  工: {
+    name: 'Artisan', adj: 'Artisan',
+    lex: {
+      noun: ['sawdust', 'scaffolding', 'plumb lines', 'timber', 'flying tools'],
+      adj: ['handcrafted', 'riveted', 'jointed', 'well-made', 'industrious'],
+      name: ['Mason', 'Chisel', 'Lathe', 'Plumbline', 'Dovetail', 'Mallet', 'Scaffold', 'Journeyman', 'Joiner', 'Trowel', 'Girder', 'Foreman'],
+      minion: ['Clockwork labourer', 'Timber golem', 'Scaffold spider', 'Tool swarm'],
+    },
+  },
   狗: {
     name: 'Dog', adj: 'Dog',
     lex: {
