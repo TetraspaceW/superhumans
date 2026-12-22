@@ -286,6 +286,18 @@ describe('arc completion, power shifts, Endgame, and Postgame cycling', () => {
     expect(arc.phase).toBe('vacuum');
   }
 
+  it('gives you another shot at the Mastermind if the HQ mission expires', () => {
+    const c = freshCampaign(606);
+    const arc = c.arc!;
+    for (const w of arc.org.wings) Object.assign(w, { status: 'broken', exposure: 2 });
+    // The trail to HQ was traced, and then went cold: the mission is no longer on the map.
+    Object.assign(arc.org, { hqRevealed: true, mastermindKnown: true, orgNameKnown: true, hqSightingId: 'gone' });
+    const traced = () => arc.leads.some((l) => l.kind === 'mastermind-trace');
+    for (let d = 0; d < 60 && !traced(); d++) advanceDay(c);
+    expect(arc.org.hqRevealed).toBe(false);
+    expect(traced()).toBe(true);
+  });
+
   it('climbs Street -> City -> Regional -> Endgame and cycles indefinitely into Postgame', () => {
     const c = freshCampaign(505);
     const eras: string[] = [];

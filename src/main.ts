@@ -11,7 +11,7 @@ import { liveCraters, liveFields, liveHits } from './campaign/damage';
 import { landPoint, placeName } from './campaign/places';
 import { battleScene, civilianNote, planCrime, turfCrew } from './campaign/scenes';
 import {
-  advanceDay, clearSave, kitFor, load, newCampaign, populateCity, save, starterChoices,
+  advanceDay, kitFor, load, newCampaign, populateCity, save, starterChoices,
   type Campaign, type OwnedVehicle, type ThreatSighting,
 } from './campaign/state';
 import { tutorialHires, tutorialStarters } from './campaign/tutorial';
@@ -65,6 +65,15 @@ function enterHub(focus?: { x: number; y: number }): void {
 function showTitle(): void {
   const c = campaign;
   const { title } = strings;
+  /** Start a new city, asking first if there's a game in progress it would replace. */
+  const begin = (guided: boolean) => {
+    const go = () => {
+      dlg.close();
+      startNew(guided);
+    };
+    if (c?.roster.length) ask(title.startOver, title.startOverText, guided ? title.tutorial : title.newGame, go);
+    else go();
+  };
   const holo = h('div', {
     class: 'title-holo',
     'aria-hidden': 'true',
@@ -88,9 +97,9 @@ function showTitle(): void {
       'div',
       { class: 'card-foot center' },
       c && c.roster.length ? h('button', { class: 'primary', onclick: () => { dlg.close(); enterHub(); } }, title.continue(c.day, c.roster.length)) : null,
-      h('button', { class: c && c.roster.length ? '' : 'primary', onclick: () => { dlg.close(); startNew(); } }, title.newGame),
+      h('button', { class: c && c.roster.length ? '' : 'primary', onclick: () => begin(false) }, title.newGame),
       h('button', { onclick: () => openSaves({ replaces: !!c?.roster.length, load: (loaded) => { dlg.close(); resume(loaded); } }) }, title.loadGame),
-      h('button', { onclick: () => { dlg.close(); startNew(true); } }, title.tutorial),
+      h('button', { onclick: () => begin(true) }, title.tutorial),
       h('button', { class: 'ghost', onclick: () => showHelp() }, title.howToPlay),
     ),
   );
@@ -109,7 +118,7 @@ function resume(c: Campaign): void {
 
 /** Start a new city, with the tutorial's coach if `guided`. */
 function startNew(guided = false): void {
-  clearSave();
+  // The old autosave stays until there's someone on the new roster to save, so closing the page here loses nothing.
   const seed = (Math.random() * 2 ** 31) | 0;
   campaign = newCampaign(seed);
   view.setWorld(seed);

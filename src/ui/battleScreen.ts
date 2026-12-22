@@ -860,7 +860,7 @@ export class BattleScreen implements Scene {
     const cy = Math.floor(this.hover.wy);
     const ground = !u && this.b.city.ground.length ? fieldsAt(this.b.city.ground, cx, cy) : [];
     if (ground.length) {
-      const key = `fld:${cx},${cy}:${this.b.turn}:${ground.length}`;
+      const key = `fld:${cx},${cy}:${this.b.version}`;
       show(key, () => {
         clear(tip).append(
           ...ground.map((f) => h('div', null, h('div', { class: 'tip-name', style: { color: ELEMENT_INFO[f.element].color } }, FIELD_INFO[f.kind].name), h('div', { class: 'small' }, fieldTip(f, this.b.turn)))),

@@ -425,13 +425,14 @@ export interface DriveRoute extends PathResult {
 /** Of the ways a drive could end up somewhere, the slowest or the fastest. */
 export type Arrival = 'slow' | 'fast';
 
-const driveCache = new WeakMap<Unit, { key: string; opts: DriveOptions }>();
+/** `ground` is compared by identity: CityState replaces the array whenever a field comes or goes. */
+const driveCache = new WeakMap<Unit, { key: string; ground: readonly Field[]; opts: DriveOptions }>();
 
 /** Everywhere `v` can be when this round is over, given how it's going now. Worked out in drive.ts. */
 export function driveOptions(b: Battle, v: Unit): DriveOptions {
-  const key = `${v.x},${v.y},${v.facing},${v.speed},${v.wear},${b.city.hits.length},${b.city.ground.length}`;
+  const key = `${v.x},${v.y},${v.facing},${v.speed},${v.wear},${b.city.hits.length}`;
   const cached = driveCache.get(v);
-  if (cached?.key === key) return cached.opts;
+  if (cached?.key === key && cached.ground === b.city.ground) return cached.opts;
   const k = handling(v);
   const far = vehicleSpeed(vehicleKind(v)) + 10;
   const reach = reachOf(k, poseOf(v), k.air ? null : new Terrain(b.city, moveProfile(v), v, far));
@@ -463,7 +464,7 @@ export function driveOptions(b: Battle, v: Unit): DriveOptions {
     radius = Math.max(radius, Math.ceil(S.euclid(reach.xs[i], reach.ys[i], v.x + 0.5, v.y + 0.5) + slack));
   }
   const opts = { reach, ends, radius };
-  driveCache.set(v, { key, opts });
+  driveCache.set(v, { key, ground: b.city.ground, opts });
   return opts;
 }
 
