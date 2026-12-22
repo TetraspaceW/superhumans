@@ -84,6 +84,7 @@ export const help = {
   ratings: 'Ratings',
   classes: 'Classes',
   elements: 'Elements — any element can go with any power',
+  subelements: 'Every element has subelements, on the right of the table: a power of one looks different but works just like its element.',
   /** Follows an element's effect. */
   aquatic: ' Lets the hero stand on water.',
   durability: (humanHp: string, run: string, badassHp: string) =>

@@ -1,4 +1,4 @@
-import { ELEMENT_INFO } from '../core/elements';
+import { affinityColor, ELEMENT_INFO } from '../core/elements';
 import { formatMeters, formatNum } from '../core/format';
 import { FIELD_INFO, type Field } from '../battle/fields';
 import { blips, unitById, visibleTo } from '../battle/rules';
@@ -314,7 +314,7 @@ export class Playback {
           if (!this.seen(u, snap.get(u.id)) && !(tgt && tgt.team === 0)) break;
           const from = center(e.from);
           const at = center(e.at);
-          const color = e.element ? ELEMENT_INFO[e.element].color : '#ffffff';
+          const color = e.element ? affinityColor({ element: e.element, subelement: e.subelement }) : '#ffffff';
           const self = e.kind === 'summon' || e.kind === 'turret' || e.kind === 'vanish' || e.kind === 'breaker' || e.kind === 'changer';
           if (this.cine()) {
             if (e.kind === 'melee') {

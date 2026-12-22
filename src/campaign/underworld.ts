@@ -6,6 +6,7 @@
 // so the same faces keep coming back.
 
 import type { Element } from '../core/elements';
+import type { Power } from '../core/powers';
 import { gangName, generateHero, generateMook, heroTier, renameHero, threatReward, type Hero, type Threat } from '../core/generate';
 import type { Rng } from '../core/rng';
 import { damageFor } from '../core/scale';
@@ -86,7 +87,7 @@ const maxGoons = (c: Campaign, f: Faction): number => 3 + 2 * factionMembers(c, 
 const tierOf = (v: Villain): number => heroTier(v.hero);
 const strongest = (vs: Villain[]): Villain => vs.reduce((a, b) => (tierOf(b) > tierOf(a) ? b : a));
 const far = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y);
-const primaryElement = (h: Hero): Element => h.powers.reduce((a, b) => (b.rating > a.rating ? b : a)).element;
+const primaryPower = (h: Hero): Power => h.powers.reduce((a, b) => (b.rating > a.rating ? b : a));
 
 /** Villains tied up in a job that's on the map. */
 export function onJob(c: Campaign): Set<string> {
@@ -139,13 +140,14 @@ export function turfSpot(c: Campaign, rng: Rng, near?: Spot): Spot {
 }
 
 export function foundFaction(c: Campaign, rng: Rng, boss: Villain, at: Spot): Faction {
-  const element = primaryElement(boss.hero);
+  const founder = primaryPower(boss.hero);
+  const { element } = founder;
   // Keep gangs easy to tell apart, and don't name one after a superhuman who isn't in it.
   const first = (name: string) => name.split(' ')[0];
   const clash = (name: string) =>
     c.factions.some((f) => first(f.name) === first(name)) || c.villains.some((v) => name.startsWith(`${v.hero.name} `));
-  let name = gangName(rng, element);
-  for (let i = 0; i < 20 && clash(name); i++) name = gangName(rng, element);
+  let name = gangName(rng, founder);
+  for (let i = 0; i < 20 && clash(name); i++) name = gangName(rng, founder);
   const f: Faction = {
     id: `f${c.nonce++}`, name, element, leaderId: boss.hero.id, x: at.x, y: at.y,
     goons: rng.int(2, 4), notoriety: boss.notoriety, founded: c.day,
@@ -529,7 +531,7 @@ export function jobSucceeded(c: Campaign, rng: Rng, s: ThreatSighting): void {
   // Rampages leave their mark on the city.
   if (s.threat.tier >= 5 && rng.chance(0.5)) {
     const lead = superhumans[0]?.hero;
-    scuffle(c.damage, c.day, rng, s.x, s.y, s.threat.tier - 1, lead ? primaryElement(lead) : f?.element);
+    scuffle(c.damage, c.day, rng, s.x, s.y, s.threat.tier - 1, lead ? primaryPower(lead).element : f?.element);
   }
   news(c, strings.news.gotAway(crewLabel(c, s), s.crime), 'bad', s);
 }

@@ -1,18 +1,25 @@
-import { ELEMENT_INFO, type Element } from '../core/elements';
-import { CLASS_INFO, gearName, powerName as named, powerTitle, type Power } from '../core/powers';
+import { affinityColor, ELEMENT_INFO, SUBELEMENT_INFO, type Affinity } from '../core/elements';
+import { affinityText, CLASS_INFO, gearName, powerName as named, powerTitle, type Power } from '../core/powers';
 import { heroTier, type Hero } from '../core/generate';
 import { strings } from '../i18n';
 import { h } from './dom';
 
 const { cards } = strings;
 
-export function elementBadge(e: Element): HTMLElement {
-  const info = ELEMENT_INFO[e];
-  const text = strings.elements[e];
+export function elementBadge(a: Affinity): HTMLElement {
+  const { trigram, pinyin } = ELEMENT_INFO[a.element];
+  const { name, effectName, effectDesc } = strings.elements[a.element];
+  const sub = a.subelement;
   return h(
     'span',
-    { class: 'el', style: { '--c': info.color }, title: cards.elementTip(text.name, info.pinyin, text.effectName, text.effectDesc) },
-    `${info.trigram} ${e}`,
+    {
+      class: 'el',
+      style: { '--c': affinityColor(a) },
+      title: sub
+        ? cards.subelementTip(strings.subelements[sub].name, SUBELEMENT_INFO[sub].pinyin, name, effectName, effectDesc)
+        : cards.elementTip(name, pinyin, effectName, effectDesc),
+    },
+    `${trigram} ${sub ?? a.element}`,
   );
 }
 
@@ -36,12 +43,11 @@ const powerName = (p: Power): string => (p.gear ? gearName(p.gear) : named(p));
 /** A compact one-line chip for a power. */
 export function powerChip(p: Power, opts: { unknown?: boolean } = {}): HTMLElement {
   if (opts.unknown) return h('span', { class: 'chip unknown', title: cards.unknownTip }, cards.unknown);
-  const info = ELEMENT_INFO[p.element];
   return h(
     'span',
     {
       class: `chip${p.builtBy ? ' gadget' : p.gear ? ' gear' : ''}`,
-      style: { '--c': info.color },
+      style: { '--c': affinityColor(p) },
       title: cards.chipTip(powerTitle(p), p.builtBy, p.desc, classSummary(p)),
     },
     h('span', { class: 'sym' }, CLASS_INFO[p.cls].symbol),
@@ -53,17 +59,16 @@ export function powerChip(p: Power, opts: { unknown?: boolean } = {}): HTMLEleme
 
 /** Full description of a power, including nested powers. */
 export function powerBlock(p: Power, extra?: (sub: Power) => HTMLElement | null, chip: (sub: Power) => HTMLElement = (s) => powerChip(s)): HTMLElement {
-  const info = ELEMENT_INFO[p.element];
   return h(
     'div',
-    { class: 'power', style: { '--c': info.color } },
+    { class: 'power', style: { '--c': affinityColor(p) } },
     h(
       'div',
       { class: 'power-head' },
       h('span', { class: 'sym', title: classSummary(p) }, CLASS_INFO[p.cls].symbol),
       h('span', { class: 'ptitle', title: classSummary(p) }, p.gear ? cards.gearHead(gearName(p.gear), strings.classes[p.cls].name) : powerName(p)),
       ratingBadge(p.rating),
-      elementBadge(p.element),
+      elementBadge(p),
       p.builtBy ? h('span', { class: 'muted small' }, cards.gadgetBy(p.builtBy)) : null,
       p.mundane ? h('span', { class: 'muted small' }, p.gear ? cards.equipmentTag : cards.trainingTag) : null,
     ),
@@ -94,13 +99,13 @@ export function heroCard(
   const prim = hero.powers.reduce((a, b) => (b.rating > a.rating ? b : a));
   return h(
     'div',
-    { class: 'hero-card', style: { '--c': ELEMENT_INFO[prim.element].color } },
+    { class: 'hero-card', style: { '--c': affinityColor(prim) } },
     h(
       'div',
       { class: 'hero-head' },
       hero.mook
         ? h('div', { class: 'emblem', title: cards.unpowered }, '人')
-        : h('div', { class: 'emblem', title: strings.elements[prim.element].name }, ELEMENT_INFO[prim.element].trigram),
+        : h('div', { class: 'emblem', title: affinityText(prim).name }, prim.subelement ?? ELEMENT_INFO[prim.element].trigram),
       h('div', null, h('div', { class: 'hero-name' }, hero.name), h('div', { class: 'muted small' }, hero.bio)),
       h('div', { class: 'tier', title: cards.headline(strings.ratings[tier]) }, h('small', null, cards.tier), String(tier)),
     ),

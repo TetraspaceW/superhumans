@@ -1,5 +1,5 @@
 import { strings } from '../i18n';
-import type { Element } from './elements';
+import type { Affinity, Element, Subelement } from './elements';
 
 export const CLASSES = [
   'Mover', 'Shaker', 'Brute', 'Breaker', 'Master', 'Tinker',
@@ -14,6 +14,8 @@ export interface Power {
   cls: PowerClass;
   rating: number; // 1..10
   element: Element;
+  /** Which kind of its element it is. Missing means the plain element. */
+  subelement?: Subelement;
   desc: string;
   /** Trump only: what the trump does to other powers. */
   variant?: TrumpVariant;
@@ -61,24 +63,27 @@ export const CLASS_INFO: Record<PowerClass, ClassInfo> = {
 /** What a piece of equipment is called. `gear` is its English name, which is what saves keep. */
 export const gearName = (gear: string): string => (strings.gear as Record<string, { name: string } | undefined>)[gear]?.name ?? gear;
 
+/** What an element, or the subelement if there is one, is called and the words it lends to flavour text. */
+export const affinityText = (a: Affinity) => (a.subelement ? strings.subelements[a.subelement] : strings.elements[a.element]);
+
 /** "Flame Changer", or for training just "Changer". */
-export function powerName(p: Pick<Power, 'cls' | 'element' | 'mundane'>): string {
+export function powerName(p: Pick<Power, 'cls' | 'element' | 'subelement' | 'mundane'>): string {
   const cls = strings.classes[p.cls].name;
-  return p.mundane ? cls : strings.powers.name(strings.elements[p.element].adj, cls);
+  return p.mundane ? cls : strings.powers.name(affinityText(p).adj, cls);
 }
 
-export function powerTitle(p: Pick<Power, 'cls' | 'element' | 'rating' | 'mundane' | 'gear'>): string {
+export function powerTitle(p: Pick<Power, 'cls' | 'element' | 'subelement' | 'rating' | 'mundane' | 'gear'>): string {
   if (p.gear) return strings.powers.gearTitle(gearName(p.gear), strings.classes[p.cls].name, p.rating);
   return strings.powers.title(powerName(p), p.rating);
 }
 
 export function describePower(
   cls: PowerClass,
-  element: Element,
+  affinity: Affinity,
   pick: <T>(arr: readonly T[]) => T,
   variant?: TrumpVariant,
 ): string {
-  const lex = strings.elements[element].lex;
+  const lex = affinityText(affinity).lex;
   const templates = cls === 'Trump' ? strings.powers.trumpDesc[variant ?? 'suppress'] : strings.powers.desc[cls];
   return pick(templates).replace('{noun}', pick(lex.noun)).replace('{adj}', pick(lex.adj));
 }

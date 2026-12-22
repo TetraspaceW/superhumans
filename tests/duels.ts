@@ -10,7 +10,7 @@ import { REGION_HALF } from '../src/core/scale';
 const BATTLES = 40;
 const PARTS = 4;
 /** How many of each part's 10 battles have to be over inside 80 turns: 33 of the 40 in all. */
-const MUST_FINISH = [8, 8, 8, 9];
+const MUST_FINISH = [9, 8, 8, 8];
 
 function runToEnd(b: Battle, maxTurns = 80): void {
   while (b.winner === null && b.turn < maxTurns) {

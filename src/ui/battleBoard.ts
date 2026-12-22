@@ -1,4 +1,4 @@
-import { ELEMENT_INFO } from '../core/elements';
+import { affinityColor } from '../core/elements';
 import { formatMeters } from '../core/format';
 import { blastRange } from '../core/scale';
 import { STOPPED } from '../battle/drive';
@@ -22,7 +22,7 @@ import { strings } from '../i18n';
 /** The middle of a cell. */
 export const center = (p: P): P => ({ x: p.x + 0.5, y: p.y + 0.5 });
 /** A unit's colour: its main power's element, or plain grey for a civilian. */
-export const unitColor = (u: Unit): string => (u.powers.length ? ELEMENT_INFO[primaryPower(u).element].color : CIVILIAN_FILL);
+export const unitColor = (u: Unit): string => (u.powers.length ? affinityColor(primaryPower(u)) : CIVILIAN_FILL);
 /** The colour of `u`'s side, or at a turf war of their crew. */
 export const sideColor = (u: Unit): string => (u.crew === 1 ? RIVAL_COLOR : TEAM_COLORS[u.team]);
 

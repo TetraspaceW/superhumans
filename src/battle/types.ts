@@ -1,4 +1,4 @@
-import type { Element } from '../core/elements';
+import type { Element, Subelement } from '../core/elements';
 import type { Power } from '../core/powers';
 import type { Rng } from '../core/rng';
 import type { VehicleModel } from '../core/vehicles';
@@ -186,7 +186,7 @@ export type BattleEvent =
   | { t: 'board'; id: string; vehicleId: string }
   /** Out of a vehicle: stepping out, or thrown clear of the wreck. */
   | { t: 'alight'; id: string; vehicleId: string; from: P; to: P; path?: P[] }
-  | { t: 'attack'; id: string; targetId?: string; from: P; at: P; kind: ActionKind; rating: number; element?: Element; radius?: number; label: string }
+  | { t: 'attack'; id: string; targetId?: string; from: P; at: P; kind: ActionKind; rating: number; element?: Element; subelement?: Subelement; radius?: number; label: string }
   /** `absorbed`: taken off by a shield. `cover`: soaked up on the way by the trees, hedges, fences, doorways or partitions the attack went through. */
   | { t: 'damage'; id: string; amount: number; health: number; crit?: boolean; dodged?: boolean; blind?: boolean; ambush?: boolean; element?: Element; proc?: boolean; absorbed?: number; cover?: number }
   | { t: 'heal'; id: string; amount: number; health: number }

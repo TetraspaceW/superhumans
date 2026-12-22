@@ -96,7 +96,7 @@ describe('underworld', () => {
 describe('sightings', () => {
   it('are spotted as days pass: loud ones the day they turn up, quiet ones in time or not at all', () => {
     const c = campaign(8);
-    const loud = (s: CitySighting) => sightingSignature(s) * spotBoost(c) >= SPOT_RANGE;
+    const loud = (s: CitySighting) => sightingSignature(s, c) * spotBoost(c) >= SPOT_RANGE;
     for (const s of c.sightings) if (loud(s)) expect(s.found).toBe(true);
     const quiet = new Map<string, boolean>();
     for (let d = 0; d < 60; d++) {
