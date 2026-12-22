@@ -691,7 +691,7 @@ export class BattleScreen implements Scene {
             onmouseleave: () => { this.previewAction = null; this.view.requestRender(false); },
             onclick: () => this.chooseAction(u, a),
           },
-          a.element ? elementBadge(a.element) : null,
+          a.element ? elementBadge({ element: a.element, subelement: a.power?.subelement }) : null,
           h('span', null, a.label),
           a.range > 1 ? h('small', null, formatMeters(a.range)) : null,
         ),

@@ -1,4 +1,4 @@
-import type { Element } from '../../core/elements';
+import type { Element, Subelement } from '../../core/elements';
 import type { PowerClass, TrumpVariant } from '../../core/powers';
 
 /** What each class is called and what it does. `words` go into superhuman names: "Iron Anvil", "Cinderforge". */
@@ -143,6 +143,55 @@ export const elements = {
     },
   },
 } satisfies Record<Element, { name: string; adj: string; effectName: string; effectDesc: string; lex: Record<'noun' | 'adj' | 'name' | 'minion', string[]> }>;
+
+/** The subelements: what each is called and its words. What it does on a hit is up to its element. */
+export const subelements = {
+  王: {
+    name: 'King', adj: 'King',
+    lex: {
+      noun: ['royal decrees', 'crownfire', 'majesty', 'golden banners', 'sovereign will'],
+      adj: ['regal', 'sovereign', 'imperial', 'crowned', 'kingly'],
+      name: ['Regent', 'Diadem', 'Sceptre', 'Crown', 'Majesty', 'Throne', 'Dynast', 'Coronet', 'Sovereign', 'Emperor', 'Edict', 'Rex'],
+      minion: ['Royal guard', 'Crowned knight', 'Herald', 'Throne-warden'],
+    },
+  },
+  金: {
+    name: 'Metal', adj: 'Metal',
+    lex: {
+      noun: ['steel', 'molten gold', 'quicksilver', 'iron filings', 'razor wire'],
+      adj: ['gilded', 'metallic', 'burnished', 'chrome', 'razor-edged'],
+      name: ['Mercury', 'Chrome', 'Ingot', 'Gilt', 'Alloy', 'Rivet', 'Bullion', 'Tungsten', 'Sterling', 'Cobalt', 'Platinum', 'Filigree'],
+      minion: ['Steel automaton', 'Gilded sentinel', 'Blade swarm', 'Chrome hound'],
+    },
+  },
+  虫: {
+    name: 'Insect', adj: 'Insect',
+    lex: {
+      noun: ['locusts', 'hornets', 'silk', 'chitin', 'beetles'],
+      adj: ['swarming', 'buzzing', 'chitinous', 'skittering', 'many-legged'],
+      name: ['Mantis', 'Hornet', 'Locust', 'Scarab', 'Cicada', 'Chrysalis', 'Moth', 'Weevil', 'Antenna', 'Beetle', 'Gossamer', 'Mandible'],
+      minion: ['Giant hornet', 'Locust swarm', 'Scarab', 'Silk moth'],
+    },
+  },
+  狗: {
+    name: 'Dog', adj: 'Dog',
+    lex: {
+      noun: ['spectral hounds', 'howls', 'fangs', 'bristling fur', 'baying packs'],
+      adj: ['snarling', 'loyal', 'baying', 'shaggy', 'dogged'],
+      name: ['Mastiff', 'Fang', 'Howl', 'Cerberus', 'Rottweiler', 'Barghest', 'Mongrel', 'Growl', 'Bloodhound', 'Kennel', 'Watchdog', 'Hackles'],
+      minion: ['Stone mastiff', 'Guard dog', 'Wolfhound', 'Foo dog'],
+    },
+  },
+  猫: {
+    name: 'Cat', adj: 'Cat',
+    lex: {
+      noun: ['claws', 'velvet shadows', 'moonlit whiskers', 'phantom cats', 'purring'],
+      adj: ['feline', 'slinking', 'velvet', 'sharp-clawed', 'purring'],
+      name: ['Whisker', 'Claw', 'Tabby', 'Calico', 'Lynx', 'Pounce', 'Bastet', 'Prowl', 'Ocelot', 'Velvet', 'Caterwaul', 'Sphinx'],
+      minion: ['Alley cat', 'Mist panther', 'Phantom lynx', 'Marsh tiger'],
+    },
+  },
+} satisfies Record<Subelement, { name: string; adj: string; lex: Record<'noun' | 'adj' | 'name' | 'minion', string[]> }>;
 
 /** What each rating is worth, in people. */
 export const ratings: Record<number, string> = {

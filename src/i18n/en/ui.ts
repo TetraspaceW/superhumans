@@ -14,6 +14,8 @@ export const dialogs = {
 export const cards = {
   /** An element's badge, hovered: "Fire (huǒ) — Burn: Target burns…" */
   elementTip: (name: string, pinyin: string, effect: string, desc: string) => `${name} (${pinyin}) — ${effect}: ${desc}`,
+  /** A subelement's: "King (wáng), a kind of Heaven — Exalt: Cannot be…" */
+  subelementTip: (name: string, pinyin: string, element: string, effect: string, desc: string) => `${name} (${pinyin}), a kind of ${element} — ${effect}: ${desc}`,
   /** A rating, hovered: "3: armed trained human". */
   ratingTip: (rating: number, label: string) => `${rating}: ${label}`,
   /** What a power's nested powers are, by its class. */

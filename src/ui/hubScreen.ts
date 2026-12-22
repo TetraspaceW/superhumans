@@ -1,4 +1,4 @@
-import { ELEMENT_INFO } from '../core/elements';
+import { affinityColor, ELEMENT_INFO } from '../core/elements';
 import { CLASS_INFO } from '../core/powers';
 import { heroTier, type Hero } from '../core/generate';
 import type { CityState } from '../battle/structures';
@@ -131,7 +131,7 @@ export class HubScreen implements Scene {
       const threat = s.kind === 'threat';
       const traced = threat && !!s.missionKind;
       const isHq = threat && s.missionKind === 'hq';
-      const color = isHq ? '#ffd76a' : traced ? '#4de3ff' : threat ? '#ff4d5e' : ELEMENT_INFO[s.hero.powers[0].element].color;
+      const color = isHq ? '#ffd76a' : traced ? '#4de3ff' : threat ? '#ff4d5e' : affinityColor(s.hero.powers[0]);
       if (loud) {
         const sig = Math.min(600, Math.max(traced ? 26 : 0, sightingSignature(s, this.c) / cam.mpp));
         const pulse = 0.5 + 0.5 * Math.sin(now / 500 + s.x);

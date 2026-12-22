@@ -1,4 +1,4 @@
-import { CLASSES, CLASS_INFO, gearName, powerTitle, type Power, type PowerClass } from '../core/powers';
+import { affinityText, CLASSES, CLASS_INFO, gearName, powerTitle, type Power, type PowerClass } from '../core/powers';
 import { ELEMENT_INFO, type Element } from '../core/elements';
 import { clamp, makeRng } from '../core/rng';
 import { formatMeters, formatNum } from '../core/format';
@@ -1299,7 +1299,7 @@ function turretFor(b: Battle, u: Unit, p: Power, at: P, probe = false): Unit {
   return newUnit(b, {
     id: probe ? 'probe' : undefined,
     name: strings.battle.turret(u.name), team: u.team, crew: u.crew, kind: 'turret', ownerId: u.id, x: at.x, y: at.y,
-    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, desc: strings.battle.turretPower }],
+    powers: [{ id: `turret-${b.nextId}`, cls: 'Blaster', rating: Math.max(1, p.rating - 1), element: p.element, subelement: p.subelement, desc: strings.battle.turretPower }],
   });
 }
 
@@ -1373,7 +1373,7 @@ export function actionsFor(b: Battle, u: Unit): ActionDef[] {
           out.push({
             id: `turret:${p.id}`, kind: 'turret', label: actions.label(actions.turret, p.rating), power: p, rating: p.rating, element: p.element,
             range: 1, target: 'point',
-            desc: actions.turretDesc(powerTitle({ cls: 'Blaster', element: p.element, rating: Math.max(1, p.rating - 1) })),
+            desc: actions.turretDesc(powerTitle({ cls: 'Blaster', element: p.element, subelement: p.subelement, rating: Math.max(1, p.rating - 1) })),
           });
         }
         break;
@@ -2231,7 +2231,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
   b.actor = sideOf(u);
   const ev: BattleEvent[] = [];
   const at: P = t.unit ? { x: t.unit.x, y: t.unit.y } : t.x !== undefined && t.y !== undefined ? { x: t.x, y: t.y } : { x: u.x, y: u.y };
-  ev.push({ t: 'attack', id: u.id, targetId: t.unit?.id, from: { x: u.x, y: u.y }, at, kind: a.kind, rating: a.rating, element: a.element, radius: a.radius, label: a.label });
+  ev.push({ t: 'attack', id: u.id, targetId: t.unit?.id, from: { x: u.x, y: u.y }, at, kind: a.kind, rating: a.rating, element: a.element, subelement: a.power?.subelement, radius: a.radius, label: a.label });
   if (a.power) u.known.add(a.power.id);
   const wasHidden = u.hidden;
 
@@ -2255,7 +2255,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
     case 'summon': {
       const p = a.power!;
       const n = minionCap(p.rating) - minionsOf(b, u, p).length;
-      const names = strings.elements[p.element].lex.minion;
+      const names = affinityText(p).lex.minion;
       // Minions called up by a suppressed Master are suppressed along with them, until it wears off.
       const smothered = hasStatus(u, 'suppress');
       for (let i = 0; i < n; i++) {
@@ -2327,7 +2327,7 @@ export function doAction(b: Battle, u: Unit, a: ActionDef, t: Target): BattleEve
         const base = [...v.powers, v.mimic].find((p) => p?.id === src.id)?.rating ?? src.rating;
         const rating = Math.min(a.rating, src.rating);
         const sub = src.sub?.map((s) => ({ ...s, rating: clamp(s.rating + rating - base, 1, 10) }));
-        u.mimic = { ...src, id: `mimic-${b.nextId++}`, rating, sub, element: a.element ?? src.element };
+        u.mimic = { ...src, id: `mimic-${b.nextId++}`, rating, sub, element: a.element ?? src.element, subelement: a.element ? a.power?.subelement : src.subelement };
         v.known.add(src.id);
         const cls = strings.classes[src.cls].name;
         ev.push({ t: 'status', id: u.id, text: strings.statuses.mimics(cls), color: '#c9a6ff' });

@@ -1,5 +1,5 @@
 import './styles.css';
-import { ELEMENTS, ELEMENT_INFO } from './core/elements';
+import { ELEMENTS, ELEMENT_INFO, SUBELEMENT_INFO, subelementsOf } from './core/elements';
 import { CLASSES, CLASS_INFO, type PowerClass } from './core/powers';
 import { hashStr, makeRng } from './core/rng';
 import { formatMeters, formatNum } from './core/format';
@@ -271,7 +271,7 @@ function showHelp(): void {
     ELEMENTS.map((e) => {
       const i = ELEMENT_INFO[e];
       const text = strings.elements[e];
-      return h('tr', null, h('td', { class: 'sym', style: { color: i.color } }, `${i.trigram} ${e}`), h('td', null, h('b', null, text.name), ` (${i.pinyin})`), h('td', null, h('b', null, text.effectName), ': ', text.effectDesc, i.aquatic ? help.aquatic : ''));
+      return h('tr', null, h('td', { class: 'sym', style: { color: i.color } }, `${i.trigram} ${e}`), h('td', null, h('b', null, text.name), ` (${i.pinyin})`), h('td', null, h('b', null, text.effectName), ': ', text.effectDesc, i.aquatic ? help.aquatic : ''), h('td', null, subelementsOf(e).map((s) => h('div', { style: { color: SUBELEMENT_INFO[s].color } }, `${s} ${strings.subelements[s].name}`))));
     }),
   );
   const items = help.items({
@@ -294,6 +294,7 @@ function showHelp(): void {
     classes,
     h('h3', null, help.elements),
     elements,
+    h('p', { class: 'muted small' }, help.subelements),
     h('p', { class: 'muted small' }, help.durability(formatNum(hpFor(2)), formatMeters(moveRange(0)), formatNum(hpFor(4)))),
   );
   modal(body, { wide: true });

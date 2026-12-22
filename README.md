@@ -20,7 +20,10 @@ Every push to `mistress` runs the tests, then builds and deploys to GitHub Pages
 - **Powers** (`src/core`): every power is a class (Mover, Shaker, Brute, Breaker, Master, Tinker, Blaster, Thinker,
   Striker, Changer, Trump, Stranger), a rating 1–10, and one of the eight trigram elements 天 澤 火 雷 風 水 山 地.
   Any element combines with any class: the element supplies flavour text and the on-hit effect (Exalt, Mire, Burn,
-  Shock, Gust, Drain, Bulwark, Quake). Breakers/Changers carry powers appended in their alternate state, Tinkers
+  Shock, Gust, Drain, Bulwark, Quake). Some elements have subelements (`SUBELEMENTS` in `src/core/elements.ts`): 王 King
+  and 金 Metal under 天, 虫 Insect under 風, 狗 Dog under 山, 猫 Cat under 澤. Whenever an element that has any is rolled,
+  half the time it's the plain element and otherwise one of its subelements at random (`rollAffinity`). A subelement has
+  its own name, colour and flavour text, and works just like its element in the rules. Breakers/Changers carry powers appended in their alternate state, Tinkers
   carry gadgets you can hand to teammates, Masters carry the template for their minions. Suppress a Master and their
   minions are suppressed with them, along with any they call up before it wears off.
 - **Scale** (`src/core/scale.ts`): ratings are logarithmic. Damage and HP grow ×√10 per rating; movement grows

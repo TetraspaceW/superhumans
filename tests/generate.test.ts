@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { makeRng } from '../src/core/rng';
-import { ELEMENTS, ELEMENT_INFO } from '../src/core/elements';
-import { CLASSES } from '../src/core/powers';
-import { GEAR, GEAR_TYPES, gearCost, generateHero, generateHuman, generatePower, generateThreat, heroTier, recruitCost } from '../src/core/generate';
+import { ELEMENTS, ELEMENT_INFO, SUBELEMENTS, SUBELEMENT_INFO, subelementsOf } from '../src/core/elements';
+import { CLASSES, powerName } from '../src/core/powers';
+import { GEAR, GEAR_TYPES, gearCost, generateHero, generateHuman, generatePower, generateThreat, heroTier, recruitCost, rollAffinity } from '../src/core/generate';
 
 describe('hero generation', () => {
   it('produces valid heroes across many seeds', () => {
@@ -38,6 +38,49 @@ describe('hero generation', () => {
         if (cls === 'Breaker' || cls === 'Changer' || cls === 'Tinker' || cls === 'Master') {
           expect(p.sub?.length).toBeGreaterThan(0);
         }
+      }
+    }
+  });
+
+  it('rolls the plain element half the time and otherwise any of its subelements', () => {
+    const rng = makeRng(11);
+    const n = 4000;
+    for (const el of ELEMENTS) {
+      const kinds = subelementsOf(el);
+      const counts = new Map<string | undefined, number>();
+      for (let i = 0; i < n; i++) {
+        const a = rollAffinity(rng, el);
+        expect(a.element).toBe(el);
+        counts.set(a.subelement, (counts.get(a.subelement) ?? 0) + 1);
+      }
+      expect(counts.size).toBe(kinds.length + 1);
+      expect(Math.abs(counts.get(undefined)! / n - (kinds.length ? 0.5 : 1))).toBeLessThan(0.04);
+      for (const s of kinds) expect(Math.abs(counts.get(s)! / n - 0.5 / kinds.length)).toBeLessThan(0.04);
+    }
+  });
+
+  it('gives heroes every subelement, always under its own element', () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed < 400; seed++) {
+      const h = generateHero(makeRng(seed), 5);
+      for (const p of h.powers.flatMap((x) => [x, ...(x.sub ?? [])])) {
+        if (!p.subelement) continue;
+        seen.add(p.subelement);
+        expect(SUBELEMENT_INFO[p.subelement].element).toBe(p.element);
+      }
+    }
+    expect([...seen].sort()).toEqual([...SUBELEMENTS].sort());
+  });
+
+  it('can put any subelement on any power class', () => {
+    const rng = makeRng(7);
+    for (const cls of CLASSES) {
+      for (const s of SUBELEMENTS) {
+        const p = generatePower(rng, cls, 6, SUBELEMENT_INFO[s].element, s);
+        expect(p.subelement).toBe(s);
+        expect(powerName(p)).not.toBe(powerName({ ...p, subelement: undefined }));
+        expect(p.desc).not.toMatch(/[{}]/);
+        if (cls === 'Changer' || cls === 'Master') for (const x of p.sub!) expect(x.subelement).toBe(s);
       }
     }
   });

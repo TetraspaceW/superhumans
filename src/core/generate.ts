@@ -1,7 +1,7 @@
 import { strings } from '../i18n';
 import { clamp, type Rng } from './rng';
-import { ELEMENTS, type Element } from './elements';
-import { CLASSES, describePower, type Power, type PowerClass, type TrumpVariant } from './powers';
+import { ELEMENTS, subelementsOf, type Affinity, type Element, type Subelement } from './elements';
+import { affinityText, CLASSES, describePower, type Power, type PowerClass, type TrumpVariant } from './powers';
 import type { VehicleModel } from './vehicles';
 
 export interface Hero {
@@ -44,36 +44,47 @@ function pickDistinct(rng: Rng, pool: readonly PowerClass[], n: number): PowerCl
   return rng.shuffle([...pool]).slice(0, n);
 }
 
-export function generatePower(rng: Rng, cls: PowerClass, rating: number, element: Element, nested = false): Power {
-  const p: Power = { id: newId(rng, 'p'), cls, rating: r10(rating), element, desc: '' };
+/** How often an element that has subelements comes up as one of them, each as likely as the others. */
+const SUBELEMENT_CHANCE = 0.5;
+
+/** Roll for an element, or for which kind of `element`: half the time the plain one, otherwise one of its subelements. */
+export function rollAffinity(rng: Rng, element: Element = rng.pick(ELEMENTS)): Affinity {
+  const kinds = subelementsOf(element);
+  return kinds.length && rng.chance(SUBELEMENT_CHANCE) ? { element, subelement: rng.pick(kinds) } : { element };
+}
+
+export function generatePower(rng: Rng, cls: PowerClass, rating: number, element: Element, subelement?: Subelement, nested = false): Power {
+  const own: Affinity = { element, ...(subelement && { subelement }) };
+  const p: Power = { id: newId(rng, 'p'), cls, rating: r10(rating), ...own, desc: '' };
+  const part = (c: PowerClass, r: number, a: Affinity = own): Power => generatePower(rng, c, r, a.element, a.subelement, true);
   if (cls === 'Trump') {
     p.variant = rng.weighted<TrumpVariant>([['suppress', 4], ['empower', 3], ['mimic', 2]]);
   }
-  p.desc = describePower(cls, element, rng.pick, p.variant);
+  p.desc = describePower(cls, own, rng.pick, p.variant);
   if (nested) return p;
 
-  const subEl = (): Element => (rng.chance(0.7) ? element : rng.pick(ELEMENTS));
+  const partAffinity = (): Affinity => (rng.chance(0.7) ? own : rollAffinity(rng));
   switch (cls) {
     case 'Breaker': {
       const n = rng.weighted([[1, 4], [2, 4], [3, 2]]);
-      p.sub = pickDistinct(rng, BREAKER_POOL, n).map((c) => generatePower(rng, c, rating + rng.int(-2, 1), subEl(), true));
+      p.sub = pickDistinct(rng, BREAKER_POOL, n).map((c) => part(c, rating + rng.int(-2, 1), partAffinity()));
       break;
     }
     case 'Changer': {
       const [extra, delta] = rng.pick(FORM_EXTRAS);
       p.sub = [
-        generatePower(rng, 'Brute', rating - 1, element, true),
-        generatePower(rng, extra, rating + delta, element, true),
+        part('Brute', rating - 1),
+        part(extra, rating + delta),
       ];
       break;
     }
     case 'Tinker': {
       const n = 1 + Math.floor(rating / 4);
-      p.sub = pickDistinct(rng, GADGET_POOL, n).map((c) => generatePower(rng, c, rating - 1 + rng.int(-1, 1), subEl(), true));
+      p.sub = pickDistinct(rng, GADGET_POOL, n).map((c) => part(c, rating - 1 + rng.int(-1, 1), partAffinity()));
       break;
     }
     case 'Master': {
-      p.sub = rng.pick(MINION_TEMPLATES).map(([c, d]) => generatePower(rng, c, rating + d, element, true));
+      p.sub = rng.pick(MINION_TEMPLATES).map(([c, d]) => part(c, rating + d));
       break;
     }
     default:
@@ -82,9 +93,9 @@ export function generatePower(rng: Rng, cls: PowerClass, rating: number, element
   return p;
 }
 
-export function superhumanName(rng: Rng, element: Element, cls: PowerClass): string {
+export function superhumanName(rng: Rng, affinity: Affinity, cls: PowerClass): string {
   const { names } = strings;
-  const elName = rng.pick(strings.elements[element].lex.name);
+  const elName = rng.pick(affinityText(affinity).lex.name);
   const word = rng.pick(strings.classes[cls].words);
   const r = rng.next();
   if (r < 0.35) return elName;
@@ -101,17 +112,17 @@ export interface HeroOptions {
 export function generateHero(rng: Rng, tier: number, opts: HeroOptions = {}): Hero {
   const n = rng.weighted([[1, 45], [2, 38], [3, 17]]);
   const primaryRating = r10(rng.normal(tier, 0.6));
-  const primaryEl = opts.element ?? rng.pick(ELEMENTS);
+  const primary = rollAffinity(rng, opts.element);
   const primaryCls = opts.cls ?? rng.pick(CLASSES);
-  const powers = [generatePower(rng, primaryCls, primaryRating, primaryEl)];
+  const powers = [generatePower(rng, primaryCls, primaryRating, primary.element, primary.subelement)];
   const used = new Set<PowerClass>([primaryCls]);
   for (let i = 1; i < n; i++) {
     const cls = rng.pick(CLASSES.filter((c) => !used.has(c)));
     used.add(cls);
-    const el = rng.chance(0.6) ? primaryEl : rng.pick(ELEMENTS);
-    powers.push(generatePower(rng, cls, primaryRating - rng.int(1, 4), el));
+    const a = rng.chance(0.6) ? primary : rollAffinity(rng);
+    powers.push(generatePower(rng, cls, primaryRating - rng.int(1, 4), a.element, a.subelement));
   }
-  const name = superhumanName(rng, primaryEl, primaryCls);
+  const name = superhumanName(rng, primary, primaryCls);
   for (const p of powers) {
     if (p.cls === 'Tinker') for (const g of p.sub ?? []) g.builtBy = name;
   }
@@ -398,9 +409,9 @@ export function crimeOdds(crew?: readonly Hero[]): (readonly [Crime, number])[] 
 export const CRIME_ODDS: readonly (readonly [Crime, number])[] = crimeOdds();
 
 /** A gang name without the article: "Cinder Syndicate", "Iron Teeth". Sometimes themed on the founder's element. */
-export function gangName(rng: Rng, element?: Element): string {
+export function gangName(rng: Rng, founder?: Affinity): string {
   const { gangs } = strings;
-  const first = element && rng.chance(0.5) ? rng.pick(strings.elements[element].lex.name) : rng.pick(gangs.first);
+  const first = founder && rng.chance(0.5) ? rng.pick(affinityText(founder).lex.name) : rng.pick(gangs.first);
   return gangs.name(first, rng.pick(gangs.second));
 }
 

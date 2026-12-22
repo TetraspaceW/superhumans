@@ -28,3 +28,37 @@ export const ELEMENT_INFO: Record<Element, ElementInfo> = {
   山: { key: '山', trigram: '☶', pinyin: 'shān', color: '#a3b1bf', effect: 'bulwark', aquatic: false },
   地: { key: '地', trigram: '☷', pinyin: 'dì', color: '#c98f4a', effect: 'quake', aquatic: false },
 };
+
+// Subelements are narrower kinds of an element. A power of one keeps its element's on-hit effect, field and everything
+// else in the rules; the subelement gives it a name, a colour and flavour text of its own. To add one, add it here and
+// give it its words in strings.subelements.
+
+export const SUBELEMENTS = ['王', '金', '虫', '狗', '猫'] as const;
+export type Subelement = (typeof SUBELEMENTS)[number];
+
+export interface SubelementInfo {
+  /** The element it's a kind of. */
+  element: Element;
+  pinyin: string;
+  color: string;
+}
+
+// Mostly after what the trigrams traditionally stand for: ☰ is the ruler and metal, ☶ the dog. 虫 is the insect inside
+// the character 風, and ☱ is the west, home of the White Tiger.
+export const SUBELEMENT_INFO: Record<Subelement, SubelementInfo> = {
+  王: { element: '天', pinyin: 'wáng', color: '#ffc93d' },
+  金: { element: '天', pinyin: 'jīn', color: '#dfe3ea' },
+  虫: { element: '風', pinyin: 'chóng', color: '#c3d94e' },
+  狗: { element: '山', pinyin: 'gǒu', color: '#c9ab8a' },
+  猫: { element: '澤', pinyin: 'māo', color: '#f0a3c4' },
+};
+
+export const subelementsOf = (e: Element): Subelement[] => SUBELEMENTS.filter((s) => SUBELEMENT_INFO[s].element === e);
+
+/** An element, and which kind of it if it isn't the plain one. */
+export interface Affinity {
+  element: Element;
+  subelement?: Subelement;
+}
+
+export const affinityColor = (a: Affinity): string => (a.subelement ? SUBELEMENT_INFO[a.subelement] : ELEMENT_INFO[a.element]).color;
