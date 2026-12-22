@@ -33,7 +33,7 @@ export const ELEMENT_INFO: Record<Element, ElementInfo> = {
 // else in the rules; the subelement gives it a name, a colour and flavour text of its own. To add one, add it here and
 // give it its words in strings.subelements.
 
-export const SUBELEMENTS = ['王', '金', '玉', '虫', '工', '狗', '猫', '魔', '冰', '龍', '土'] as const;
+export const SUBELEMENTS = ['王', '金', '玉', '虫', '工', '狗', '猫', '魔', '冰', '龍', '土', '狐'] as const;
 export type Subelement = (typeof SUBELEMENTS)[number];
 
 export interface SubelementInfo {
@@ -43,7 +43,7 @@ export interface SubelementInfo {
   color: string;
 }
 
-// Mostly after what the trigrams traditionally stand for: ☰ is the ruler, metal and jade, ☴ the artisan, ☳ the dragon, ☶ the dog. 虫 is the insect inside
+// Mostly after what the trigrams traditionally stand for: ☰ is the ruler, metal and jade, ☴ the artisan, ☳ the dragon, ☵ the fox, ☶ the dog. 虫 is the insect inside
 // the character 風, and ☱ is the west, home of the White Tiger. 魔 and 冰 go by feel:
 // hellfire, and frozen water.
 export const SUBELEMENT_INFO: Record<Subelement, SubelementInfo> = {
@@ -58,6 +58,7 @@ export const SUBELEMENT_INFO: Record<Subelement, SubelementInfo> = {
   冰: { element: '水', pinyin: 'bīng', color: '#bdf4ff' },
   龍: { element: '雷', pinyin: 'lóng', color: '#d07bff' },
   土: { element: '地', pinyin: 'tǔ', color: '#b0704f' },
+  狐: { element: '水', pinyin: 'hú', color: '#f2a65a' },
 };
 
 export const subelementsOf = (e: Element): Subelement[] => SUBELEMENTS.filter((s) => SUBELEMENT_INFO[s].element === e);

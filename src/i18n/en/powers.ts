@@ -245,6 +245,15 @@ export const subelements = {
       minion: ['Terracotta warrior', 'Mudling', 'Giant mole', 'Dirt mound'],
     },
   },
+  狐: {
+    name: 'Fox', adj: 'Fox',
+    lex: {
+      noun: ['foxfire', 'illusions', 'fox spirits', 'russet fur', 'moonlit rain'],
+      adj: ['vulpine', 'cunning', 'bewitching', 'nine-tailed', 'sly'],
+      name: ['Vixen', 'Kitsune', 'Reynard', 'Huli', 'Foxglove', 'Ninetails', 'Trickster', 'Russet', 'Brushtail', 'Inari', 'Daji', 'Sunshower'],
+      minion: ['Fox spirit', 'Foxfire wisp', 'Nine-tailed kit', 'River fox'],
+    },
+  },
 } satisfies Record<Subelement, { name: string; adj: string; lex: Record<'noun' | 'adj' | 'name' | 'minion', string[]> }>;
 
 /** What each rating is worth, in people. */
