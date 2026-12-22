@@ -12,8 +12,8 @@ npm run dev          # http://localhost:5173/superhumans/
 
 `npm test` runs the rules/generation tests; `npm run build` typechecks and builds to `dist/`.
 
-Every push to `mistress` builds and deploys to GitHub Pages at <https://tetraspacew.github.io/superhumans/>
-(`.github/workflows/pages.yml`).
+Every push to `mistress` runs the tests, then builds and deploys to GitHub Pages at
+<https://tetraspacew.github.io/superhumans/> (`.github/workflows/pages.yml`). If a test fails, nothing is deployed.
 
 ## How it works
 
