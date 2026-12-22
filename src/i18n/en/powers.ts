@@ -209,6 +209,24 @@ export const subelements = {
       minion: ['Alley cat', 'Mist panther', 'Phantom lynx', 'Marsh tiger'],
     },
   },
+  魔: {
+    name: 'Demon', adj: 'Demon',
+    lex: {
+      noun: ['hellfire', 'brimstone', 'curses', 'infernal smoke', 'black flame'],
+      adj: ['infernal', 'demonic', 'accursed', 'unholy', 'horned'],
+      name: ['Hellion', 'Brimstone', 'Imp', 'Malefic', 'Pandemonium', 'Fiend', 'Diabolus', 'Hex', 'Perdition', 'Asmodeus', 'Tempter', 'Gehenna'],
+      minion: ['Lesser demon', 'Horned imp', 'Hellhound', 'Brimstone fiend'],
+    },
+  },
+  冰: {
+    name: 'Ice', adj: 'Ice',
+    lex: {
+      noun: ['ice', 'frost', 'hail', 'snow', 'glacial cold'],
+      adj: ['frozen', 'glacial', 'frigid', 'icy', 'frostbitten'],
+      name: ['Frostbite', 'Icicle', 'Glacier', 'Permafrost', 'Hoarfrost', 'Blizzard', 'Rime', 'Avalanche', 'Floe', 'Winter', 'Sleet', 'Tundra'],
+      minion: ['Ice golem', 'Frost wolf', 'Snow wraith', 'Icicle swarm'],
+    },
+  },
 } satisfies Record<Subelement, { name: string; adj: string; lex: Record<'noun' | 'adj' | 'name' | 'minion', string[]> }>;
 
 /** What each rating is worth, in people. */
