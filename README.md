@@ -66,7 +66,9 @@ Every push to `mistress` runs the tests, then builds and deploys to GitHub Pages
   worth what the others get out of them (an exposed target turned from hurt to down, a Brute softened up), and
   whoever has them goes first. They hit and run: whatever's left of the move after acting goes on getting out of
   reach of anyone who could hit back, further off than they can come or behind a building from a Blaster, while
-  keeping someone in reach for next turn. Closing in, they stop short of where a foe could strike first if they
+  keeping someone in reach for next turn. If the way to someone is blocked, by a river say, they look further afield for
+  a bridge and stick to the way round (`detours`); if there isn't one they go for someone else, or give up on that
+  spot and search the next. Closing in, they stop short of where a foe could strike first if they
   can still strike from there next turn, for two turns at most. Anyone who can outrun the car gets out and runs as soon
   as it stops; everyone else gets out once it's taken them as far as it's going, or stops getting them there faster
   than their own feet would.

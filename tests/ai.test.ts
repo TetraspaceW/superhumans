@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { planFor, runUnit, aiTurn } from '../src/battle/ai';
 import {
-  awarenessOf, beginTurn, createBattle, dist, doAction, endTurn, findStandable, hazardAt, reachDist, riders, unitStats, updateSightings, visibleTo,
+  awarenessOf, beginTurn, blips, createBattle, dist, doAction, endTurn, findStandable, hazardAt, reachDist, riders, unitStats, updateSightings, visibleTo,
   type Ride,
 } from '../src/battle/rules';
 import type { Battle, Unit } from '../src/battle/types';
@@ -315,5 +315,71 @@ describe('the AI', () => {
     const beforeCenter = dist(scout, b2.center);
     runUnit(b2, scout);
     expect(dist(scout, b2.center)).toBeLessThan(beforeCenter);
+  });
+
+  // Two spots on opposite banks of a river, about 105 m apart, with the nearest bridge a walk of 800 m or so away.
+  const BANKS = [{ x: 1_344, y: -127 }, { x: 1_299, y: -32 }];
+
+  it('goes round by the bridge to get at someone over the river, rather than stand on the bank', () => {
+    const b = battle([person('Anvil', [['Brute', 4, '地']])], [person('Wall', [['Brute', 5, '山']])]);
+    const [anvil, wall] = b.units;
+    Object.assign(anvil, BANKS[0]);
+    Object.assign(wall, BANKS[1]);
+    updateSightings(b);
+    expect(visibleTo(b, 0, wall)).toBe(true);
+    // Wall stays put. It's 800 m at 131 m or less a turn, holding back out of reach for a turn or two at the end.
+    let hit = false;
+    for (let turn = 0; turn < 16 && !hit; turn++) {
+      hit = runUnit(b, anvil).some((e) => e.t === 'attack' && e.targetId === wall.id);
+      beginTurn(b, 1);
+      beginTurn(b, 0);
+    }
+    expect(hit).toBe(true);
+  });
+
+  it('keeps searching when the next place to look is over the river', () => {
+    const b = battle([person('Anvil', [['Brute', 4, '地']])], [person('Wisp', [['Stranger', 6, '風']])]);
+    const [anvil, wisp] = b.units;
+    Object.assign(wisp, { x: 9_000, y: 9_000, hidden: true });
+    updateSightings(b);
+    b.lastSeen[0].clear();
+    b.lastSeen[0].set(wisp.id, { ...BANKS[1], turn: 1 });
+    Object.assign(anvil, BANKS[0]);
+    let still = 0;
+    for (let turn = 0; turn < 25; turn++) {
+      const at = { x: anvil.x, y: anvil.y };
+      runUnit(b, anvil);
+      if (anvil.x === at.x && anvil.y === at.y) still++;
+      beginTurn(b, 1);
+      beginTurn(b, 0);
+    }
+    expect(still).toBeLessThanOrEqual(1);
+    expect(b.lastSeen[0].has(wisp.id)).toBe(false);
+  });
+
+  it('flies in and shoots, rather than fly all that way for a punch', () => {
+    const b = battle([person('Flare', [['Blaster', 6, '風'], ['Mover', 5, '風']])], [person('Tremor', [['Breaker', 5, '地']])]);
+    const [flare, tremor] = b.units;
+    Object.assign(flare, { x: 379, y: 63 });
+    // Behind buildings, but it's just made itself heard.
+    Object.assign(tremor, { x: 1_619, y: 944, revealed: 1 });
+    updateSightings(b);
+    expect(visibleTo(b, 0, tremor)).toBe(true);
+    expect(planFor(b, flare)?.action?.kind).toBe('ranged');
+  });
+
+  it("searches the whole of the square a Thinker senses someone in, not just the middle", () => {
+    const b = battle(
+      [person('Oracle', [['Thinker', 8, '天']]), person('Swift', [['Mover', 6, '風']])], [person('Wisp', [['Stranger', 6, '風']])],
+    );
+    const [oracle, swift, wisp] = b.units;
+    Object.assign(wisp, { x: oracle.x + 6_000, y: oracle.y });
+    updateSightings(b);
+    const [square] = blips(b, 0);
+    const middle = { x: square.x + Math.floor(square.size / 2), y: square.y + Math.floor(square.size / 2) };
+    Object.assign(swift, middle);
+    expect(blips(b, 0)[0]).toMatchObject({ x: square.x, y: square.y });
+    runUnit(b, swift);
+    expect(dist(swift, middle)).toBeGreaterThan(50);
   });
 });

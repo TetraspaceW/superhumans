@@ -1,7 +1,7 @@
 import type { Power, PowerClass } from '../core/powers';
 import * as S from '../core/scale';
 import { FIELD_INFO, FIELD_OF } from './fields';
-import { findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type PathOpts } from './nav';
+import { findPath, flood, lineOfFire, lineOfSight, reachable, walkPath, type MoveProfile, type PathOpts, type PathResult } from './nav';
 import {
   BLIND_MISS, MAX_DODGE, SAFE_EXIT, actionsFor, airborne, alive, analyzeBonus, approachFor, approachAndAct, attacksOn, awarenessAt, awarenessOf, blips, dist, doAction, dodgeAt, driveToward, effectivePowers, empowerAmount, evasion, getOut, hardest,
   hasVisual, inGlare, linkedToThinker, mimicSource, pinpointRange, running, reachDist as gap, structureHit, hasStatus, hazardAt, hpOf, goesAfter, isAlly, isFoe, moveBudget, moveProfile, moveUnit, onTheJob,
@@ -664,7 +664,7 @@ export function planFor(b: Battle, u: Unit): Plan | null {
       }
       break;
     }
-    const raw = approachFor(b, u, p.action!, tp);
+    const raw = wayToHit(b, u, p.action!, tp);
     if (!raw || (raw.path && inPassing.has(p))) {
       if (++checked >= VALIDATE) break;
       continue;
@@ -697,6 +697,16 @@ export function planFor(b: Battle, u: Unit): Plan | null {
     if (++checked >= VALIDATE || ++validated >= COMPARE_VALID) break;
   }
   return best;
+}
+
+/**
+ * Somewhere to do `a` to `tp` from. Someone quick with a long reach has more ground to choose from than approachFor
+ * looks at, and it can miss every spot with a clear shot: then go right up to them and shoot from there, rather than
+ * go all that way for a punch.
+ */
+function wayToHit(b: Battle, u: Unit, a: ActionDef, tp: P): Approach | null {
+  const at = approachFor(b, u, a, tp);
+  return at || a.range <= 1 || (a.kind !== 'ranged' && a.kind !== 'aoe') ? at : approachFor(b, u, { ...a, range: 1 }, tp);
 }
 
 /**
@@ -760,6 +770,26 @@ function foesSensed(b: Battle, u: Unit): Blip[] {
   return blips(b, u.team).filter((s) => s.people > 0);
 }
 
+/** How many of the places to look in each sensed square (see lookIn) a side has been to and found nobody. */
+const blipSteps = new WeakMap<Battle, Map<string, number>>();
+/** Being this close to somewhere to look counts as having looked there. */
+const LOOKED = 12;
+
+/**
+ * Where to look for whoever is in a sensed square: the middle, then round the quarters. A strong Thinker's squares
+ * are kilometres across, so getting to the middle needn't turn anyone up.
+ */
+function lookIn(b: Battle, u: Unit, s: Blip): P {
+  let steps = blipSteps.get(b);
+  if (!steps) blipSteps.set(b, (steps = new Map()));
+  const key = `${u.team}:${s.size}:${s.x}:${s.y}`;
+  const quarter = Math.floor(s.size / 4);
+  const spots = [[2, 2], [1, 1], [3, 1], [3, 3], [1, 3]].map(([i, j]) => ({ x: s.x + i * quarter, y: s.y + j * quarter }));
+  let k = steps.get(key) ?? 0;
+  if (quarter > LOOKED && dist(u, spots[k]) <= LOOKED) steps.set(key, (k = (k + 1) % spots.length));
+  return k ? spots[k] : middleOf(s);
+}
+
 const middleOf = (s: Blip): P => ({ x: s.x + Math.floor(s.size / 2), y: s.y + Math.floor(s.size / 2) });
 
 /** Expanding fog-of-war patrol waypoints around `b.center` when no enemies are visible, blipped, or in `lastSeen`. */
@@ -767,7 +797,8 @@ const SEARCH_RINGS = [120, 320, 750, 1_600, 3_200];
 const SEARCH_BEARINGS = 6;
 const searchStep = new WeakMap<Battle, [number, number]>();
 
-function searchWaypoint(b: Battle, u: Unit): P | null {
+/** `lost`: there's no getting to the current waypoint, so move on to the next. */
+function searchWaypoint(b: Battle, u: Unit, lost = false): P | null {
   if (u.team === NEUTRAL) return null;
   let steps = searchStep.get(b);
   if (!steps) searchStep.set(b, (steps = [0, 0]));
@@ -785,36 +816,40 @@ function searchWaypoint(b: Battle, u: Unit): P | null {
     return { x: clampMap(b.center.x + Math.cos(ang) * r), y: clampMap(b.center.y + Math.sin(ang) * r) };
   };
   let wp = pointFor(steps[u.team]);
-  if (dist(u, wp) <= Math.max(25, Math.min(120, unitStats(u).vision * 0.15))) {
+  if (lost || dist(u, wp) <= Math.max(25, Math.min(120, unitStats(u).vision * 0.15))) {
     steps[u.team] = (steps[u.team] + 1) % total;
     wp = pointFor(steps[u.team]);
   }
   return wp;
 }
 
+type Goal = P & { visible?: boolean; aloft?: boolean; target?: Unit };
+
 /**
  * Where the unit should head when it has nothing to do in range, whether an enemy is actually there, and whether
  * that's an aircraft up in the air, which can be shot over the rooftops. Strictly fog-of-war legal.
  */
-function goalFor(b: Battle, u: Unit): (P & { visible?: boolean; aloft?: boolean; target?: Unit }) | null {
+function goalFor(b: Battle, u: Unit): Goal | null {
   const enemies = alive(b).filter((o) => goesAfter(b, u, o) && visibleTo(b, u.team, o) && !emptyVehicle(b, o));
   if (enemies.length) {
     // At a turf war, once the heroes are close it's them the crews go for.
     const close = heroesClose(b, u) ? enemies.filter((o) => o.team !== u.team) : enemies;
     // Ignore zero-firepower scouts (Recon drones) when real foes are visible.
     const real = close.filter((o) => worth(b, u, o) > 0.2);
-    const pool = real.length ? real : close;
+    // Nor chase anyone there's no getting to, like someone over the water, while there's somebody else.
+    const near = real.filter((o) => !cutOff(b, u, o));
+    const pool = near.length ? near : real.length ? real : close;
     const pull = (c: Unit) => (1 + dangerOf(b, u, c)) * (1.35 - 0.35 * c.health);
     const t = pool.reduce((a, c) => (dist(u, c) / pull(c) < dist(u, a) / pull(a) ? c : a));
     return { x: t.x, y: t.y, visible: true, aloft: airborne(t), target: t };
   }
   // Roughly where a Thinker senses people it can't see.
-  const sensed = foesSensed(b, u).map(middleOf);
+  const sensed = foesSensed(b, u).map((s) => lookIn(b, u, s));
   if (sensed.length) return sensed.reduce((a, c) => (dist(u, c) < dist(u, a) ? c : a));
   // Last known positions; once we're standing there and they're gone, forget them.
   if (u.team !== NEUTRAL) {
     const memory = b.lastSeen[u.team];
-    for (const [id, s] of memory) if (dist(u, s) <= 12) memory.delete(id);
+    for (const [id, s] of memory) if (dist(u, s) <= LOOKED) memory.delete(id);
     const seen = [...memory.entries()]
       .filter(([id]) => {
         const o = unitById(b, id);
@@ -839,6 +874,107 @@ function bestAttack(b: Battle, u: Unit): ActionDef | null {
   return attacks.length ? attacks.reduce((x, y) => (y.range > x.range ? y : x)) : null;
 }
 
+/**
+ * The search for a way round something the usual search can't see past, like a river with the nearest bridge a few
+ * streets off. It looks a lot further, so it's only made once the usual one has got nowhere.
+ */
+const ROUND: PathOpts = { nodeLimit: 250_000, exactNodes: 2_000 };
+/** Somebody going the long way round heads for points about this far apart along it, in metres. */
+const VIA_STEP = 100;
+/** How many turns to wait before looking again for a way round to somewhere there wasn't one. */
+const LOST_FOR = 6;
+/** Anywhere this close to where a detour leads is as good as the same place, in metres. */
+const NEARBY = 40;
+interface Detour {
+  /** Where it leads. */
+  to: P;
+  /** The points still to pass on the way; none if there was no way to get there. */
+  via: P[];
+  turn: number;
+}
+/**
+ * The long way round each unit is taking. It has to be remembered: it starts by leading away from the goal, and
+ * anyone who thought again next turn would walk straight back to the bank.
+ */
+const detours = new WeakMap<Unit, Detour>();
+
+/** Has `u` looked for a way to `p` lately, and found there wasn't one? */
+function cutOff(b: Battle, u: Unit, p: P): boolean {
+  const way = detours.get(u);
+  return !!way && !way.via.length && b.turn - way.turn < LOST_FOR && dist(way.to, p) <= NEARBY;
+}
+
+/** Points along `path`, no more than VIA_STEP apart, ending with its last. */
+function waypoints(path: P[]): P[] {
+  const out: P[] = [];
+  for (let i = 1; i < path.length; i++) {
+    const [p, q] = [path[i - 1], path[i]];
+    const run = dist(p, q);
+    const n = Math.ceil(run / VIA_STEP);
+    for (let k = 1; k <= n; k++) {
+      // Runs are straight or diagonal, so a whole number of steps along one is a cell the path goes through.
+      const m = Math.round((run * k) / n);
+      const c = { x: p.x + Math.sign(q.x - p.x) * m, y: p.y + Math.sign(q.y - p.y) * m };
+      const last = out[out.length - 1] ?? path[0];
+      if (dist(last, c) >= VIA_STEP / 2 || (i === path.length - 1 && k === n)) out.push(c);
+    }
+  }
+  return out;
+}
+
+/** The way from `u` toward `g`, going the long way round if need be. Null if there's no getting any closer. */
+function routeToward(b: Battle, u: Unit, prof: MoveProfile, g: P): PathResult | null {
+  const d = S.euclid(u.x, u.y, g.x, g.y);
+  // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
+  const direct = () => findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), ADVANCE);
+  if (prof.fly) return direct();
+  let way = detours.get(u);
+  // Whoever we're after has moved on: think again.
+  if (way && dist(way.to, g) > Math.max(NEARBY, dist(u, way.to) / 4)) way = undefined;
+  if (way && !way.via.length && b.turn - way.turn >= LOST_FOR) way = undefined;
+  if (way?.via.length) {
+    while (way.via.length > 1 && dist(u, way.via[0]) <= VIA_STEP / 4) way.via.shift();
+    // Far enough along to cover this turn's move.
+    let i = 0;
+    while (i < way.via.length - 1 && dist(u, way.via[i]) < u.moveLeft) i++;
+    for (; i >= 0; i--) {
+      const v = way.via[i];
+      const leg = findPath(b.city, prof, u, v, Math.max(u.moveLeft * 4, dist(u, v) * 3 + 60), { ...ADVANCE, partial: false });
+      if (!leg) continue;
+      way.via.splice(0, i);
+      // Near enough the end, it's back to the usual search.
+      if (way.via.length === 1 && leg.cost <= u.moveLeft) detours.delete(u);
+      return leg;
+    }
+    way = undefined;
+  }
+  if (!way) detours.delete(u);
+  const route = direct();
+  const end = route?.path[route.path.length - 1];
+  if (end && (end.x !== g.x || end.y !== g.y)) {
+    // It gave out on the way, which is fine as long as it's a good way on from here.
+    const closer = d - S.euclid(end.x, end.y, g.x, g.y);
+    if (closer >= Math.min(u.moveLeft, d) / 2) return route;
+  } else if (end) {
+    return route;
+  }
+  if (way) return route;
+  const round = findPath(b.city, prof, u, g, Infinity, ROUND);
+  detours.set(u, { to: { x: g.x, y: g.y }, via: round ? waypoints(round.path) : [], turn: b.turn });
+  return round ?? route;
+}
+
+/** There's no getting to `goal`: if it's only somewhere to look, stop looking there. Returns whether there's somewhere else. */
+function giveUp(b: Battle, u: Unit, goal: Goal): boolean {
+  if (goal.visible || u.team === NEUTRAL) return false;
+  const memory = b.lastSeen[u.team];
+  let forgot = false;
+  for (const [id, s] of memory) if (s.x === goal.x && s.y === goal.y) forgot = memory.delete(id);
+  // Not a sighting or a Thinker's blip, then: it's the next place to search.
+  if (!forgot && !foesSensed(b, u).length) searchWaypoint(b, u, true);
+  return true;
+}
+
 /** Turns in a row anyone holds back out of reach before going in anyway, so two careful sides don't wait forever. */
 const PATIENCE = 2;
 /** How many turns in a row each unit has held back. */
@@ -847,14 +983,14 @@ const holding = new WeakMap<Unit, number>();
 /**
  * Head toward the goal along a real route (around buildings, through doors,
  * possibly over several turns), stopping early once in range with a clear shot,
- * or short of where a foe could strike first.
+ * or short of where a foe could strike first. If there's no getting to it, look
+ * for somewhere else to go, once (`retry`).
  */
-function advance(b: Battle, u: Unit): BattleEvent[] {
+function advance(b: Battle, u: Unit, retry = true): BattleEvent[] {
   if (u.moveLeft < 1) return [];
   const goal = goalFor(b, u);
   if (!goal) return [];
   const g = { x: Math.round(goal.x), y: Math.round(goal.y) };
-  const d = S.euclid(u.x, u.y, g.x, g.y);
   const a = bestAttack(b, u);
   // Searching for someone out of sight means going to look, not stopping at weapon range.
   // Non-attacking scouts (e.g. Recon drones) stop as soon as they establish visual sight instead of flying into melee.
@@ -867,9 +1003,14 @@ function advance(b: Battle, u: Unit): BattleEvent[] {
         (!goal.target || awarenessAt(b, u, p, goal.target) === 'seen');
   if (inPosition(u)) return [];
   const prof = moveProfile(u);
-  // Plan further than one turn so a wall between us and the goal doesn't trap us against it.
-  const route = findPath(b.city, prof, u, g, Math.max(u.moveLeft * 4, d * 2 + 60), ADVANCE);
-  if (!route) return [];
+  const route = routeToward(b, u, prof, g);
+  if (!route) {
+    if (giveUp(b, u, goal)) return retry ? advance(b, u, false) : [];
+    // Go for someone else, if there's anyone else in sight.
+    if (retry && goalFor(b, u)?.target !== goal.target) return advance(b, u, false);
+    // They may be able to get at us even so: don't stand there.
+    return fallBack(b, u);
+  }
   const walked = walkPath(b.city, prof, route, u.moveLeft, inPosition);
   const cells = walked.cells;
   // Back up along the walk until there's somewhere free to stand, out of the fire if we can help it.
